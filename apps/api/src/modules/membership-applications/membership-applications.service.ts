@@ -26,6 +26,7 @@ import {
 import {
   reconcileOrdinaryApplication,
   reconcileStudentClubApplications,
+  reconcileApplicationById,
 } from '../../shared/membership/membership-lifecycle';
 
 @Injectable()
@@ -36,6 +37,481 @@ export class MembershipApplicationsService {
     private readonly eligibilityService: ClubEligibilityService,
   ) {}
 
+  async getStudentMemberships(accountId: string) {
+  const account = await this.prisma.account.findUnique({
+    where: {
+      id: accountId,
+    },
+
+    select: {
+      role: true,
+      status: true,
+      universityStudentId: true,
+      profilePhotoUrl: true,
+
+      universityStudent: {
+        select: {
+          fullName: true,
+        },
+      },
+    },
+  });
+
+  if (
+    !account ||
+    account.role !== 'STUDENT' ||
+    account.status !== 'ACTIVE' ||
+    !account.universityStudentId ||
+    !account.universityStudent
+  ) {
+    throw new ForbiddenException({
+      code: 'STUDENT_ACCOUNT_REQUIRED',
+
+      message: 'An active student account is required.',
+    });
+  }
+
+  const studentId = account.universityStudentId;
+
+  /*
+   * Reconcile outstanding applications before
+   * returning the student's dashboard information.
+   */
+  const pendingApplications =
+    await this.prisma.membershipApplication.findMany({
+      where: {
+        studentId,
+
+        status: {
+          in: [
+            'PENDING_PAYMENT',
+            'PAYMENT_PROCESSING',
+          ],
+        },
+      },
+
+      select: {
+        id: true,
+      },
+    });
+
+  for (const application of pendingApplications) {
+    await reconcileApplicationById(
+      this.prisma,
+      application.id,
+    );
+  }
+
+  const now = new Date();
+
+  const [memberships, applications] =
+    await this.prisma.$transaction([
+      this.prisma.membership.findMany({
+        where: {
+          studentId,
+        },
+
+        orderBy: [
+          { activatedAt: 'desc' },
+          { id: 'desc' },
+        ],
+
+        select: {
+          id: true,
+          clubId: true,
+          membershipNumber: true,
+          activatedAt: true,
+          expiresAt: true,
+
+          club: {
+            select: {
+              id: true,
+              name: true,
+              classification: true,
+              status: true,
+            },
+          },
+        },
+      }),
+
+      this.prisma.membershipApplication.findMany({
+        where: {
+          studentId,
+        },
+
+        orderBy: [
+          { submittedAt: 'desc' },
+          { id: 'desc' },
+        ],
+
+        select: {
+          id: true,
+          clubId: true,
+          kind: true,
+          status: true,
+          feeType: true,
+          quotedAmount: true,
+          currency: true,
+          submittedAt: true,
+          paymentDeadlineAt: true,
+          processingGraceEndsAt: true,
+          paidAt: true,
+          endReason: true,
+
+          club: {
+            select: {
+              id: true,
+              name: true,
+              classification: true,
+              status: true,
+            },
+          },
+
+          payments: {
+            orderBy: [
+              { createdAt: 'desc' },
+              { id: 'desc' },
+            ],
+
+            select: {
+              id: true,
+              method: true,
+              status: true,
+              amount: true,
+              currency: true,
+              confirmedAt: true,
+
+              attempts: {
+                orderBy: [
+                  { initiatedAt: 'desc' },
+                  { id: 'desc' },
+                ],
+
+                take: 1,
+
+                select: {
+                  id: true,
+                  status: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+    ]);
+
+  const membershipItems = memberships.map(
+    membership => ({
+      ...membership,
+
+      status:
+        membership.expiresAt <= now
+          ? 'EXPIRED' as const
+          : membership.activatedAt > now
+            ? 'UPCOMING' as const
+            : 'ACTIVE' as const,
+    }),
+  );
+
+  const applicationItems = applications.map(
+    application => {
+      const {
+        payments,
+        ...details
+      } = application;
+
+      const payment =
+        payments.find(
+          item => item.status === 'CONFIRMED',
+        ) ??
+        payments.find(
+          item =>
+            item.status === 'PROCESSING' ||
+            item.status === 'AWAITING_CASH',
+        ) ??
+        payments[0] ??
+        null;
+
+      return {
+        ...details,
+
+        quotedAmount:
+          details.quotedAmount.toFixed(2),
+
+        payment: payment
+          ? {
+              id: payment.id,
+              method: payment.method,
+              status: payment.status,
+              amount: payment.amount.toFixed(2),
+              currency: payment.currency,
+              confirmedAt: payment.confirmedAt,
+
+              latestAttempt:
+                payment.attempts[0] ?? null,
+            }
+          : null,
+      };
+    },
+  );
+
+  const activeMemberships =
+    membershipItems.filter(
+      membership => membership.status === 'ACTIVE',
+    ).length;
+
+  const pendingApplicationsCount =
+    applicationItems.filter(
+      application =>
+        application.status === 'PENDING_PAYMENT' ||
+        application.status === 'PAYMENT_PROCESSING',
+    ).length;
+
+  return {
+    checkedAt: now,
+
+    student: {
+      fullName:
+        account.universityStudent.fullName,
+
+      profilePhotoUrl:
+        account.profilePhotoUrl,
+    },
+
+    memberships: membershipItems,
+
+    applications: applicationItems,
+
+    stats: {
+      activeMemberships,
+
+      pendingApplications:
+        pendingApplicationsCount,
+    },
+  };
+}
+  async getApplicationStatus(
+    accountId: string,
+    applicationId: string,
+  ) {
+  const account =
+    await this.prisma.account.findUnique({
+      where: {
+        id: accountId,
+      },
+
+      select: {
+        role: true,
+        status: true,
+        universityStudentId: true,
+      },
+    });
+
+  if (
+    !account ||
+    account.role !== 'STUDENT' ||
+    account.status !== 'ACTIVE' ||
+    !account.universityStudentId
+  ) {
+    throw new ForbiddenException({
+      code: 'STUDENT_ACCOUNT_REQUIRED',
+
+      message:
+        'An active student account is required.',
+    });
+  }
+
+  const studentId =
+    account.universityStudentId;
+
+  /*
+   * Check ownership before performing
+   * any lifecycle reconciliation.
+   */
+  const existing =
+    await this.prisma.membershipApplication.findFirst({
+      where: {
+        id: applicationId,
+        studentId,
+      },
+
+      select: {
+        id: true,
+      },
+    });
+
+  if (!existing) {
+    throw new NotFoundException(
+      'Membership application not found.',
+    );
+  }
+
+  await reconcileApplicationById(
+    this.prisma,
+    applicationId,
+  );
+
+  const application =
+    await this.prisma.membershipApplication.findFirst({
+      where: {
+        id: applicationId,
+        studentId,
+      },
+
+      include: {
+        club: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+
+        membership: {
+          select: {
+            id: true,
+            membershipNumber: true,
+            activatedAt: true,
+            expiresAt: true,
+          },
+        },
+
+        boardNomination: {
+          select: {
+            id: true,
+            position: true,
+            status: true,
+            deadlineAt: true,
+            qualifiedAt: true,
+            boardAppointmentId: true,
+          },
+        },
+
+        payments: {
+          orderBy: [
+            { createdAt: 'desc' },
+            { id: 'desc' },
+          ],
+
+          include: {
+            attempts: {
+              orderBy: [
+                { initiatedAt: 'desc' },
+                { id: 'desc' },
+              ],
+
+              take: 1,
+            },
+          },
+        },
+      },
+    });
+
+  if (!application) {
+    throw new NotFoundException(
+      'Membership application not found.',
+    );
+  }
+
+  /*
+   * A confirmed payment takes precedence.
+   * Otherwise prefer the currently live payment.
+   */
+  const payment =
+    application.payments.find(
+      item => item.status === 'CONFIRMED',
+    ) ??
+    application.payments.find(
+      item =>
+        item.status === 'PROCESSING' ||
+        item.status === 'AWAITING_CASH',
+    ) ??
+    application.payments[0] ??
+    null;
+
+  const attempt =
+    payment?.attempts[0] ?? null;
+
+  const now = new Date();
+
+  const canRetry =
+    application.status === 'PENDING_PAYMENT' &&
+    now < application.paymentDeadlineAt &&
+    payment?.status === 'FAILED' &&
+    attempt?.status === 'FAILED';
+
+  return {
+    checkedAt: now,
+
+    application: {
+      id: application.id,
+
+      kind: application.kind,
+
+      status: application.status,
+
+      feeType: application.feeType,
+
+      quotedAmount:
+        application.quotedAmount.toFixed(2),
+
+      currency: application.currency,
+
+      submittedAt: application.submittedAt,
+
+      paymentDeadlineAt:
+        application.paymentDeadlineAt,
+
+      processingGraceEndsAt:
+        application.processingGraceEndsAt,
+
+      paidAt: application.paidAt,
+
+      endReason: application.endReason,
+    },
+
+    club: application.club,
+
+    payment: payment
+      ? {
+          id: payment.id,
+
+          method: payment.method,
+
+          provider: payment.provider,
+
+          status: payment.status,
+
+          amount: payment.amount.toFixed(2),
+
+          currency: payment.currency,
+
+          confirmedAt: payment.confirmedAt,
+        }
+      : null,
+
+    attempt: attempt
+      ? {
+          id: attempt.id,
+
+          status: attempt.status,
+
+          initiatedAt: attempt.initiatedAt,
+
+          nominalDeadlineAt:
+            attempt.nominalDeadlineAt,
+
+          processingGraceEndsAt:
+            attempt.processingGraceEndsAt,
+        }
+      : null,
+
+    membership: application.membership,
+
+    nomination: application.boardNomination,
+
+    canRetry,
+  };
+}
   async createOrdinaryApplication(
     accountId: string,
     clubId: string,

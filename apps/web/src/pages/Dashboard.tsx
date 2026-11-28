@@ -1,61 +1,362 @@
+import { useState } from 'react'
+
 import { UserRound } from 'lucide-react'
+
 import type { SignedInAccount } from './SignIn'
+
 import PinnedStats from '../components/PinnedStats'
 
-type DashboardProps = { 
-   account: SignedInAccount
-   onClubs: () => void
-   onProfile: () => void }
+import { Btn } from '../components/PaymentUI'
 
-export default function Dashboard({ account, onClubs, onProfile }: DashboardProps) {
-  const cards = [
-  { label: 'Active memberships', color: 'bg-lilac' },
-  { label: 'Upcoming events', color: 'bg-butter' },
-  { label: 'Payments pending', color: 'bg-rose-soft' },
-  { label: 'Unread alerts', color: 'bg-mint' },
-]
+import MembershipCard from './MembershipCard'
+
+import MembershipCardModal from '../components/MembershipCardModal'
+
+import MembershipApplications from '../components/MembershipApplications'
+
+import StudentBoardNominations from '../components/StudentBoardNominations'
+
+import DashboardNotifications from '../components/DashboardNotifications'
+
+import {
+  useStudentMemberships,
+} from '../hooks/useStudentMemberships'
+
+import type {
+  StudentMembership,
+  MembershipCardStatus,
+} from '../api/membership.types'
+
+type DashboardProps = {
+  account: SignedInAccount
+  accessToken: string
+  onClubs: () => void
+  onProfile: () => void
+  onClub: (clubId: string) => void
+}
+
+const statusOrder: Record<
+  MembershipCardStatus,
+  number
+> = {
+  ACTIVE: 0,
+  UPCOMING: 1,
+  EXPIRED: 2,
+}
+
+export default function Dashboard({
+  account,
+  accessToken,
+  onClubs,
+  onProfile,
+  onClub,
+}: DashboardProps) {
+  const {
+    data,
+    error,
+    loading,
+    refresh,
+  } = useStudentMemberships(accessToken)
+
+  const [cardId, setCardId] =
+    useState<string | null>(null)
+
+  const student = data?.student
+
+  const memberships =
+    data?.memberships ?? []
+
+  const sorted = [...memberships].sort(
+    (a, b) =>
+      statusOrder[a.status] -
+      statusOrder[b.status],
+  )
+
+  const card =
+    memberships.find(
+      membership => membership.id === cardId,
+    ) ?? null
+
+  const stats = [
+    {
+      k: 'Active memberships',
+      v: data?.stats.activeMemberships ?? '—',
+      bg: 'bg-lilac',
+    },
+    {
+      k: 'Upcoming events',
+      v: '—',
+      bg: 'bg-butter',
+    },
+    {
+      k: 'Payments pending',
+      v: data?.stats.pendingApplications ?? '—',
+      bg: 'bg-rose-soft',
+    },
+    {
+      k: 'Unread alerts',
+      v: '—',
+      bg: 'bg-mint',
+    },
+  ]
+
+  function openCard(
+    membership: StudentMembership,
+  ) {
+    setCardId(membership.id)
+  }
+
   return (
     <main className="mx-auto max-w-7xl px-5 pb-24 pt-12 sm:px-8">
+
+      {/* Student greeting */}
+
       <header className="flex flex-wrap items-center gap-6">
 
-  <span className="grid size-20 place-items-center rounded-full border-4 border-card bg-lilac shadow-md">
-    <UserRound size={30} />
-  </span>
+        {student?.profilePhotoUrl ? (
+          <img
+            src={student.profilePhotoUrl}
+            alt=""
+            className="size-20 rounded-full border-4 border-card object-cover shadow-md"
+          />
+        ) : (
+          <span className="grid size-20 place-items-center rounded-full border-4 border-card bg-lilac shadow-md">
+            <UserRound size={30} />
+          </span>
+        )}
 
-  <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1">
 
-    <p className="font-mono text-xs uppercase tracking-[0.2em] text-rose">
-      Student dashboard
-    </p>
+          <p className="font-mono text-xs uppercase tracking-[0.2em] text-rose">
+            Student dashboard
+          </p>
 
-    <h1 className="mt-2 font-display text-5xl leading-none sm:text-7xl">
-      Hi, {account.universityStudent?.fullName?.split(' ')[0] ?? 'Student'}.
-    </h1>
+          <h1 className="mt-2 font-display text-5xl leading-none sm:text-7xl">
+            Hi, {
+              (
+                student?.fullName ??
+                account.universityStudent?.fullName ??
+                'Student'
+              ).split(' ')[0]
+            }.
+          </h1>
 
-  </div>
+        </div>
 
-  <button
-    type="button"
-    onClick={onProfile}
-    className="rounded-full border border-ink/20 px-5 py-2.5 text-sm font-semibold text-ink transition hover:bg-paper-2"
-  >
-    View profile
-  </button>
+        <button
+          type="button"
+          onClick={onProfile}
+          className="rounded-full border border-ink/20 px-5 py-2.5 text-sm font-semibold text-ink transition hover:bg-paper-2"
+        >
+          View profile
+        </button>
 
-</header>
-      <PinnedStats
-  stats={cards.map(({ label, color }) => ({
-    k: label,
-    v: '—',
-    bg: color,
-  }))}
-/>
+      </header>
 
-      <section className="mt-12 rounded-3xl border border-ink/10 bg-card p-7 sm:p-10">
-        <h2 className="font-display text-4xl">My memberships</h2>
-        <p className="mt-3 max-w-xl text-ink-2">Membership data will appear here after the membership and payment APIs are implemented. No demo memberships or payments are shown.</p>
-        <button type="button" onClick={onClubs} className="mt-6 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-paper transition hover:bg-plum-2">Explore clubs</button>
-      </section>
+      <PinnedStats stats={stats} />
+
+      {/* Full-width nomination section */}
+
+      <StudentBoardNominations
+        accessToken={accessToken}
+        onClub={onClub}
+      />
+
+      {/* Original Figma two-column dashboard layout */}
+
+      <div className="mt-6 grid gap-10 lg:grid-cols-[1fr_400px]">
+
+        {/* Left column */}
+
+        <div className="min-w-0 space-y-14">
+
+          <section>
+
+            <h2 className="mb-5 font-display text-4xl">
+              My memberships
+            </h2>
+
+            {loading && (
+              <p
+                role="status"
+                className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2"
+              >
+                Loading memberships...
+              </p>
+            )}
+
+            {error && (
+              <div className="rounded-3xl border border-ink/10 bg-card p-6">
+
+                <p
+                  role="alert"
+                  className="text-sm text-ink-2"
+                >
+                  {error}
+                </p>
+
+                <Btn
+                  className="mt-4"
+                  onClick={refresh}
+                >
+                  Try again
+                </Btn>
+
+              </div>
+            )}
+
+            {!loading &&
+              !error &&
+              student &&
+              (
+                sorted.length === 0 ? (
+                  <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
+                    No memberships yet.{' '}
+
+                    <button
+                      type="button"
+                      className="font-semibold underline"
+                      onClick={onClubs}
+                    >
+                      Find a club
+                    </button>
+                  </p>
+                ) : (
+                  <div className="grid gap-5 sm:grid-cols-2">
+
+                    {sorted.map(m => (
+                      <div
+                        key={m.id}
+                        className="min-w-0"
+                      >
+
+                        <button
+                          type="button"
+                          onClick={() => openCard(m)}
+                          className="block w-full text-left transition hover:-translate-y-1"
+                          aria-label={`Open ${m.club.name} card`}
+                        >
+
+                          <MembershipCard
+                            m={m}
+                            student={student}
+                          />
+
+                        </button>
+
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-sm">
+
+                          <button
+                            type="button"
+                            onClick={() => onClub(m.clubId)}
+                            className="font-semibold hover:underline"
+                          >
+                            {m.club.name}
+                          </button>
+
+                          {m.status === 'ACTIVE' && (
+                            <span className="inline-flex items-center rounded-full bg-mint px-2.5 py-1 text-xs font-semibold text-[#16342a]">
+                              Active
+                            </span>
+                          )}
+
+                          {m.status === 'UPCOMING' && (
+                            <span className="inline-flex items-center rounded-full bg-butter px-2.5 py-1 text-xs font-semibold">
+                              Upcoming
+                            </span>
+                          )}
+
+                          {m.status === 'EXPIRED' &&
+                            m.club.status === 'ACTIVE' && (
+                              <Btn
+                                size="sm"
+                                v="rose"
+                                onClick={() => onClub(m.clubId)}
+                              >
+                                Renew
+                              </Btn>
+                            )}
+
+                          {m.status === 'EXPIRED' &&
+                            m.club.status === 'ARCHIVED' && (
+                              <span className="inline-flex items-center rounded-full bg-ink/10 px-2.5 py-1 text-xs font-semibold">
+                                Expired
+                              </span>
+                            )}
+
+                        </div>
+
+                      </div>
+                    ))}
+
+                  </div>
+                )
+              )}
+
+          </section>
+
+          {/* Invitations: reserved for future integration */}
+
+          <section>
+
+            <h2 className="mb-5 font-display text-4xl">
+              Invitations
+            </h2>
+
+            <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
+              Your invitations will appear here when the
+              invitations feature becomes available.
+            </p>
+
+          </section>
+
+          {/* Real monthly application and payment history */}
+
+          {!loading && !error && data && (
+            <MembershipApplications
+              applications={data.applications}
+              onClub={onClub}
+            />
+          )}
+
+          {/* Original upcoming events section */}
+
+          <section>
+
+            <h2 className="mb-5 font-display text-4xl">
+              My upcoming events
+            </h2>
+
+            <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
+              Your registered events will appear here
+              when event registration becomes available.
+            </p>
+
+          </section>
+
+        </div>
+
+        {/* Right column: original Notifications sidebar */}
+
+        <DashboardNotifications />
+
+      </div>
+
+      {/* Existing membership card popup */}
+
+      {card && student && (
+        <MembershipCardModal
+          key={card.id}
+          membership={card}
+          student={student}
+          onClose={() => setCardId(null)}
+          onRenew={clubId => {
+            setCardId(null)
+            onClub(clubId)
+          }}
+        />
+      )}
+
     </main>
   )
 }

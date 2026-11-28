@@ -1,0 +1,3 @@
+-- AlterEnum
+ALTER TYPE "ApplicationEndReason"
+ADD VALUE 'SUPERSEDED_BY_BOARD_NOMINATION';

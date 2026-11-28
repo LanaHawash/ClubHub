@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, Building2, CalendarDays, CreditCard, LayoutDashboard, Mail, Users } from 'lucide-react'
+import ClubAdminPayments from './ClubAdminPayments'
+import ClubAdminMembers from './ClubAdminMembers'
 
 type Club = {
   id: string
@@ -67,7 +69,34 @@ export default function ClubAdminDashboard({ accessToken, clubId, onBack }: Prop
   const currentLabel = NAV.find(([key]) => key === section)?.[1] ?? 'Overview'
 
   function sectionBody() {
-    if (!club) return null
+  if (!club) return null
+if (section === 'members') {
+  return (
+    <ClubAdminMembers
+      key={`${clubId}:${accessToken}`}
+
+      accessToken={accessToken}
+
+      clubId={clubId}
+
+      clubName={club.name}
+
+      onPayments={() => {
+        setSection('payments')
+      }}
+    />
+  )
+}
+  if (section === 'payments') {
+    return (
+      <ClubAdminPayments
+        key={`${clubId}:${accessToken}`}
+        accessToken={accessToken}
+        clubId={clubId}
+        clubName={club.name}
+      />
+    )
+  }
     if (section === '') {
       return (
         <>

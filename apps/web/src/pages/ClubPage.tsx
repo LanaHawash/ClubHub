@@ -1,4 +1,8 @@
-import { useEffect, useState } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import {
   ArrowLeft,
   Users,
@@ -11,6 +15,28 @@ import {
   membershipUtcToDate,
   membershipUtcToInclusiveClosingDate,
 } from '../utils/membershipDates'
+import PaymentSelectionModal from '../components/PaymentSelectionModal'
+import MembershipPaymentResult from '../components/MembershipPaymentResult'
+import MembershipCardModal from '../components/MembershipCardModal'
+import BoardNominationMembership from '../components/BoardNominationMembership'
+import { Btn } from '../components/PaymentUI'
+import Payment from './Payment'
+import {
+  createMembershipApplication,
+  selectCashPayment,
+  getStudentMemberships,
+} from '../api/membership'
+import type {
+  PaymentMethod,
+  MembershipAction,
+  PendingMembershipApplication,
+  PendingBoardNomination,
+  ActiveMembership,
+  MembershipCheckout,
+  StudentMembership,
+  MembershipCardStudent,
+} from '../api/membership.types'
+
 type ApiClub = {
   id: string
   name: string
@@ -59,6 +85,7 @@ type MembershipAvailability = {
 
 type StudentMembershipEligibility = {
   eligible: boolean
+
   reason:
     | 'ELIGIBLE'
     | 'FACULTY_NOT_ALLOWED'
@@ -69,22 +96,45 @@ type StudentMembershipEligibility = {
   membership: {
     registrationAvailable: boolean
     availabilityStatus: MembershipAvailabilityStatus
+
     alreadyActiveMember: boolean
     activeMembershipExpiresAt: string | null
+
     hasPreviousMembership: boolean
+
     canApply: boolean
-    feeType: 'FIRST_TIME' | 'RENEWAL' | null
+
+    feeType:
+      | 'FIRST_TIME'
+      | 'RENEWAL'
+      | null
+
     amount: string | null
     currency: string | null
     feeVersionId: string | null
+
+    action: MembershipAction
+
+    activeMembership: ActiveMembership | null
+
+    hasPendingApplication: boolean
+    pendingApplication: PendingMembershipApplication | null
+
+    hasPendingBoardNomination: boolean
+    pendingBoardNomination: PendingBoardNomination | null
   }
 }
 
 type ClubPageProps = {
   clubId: string
+
   onBack: () => void
+
   accessToken: string | null
+
   onSignIn: () => void
+
+  onDashboard: () => void
 }
 
 function formatMembershipDate(
@@ -219,9 +269,14 @@ function BoardAvatar({
 
 export default function ClubPage({
   clubId,
+
   onBack,
+
   accessToken,
+
   onSignIn,
+
+  onDashboard,
 }: ClubPageProps) {
   const [club, setClub] = useState<ApiClub | null>(null)
   const [leadership, setLeadership] = useState<Leadership | null>(null)
@@ -238,6 +293,48 @@ const [membershipLoading, setMembershipLoading] =
   useState(true)
 
 const [membershipError, setMembershipError] =
+  useState<string | null>(null)
+
+  const [joinOpen, setJoinOpen] =
+  useState(false)
+
+const [paymentSubmitting, setPaymentSubmitting] =
+  useState(false)
+
+const [paymentError, setPaymentError] =
+  useState<string | null>(null)
+
+const [membershipRefresh, setMembershipRefresh] =
+  useState(0)
+
+const paymentSubmissionRef =
+  useRef(false)
+
+  const [checkout, setCheckout] =
+  useState<MembershipCheckout | null>(null)
+
+  const [paymentResult, setPaymentResult] =
+  useState<MembershipCheckout | null>(null)
+
+  const [cardOpen, setCardOpen] =
+  useState(false)
+
+const [selectedMembershipCard, setSelectedMembershipCard] =
+  useState<StudentMembership | null>(null)
+
+const [membershipCardStudent, setMembershipCardStudent] =
+  useState<MembershipCardStudent | null>(null)
+
+const [cardLoading, setCardLoading] =
+  useState(false)
+
+const [cardError, setCardError] =
+  useState<string | null>(null)
+
+const cardRequestRef =
+  useRef<AbortController | null>(null)
+
+const [cardAccessToken, setCardAccessToken] =
   useState<string | null>(null)
 
 useEffect(() => {
@@ -314,7 +411,13 @@ useEffect(() => {
   void loadMembership()
 
   return () => controller.abort()
-}, [clubId, accessToken])
+}, [
+  clubId,
+
+  accessToken,
+
+  membershipRefresh,
+])
   useEffect(() => {
     const controller = new AbortController()
     async function loadClub() {
@@ -344,6 +447,342 @@ useEffect(() => {
     return () => controller.abort()
   }, [clubId])
 
+  useEffect(() => {
+  setCardOpen(false)
+  setSelectedMembershipCard(null)
+  setMembershipCardStudent(null)
+  setCardAccessToken(null)
+  setCardLoading(false)
+  setCardError(null)
+
+  return () => {
+    cardRequestRef.current?.abort()
+    cardRequestRef.current = null
+  }
+}, [clubId, accessToken])
+async function openMembershipCard(
+  requestedStatus: 'ACTIVE' | 'EXPIRED',
+) {
+  if (!accessToken || cardRequestRef.current) {
+    return
+  }
+
+  const controller = new AbortController()
+
+  cardRequestRef.current = controller
+
+  setCardLoading(true)
+  setCardError(null)
+  setCardOpen(false)
+  setSelectedMembershipCard(null)
+  setMembershipCardStudent(null)
+
+  try {
+    const result = await getStudentMemberships(
+      accessToken,
+      controller.signal,
+    )
+
+    if (controller.signal.aborted) {
+      return
+    }
+
+    const membership = result.memberships
+      .filter(
+        item =>
+          item.clubId === clubId &&
+          item.status === requestedStatus,
+      )
+      .sort(
+        (a, b) =>
+          new Date(b.expiresAt).getTime() -
+          new Date(a.expiresAt).getTime(),
+      )[0]
+
+    if (!membership) {
+      setCardError(
+        requestedStatus === 'ACTIVE'
+          ? 'No active membership card is available.'
+          : 'No expired membership card is available.',
+      )
+
+      setMembershipRefresh(
+        current => current + 1,
+      )
+
+      return
+    }
+
+    setSelectedMembershipCard(membership)
+
+    setMembershipCardStudent(result.student)
+    setCardAccessToken(accessToken)
+
+    setCardOpen(true)
+  } catch (error) {
+    if (controller.signal.aborted) {
+      return
+    }
+
+    setCardError(
+      error instanceof Error
+        ? error.message
+        : 'Unable to load your membership card.',
+    )
+  } finally {
+    if (cardRequestRef.current === controller) {
+      cardRequestRef.current = null
+
+      setCardLoading(false)
+    }
+  }
+}
+
+function closeMembershipCard() {
+  setCardOpen(false)
+  setCardAccessToken(null)
+
+  setSelectedMembershipCard(null)
+
+  setMembershipCardStudent(null)
+
+  setCardError(null)
+}
+function viewNominationPaymentStatus() {
+  const pending = membershipEligibility?.membership.pendingApplication
+  if (!pending || !club || !accessToken || pending.kind !== 'BOARD_ONBOARDING') return
+  setJoinOpen(false)
+  setPaymentResult({
+    applicationId: pending.id,
+    clubId,
+    clubName: club.name,
+    kind: pending.kind,
+    feeType: pending.feeType,
+    amount: pending.quotedAmount,
+    currency: pending.currency,
+    paymentDeadlineAt: pending.paymentDeadlineAt,
+  })
+  window.scrollTo(0, 0)
+}
+
+function openPaymentSelection() {
+  setPaymentError(null)
+
+  setJoinOpen(true)
+}
+
+function closePaymentSelection() {
+  if (paymentSubmissionRef.current) {
+    return
+  }
+
+  setJoinOpen(false)
+
+  setPaymentError(null)
+}
+
+async function submitMembershipPayment(
+  method: PaymentMethod,
+) {
+  if (
+    !accessToken ||
+    !club ||
+    paymentSubmissionRef.current
+  ) {
+    return
+  }
+
+  const membership =
+    membershipEligibility?.membership
+
+  if (!membership) {
+    return
+  }
+
+  const pending =
+    membership.pendingApplication
+
+  if (
+    !pending &&
+    !membership.canApply
+  ) {
+    return
+  }
+
+  if (pending?.kind === 'BOARD_ONBOARDING') {
+    if (!membership.pendingBoardNomination ||
+        pending.nominalDeadlinePassed ||
+        Date.now() >= Math.min(
+          Date.parse(pending.paymentDeadlineAt),
+          Date.parse(membership.pendingBoardNomination.deadlineAt),
+        )) {
+      setJoinOpen(false)
+      setPaymentError('The nomination payment deadline has passed. Refresh your nomination status.')
+      setMembershipRefresh(current => current + 1)
+      return
+    }
+    if (pending.status === 'PAYMENT_PROCESSING' ||
+        pending.paymentStatus === 'PROCESSING' ||
+        pending.paymentStatus === 'AWAITING_CASH') return
+  }
+
+  paymentSubmissionRef.current = true
+
+  setPaymentSubmitting(true)
+
+  setPaymentError(null)
+
+  try {
+    /*
+     * Reuse the existing application whenever
+     * one is already available.
+     */
+    const application =
+      pending ??
+      (
+        await createMembershipApplication(
+          accessToken,
+
+          clubId,
+        )
+      ).application
+
+    if (method === 'ONLINE') {
+      setCheckout({
+        applicationId:
+          application.id,
+
+        clubId,
+
+        clubName:
+          club.name,
+
+        kind:
+          application.kind,
+
+        feeType:
+          application.feeType,
+
+        amount:
+          application.quotedAmount,
+
+        currency:
+          application.currency,
+
+        paymentDeadlineAt:
+          application.paymentDeadlineAt,
+      })
+
+      setJoinOpen(false)
+
+      window.scrollTo(0, 0)
+
+      return
+    }
+
+    await selectCashPayment(
+      accessToken,
+
+      application.id,
+    )
+
+    setJoinOpen(false)
+
+    setMembershipRefresh(
+      current => current + 1,
+    )
+  } catch (error) {
+    setPaymentError(
+      error instanceof Error
+        ? error.message
+        : 'Unable to submit your membership application.',
+    )
+
+    /*
+     * Reconcile the actual application state.
+     * A request might have committed before
+     * a later network or payment error occurred.
+     */
+    setMembershipRefresh(
+      current => current + 1,
+    )
+  } finally {
+    paymentSubmissionRef.current = false
+
+    setPaymentSubmitting(false)
+  }
+}
+if (
+  paymentResult &&
+  paymentResult.clubId === clubId &&
+  accessToken
+) {
+  return (
+    <MembershipPaymentResult
+      key={paymentResult.applicationId}
+
+      checkout={paymentResult}
+
+      accessToken={accessToken}
+
+      onBack={() => {
+        setPaymentResult(null)
+
+        setMembershipRefresh(
+          current => current + 1,
+        )
+
+        window.scrollTo(0, 0)
+      }}
+
+      onDashboard={() => {
+        setPaymentResult(null)
+
+        onDashboard()
+      }}
+
+      onRetry={() => {
+        setCheckout(paymentResult)
+
+        setPaymentResult(null)
+
+        window.scrollTo(0, 0)
+      }}
+    />
+  )
+}
+
+if (
+  checkout &&
+  checkout.clubId === clubId &&
+  accessToken
+) {
+  return (
+    <Payment
+      checkout={checkout}
+
+      accessToken={accessToken}
+
+      onBack={() => {
+        setCheckout(null)
+
+        setMembershipRefresh(
+          current => current + 1,
+        )
+
+        window.scrollTo(0, 0)
+      }}
+
+      onProcessing={() => {
+        setPaymentResult(checkout)
+
+        setCheckout(null)
+
+        window.scrollTo(0, 0)
+      }}
+    />
+  )
+}
   if (loading) return <div className="mx-auto max-w-7xl px-6 py-24">Loading club...</div>
   if (error || !club) return (
     <div className="mx-auto max-w-7xl px-6 py-24">
@@ -431,27 +870,207 @@ useEffect(() => {
           'Membership information is currently unavailable.'}
       </p>
 
-    ) : membershipEligibility?.membership.alreadyActiveMember ? (
-
+    ) : membershipEligibility?.membership.pendingBoardNomination &&
+        membershipEligibility.membership.pendingApplication?.kind === 'BOARD_ONBOARDING' ? (
       <>
-        <p className="mt-3 flex items-center gap-2 font-display text-4xl">
-          <BadgeCheck className="text-mint" />
-          You're a member
-        </p>
+        <BoardNominationMembership
+          nomination={membershipEligibility.membership.pendingBoardNomination}
+          application={membershipEligibility.membership.pendingApplication}
+          alreadyActiveMember={membershipEligibility.membership.alreadyActiveMember}
+          submitting={paymentSubmitting}
+          onPayment={openPaymentSelection}
+          onRefresh={() => setMembershipRefresh(current => current + 1)}
+          onViewPaymentStatus={viewNominationPaymentStatus}
+        />
+        {membershipEligibility.membership.alreadyActiveMember && (
+          <Btn v="light" className="mt-3 w-full" disabled={cardLoading}
+            onClick={() => void openMembershipCard('ACTIVE')}>
+            {cardLoading ? 'Loading membership card...' : 'View my membership card'}
+          </Btn>
+        )}
+      </>
+   ) : membershipEligibility?.membership.action === 'AWAITING_CASH' ? (
 
-        {membershipEligibility.membership.activeMembershipExpiresAt && (
-          <p className="mt-3 text-sm text-white/70">
-            Active until{' '}
-            {formatMembershipDate(
-              membershipEligibility.membership.activeMembershipExpiresAt
-            )}
-          </p>
+  <>
+    <p className="mt-3 font-display text-4xl">
+      Application pending
+    </p>
+
+    {membershipEligibility.membership.pendingApplication && (
+      <p className="mt-2 text-sm text-white/70">
+        Pay{' '}
+
+        {formatMembershipPrice(
+          membershipEligibility.membership.pendingApplication.quotedAmount,
+
+          membershipEligibility.membership.pendingApplication.currency,
         )}
 
-        <p className="mt-5 text-sm text-white/70">
-          Your membership is currently active.
-        </p>
-      </>
+        {' '}in person to the{' '}
+
+        {membershipEligibility.membership.pendingApplication.kind === 'BOARD_ONBOARDING'
+          ? 'Deanship'
+          : 'club treasurer'}
+
+        {' '}before{' '}
+
+        <strong className="text-white">
+          {new Date(
+            membershipEligibility.membership.pendingApplication.paymentDeadlineAt,
+          ).toLocaleString('en-GB', {
+            timeZone: 'Asia/Hebron',
+
+            day: 'numeric',
+
+            month: 'short',
+
+            year: 'numeric',
+
+            hour: '2-digit',
+
+            minute: '2-digit',
+          })}
+        </strong>.
+
+        {' '}After that it expires.
+      </p>
+    )}
+
+    <div className="mt-6 rounded-2xl bg-white/10 p-4 text-sm">
+      Awaiting payment confirmation.
+    </div>
+
+    <button
+      type="button"
+      onClick={() => {
+        setMembershipRefresh(
+          current => current + 1,
+        )
+      }}
+      className="mt-3 w-full rounded-full border border-white/30 px-6 py-3 text-sm font-semibold transition hover:bg-white/10"
+    >
+      Refresh payment status
+    </button>
+  </>
+
+) : membershipEligibility?.membership.action === 'PAYMENT_PROCESSING' ? (
+
+  <>
+  <p className="mt-3 font-display text-4xl">
+    Payment processing
+  </p>
+
+  <p className="mt-2 text-sm text-white/70">
+    Your payment is awaiting confirmation.
+  </p>
+
+  <button
+    type="button"
+    onClick={() => {
+      const pending =
+        membershipEligibility.membership.pendingApplication
+
+      if (!pending) return
+
+      setPaymentResult({
+        applicationId: pending.id,
+
+        clubId,
+
+        clubName: club.name,
+
+        kind: pending.kind,
+
+        feeType: pending.feeType,
+
+        amount: pending.quotedAmount,
+
+        currency: pending.currency,
+
+        paymentDeadlineAt:
+          pending.paymentDeadlineAt,
+      })
+
+      window.scrollTo(0, 0)
+    }}
+    className="mt-6 w-full rounded-full border border-white/30 px-6 py-3 text-sm font-semibold transition hover:bg-white/10"
+  >
+    Refresh payment status
+  </button>
+</>
+
+) : membershipEligibility?.membership.action === 'CONTINUE_PAYMENT' ? (
+
+  <>
+    <p className="mt-3 font-display text-4xl">
+      Application pending
+    </p>
+
+    {membershipEligibility.membership.pendingApplication && (
+      <p className="mt-2 text-sm text-white/70">
+        {formatMembershipPrice(
+          membershipEligibility.membership.pendingApplication.quotedAmount,
+
+          membershipEligibility.membership.pendingApplication.currency,
+        )}
+      </p>
+    )}
+
+    <button
+      type="button"
+      onClick={openPaymentSelection}
+      disabled={paymentSubmitting}
+      className="mt-6 w-full rounded-full bg-butter px-6 py-3 font-semibold text-ink transition hover:opacity-90 disabled:opacity-60"
+    >
+      Continue payment
+    </button>
+  </>
+
+) : membershipEligibility?.membership.alreadyActiveMember ? (
+
+      <>
+  <p className="mt-3 flex items-center gap-2 font-display text-4xl">
+    <BadgeCheck className="text-mint" />
+
+    You're a member
+  </p>
+
+  {membershipEligibility?.membership.activeMembership
+    ?.membershipNumber && (
+    <p className="mt-3 font-mono text-sm text-white/70">
+      {
+        membershipEligibility.membership
+          .activeMembership.membershipNumber
+      }
+    </p>
+  )}
+
+  {membershipEligibility?.membership
+    .activeMembershipExpiresAt && (
+    <p className="text-sm text-white/70">
+      Active until{' '}
+
+      {formatMembershipDate(
+        membershipEligibility.membership
+          .activeMembershipExpiresAt,
+      )}
+    </p>
+  )}
+
+  <Btn
+    type="button"
+    v="butter"
+    className="mt-6 w-full"
+    disabled={cardLoading}
+    onClick={() => {
+      void openMembershipCard('ACTIVE')
+    }}
+  >
+    {cardLoading
+      ? 'Loading membership card...'
+      : 'View my membership card'}
+  </Btn>
+</>
 
     ) : (
 
@@ -600,30 +1219,59 @@ useEffect(() => {
 
                 <button
                   type="button"
-                  disabled
-                  aria-disabled="true"
-                  title={
-                    canApply
-                      ? 'Membership applications will be available in the next sprint.'
-                      : !isEligible
-                        ? 'You do not meet this club’s eligibility requirements.'
-                        : !registrationOpen
-                          ? 'Membership registration is not currently open.'
-                          : 'Membership applications are not available yet.'
+                  disabled={
+                    !canApply ||
+                    paymentSubmitting
                   }
-                  className="mt-6 w-full cursor-not-allowed rounded-full bg-butter px-6 py-3 font-semibold text-ink opacity-60"
+                  aria-disabled={
+                    !canApply ||
+                    paymentSubmitting
+                  }
+                  onClick={openPaymentSelection}
+                  title={
+                    !isEligible
+                      ? 'You do not meet this club’s eligibility requirements.'
+                      : !registrationOpen
+                        ? 'Membership registration is not currently open.'
+                        : undefined
+                  }
+                  className="mt-6 w-full rounded-full bg-butter px-6 py-3 font-semibold text-ink transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isReturning
                     ? 'Renew membership'
                     : 'Apply to join'}
                 </button>
+              )}
 
+              {isStudent && isReturning && !membership?.alreadyActiveMember && (
+                <button
+                  type="button"
+                  disabled={cardLoading}
+                  onClick={() => {
+                    void openMembershipCard('EXPIRED')
+                  }}
+                  className="mt-3 w-full text-center text-sm text-white/70 underline underline-offset-4 hover:text-white disabled:opacity-50"
+                >
+                  {cardLoading
+                    ? 'Loading membership card...'
+                    : 'View my expired card'}
+                </button>
               )}
             </>
           )
         })()}
       </>
 
+    )}
+
+    {paymentError && !joinOpen && (
+      <p role="alert" className="mt-4 rounded-xl bg-rose/15 p-3 text-sm text-rose-soft">{paymentError}</p>
+    )}
+
+    {cardError && (
+      <p role="alert" className="mt-4 rounded-xl bg-rose/15 p-3 text-sm text-rose-soft">
+        {cardError}
+      </p>
     )}
 
     {club.contactEmail && (
@@ -644,6 +1292,75 @@ useEffect(() => {
   </div>
 </aside>
       </div>
+
+      {joinOpen &&
+        membershipEligibility?.membership &&
+        (
+          membershipEligibility.membership.pendingApplication ||
+          membershipEligibility.membership.canApply
+        ) && (
+
+        <PaymentSelectionModal
+          open={joinOpen}
+
+          clubName={club.name}
+
+          feeType={
+            membershipEligibility.membership.pendingApplication?.feeType ??
+            membershipEligibility.membership.feeType ??
+            'FIRST_TIME'
+          }
+
+          applicationKind={
+            membershipEligibility.membership.pendingApplication?.kind ??
+            'ORDINARY'
+          }
+
+          amount={
+            membershipEligibility.membership.pendingApplication?.quotedAmount ??
+            membershipEligibility.membership.amount ??
+            ''
+          }
+
+          currency={
+            membershipEligibility.membership.pendingApplication?.currency ??
+            membershipEligibility.membership.currency ??
+            ''
+          }
+
+          submitting={paymentSubmitting}
+
+          error={paymentError}
+
+          onClose={closePaymentSelection}
+
+          onSubmit={method => {
+            void submitMembershipPayment(method)
+          }}
+
+          onlineAvailable={true}
+        />
+
+      )}
+
+      {cardOpen &&
+        accessToken &&
+        cardAccessToken === accessToken &&
+        selectedMembershipCard &&
+        membershipCardStudent &&
+        selectedMembershipCard.clubId === clubId && (
+          <MembershipCardModal
+            key={selectedMembershipCard.id}
+            membership={selectedMembershipCard}
+            student={membershipCardStudent}
+            onClose={closeMembershipCard}
+            onRenew={() => {
+              closeMembershipCard()
+              setMembershipRefresh(current => current + 1)
+            }}
+          />
+        )}
+
     </div>
   )
 }

@@ -50,6 +50,9 @@ import {
 import {
   parseBoardDate,
 } from '../../shared/membership/board-term';
+import {
+  replaceOrdinaryApplicationForNomination,
+} from '../../shared/membership/board-nomination-transition';
 
 @Injectable()
 export class BoardAppointmentsService {
@@ -369,39 +372,47 @@ export class BoardAppointmentsService {
      */
 
     const liveApplication =
-      await tx.membershipApplication.findFirst({
-        where: {
-          clubId,
+  await tx.membershipApplication.findFirst({
+    where: {
+      clubId,
 
-          studentId:
-            dto.studentId,
+      studentId:
+        dto.studentId,
 
-          status: {
-            in: [
-              'PENDING_PAYMENT',
-              'PAYMENT_PROCESSING',
-            ],
-          },
-        },
+      status: {
+        in: [
+          'PENDING_PAYMENT',
+          'PAYMENT_PROCESSING',
+        ],
+      },
+    },
+  });
 
-        select: {
-          id: true,
-          kind: true,
-          status: true,
-        },
-      });
+if (liveApplication) {
+  await replaceOrdinaryApplicationForNomination(
+    tx,
 
-    if (liveApplication) {
-      throw new ConflictException({
-        code: 'BOARD_CANDIDATE_HAS_LIVE_APPLICATION',
+    liveApplication,
 
-        message:
-          'The candidate already has a live membership application. Resolve it before creating a board nomination.',
+    now,
 
-        applicationId:
-          liveApplication.id,
-      });
-    }
+    {
+      replaceApplicationId:
+        dto.replaceApplicationId,
+
+      confirmNoCashCollected:
+        dto.confirmNoCashCollected,
+    },
+  );
+} else if (dto.replaceApplicationId) {
+  throw new ConflictException({
+    code: 'BOARD_APPLICATION_REPLACEMENT_CONFLICT',
+
+    message:
+      'The application selected for replacement is no longer pending. Refresh and review the candidate again.',
+  });
+}
+
 
     const existingNomination =
       await tx.boardNomination.findFirst({

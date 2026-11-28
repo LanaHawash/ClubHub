@@ -107,6 +107,7 @@ enum ApplicationEndReason {
   NOMINATION_TIMEOUT
   WITHDRAWN
   PAYMENT_FAILED
+  SUPERSEDED_BY_BOARD_NOMINATION
 }
 
 enum PaymentProviderEventStatus {

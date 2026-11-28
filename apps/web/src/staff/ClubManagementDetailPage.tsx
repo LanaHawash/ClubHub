@@ -11,6 +11,7 @@ import {
   membershipUtcToInclusiveClosingDate,
   formatMembershipDateTime,
 } from "../utils/membershipDates";
+import BoardNominationPaymentsPanel from "./BoardNominationPaymentsPanel";
 
 type Club = {
   id: string;
@@ -1986,17 +1987,25 @@ export default function ClubManagementDetailPage({
                 )}
               </section>
 
-              <div className="lg:col-span-2">
+              <div className="lg:col-span-2 space-y-6">
+
                 <BoardAppointmentsPanel
                   clubId={club.id}
                   accessToken={accessToken}
                 />
-                <div className="mt-6" />
-                {/* Sprint 3.5: Deanship administrator assignments */}
+
+                <BoardNominationPaymentsPanel
+                  key={`${club.id}:${accessToken}`}
+                  clubId={club.id}
+                  clubName={club.name}
+                  accessToken={accessToken}
+                />
+
                 <ClubAdministratorsPanel
                   clubId={club.id}
                   accessToken={accessToken}
                 />
+
               </div>
               <section className="lg:col-span-2 rounded-3xl border border-ink/10 bg-card p-5 sm:p-6">
                 <h2 className="mb-4 font-display text-2xl leading-none">

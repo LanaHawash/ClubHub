@@ -87,6 +87,12 @@ import {
 import {
   reconcileApplicationById,
 } from '../src/shared/membership/membership-lifecycle';
+import {
+  ClubMembersService,
+} from '../src/modules/clubs/club-members.service';
+import {
+  ClubFinancesService,
+} from '../src/modules/clubs/club-finances.service';
 
 describe('Sprint 6.C - Membership applications integration', () => {
   let prisma: PrismaService;
@@ -530,7 +536,1151 @@ async function simulateOnlinePaymentDeadline(
       await prisma.$disconnect();
     }
   });
+  describe('H.2.E - Club membership finances', () => {
+  function createFinancesService() {
+    return new ClubFinancesService(
+      prisma,
+      new ClubAdminAssignmentsService(prisma),
+    );
+  }
 
+  async function getReportingYear() {
+    const clock =
+      await prisma.$queryRaw<
+        { now: Date }[]
+      >`
+        SELECT clock_timestamp() AS now
+      `;
+
+    return Number(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Hebron',
+        year: 'numeric',
+      }).format(clock[0].now),
+    );
+  }
+
+  // TEST 1
+  it('returns zero confirmed membership income for a club without payments', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const service = createFinancesService();
+
+    const result =
+      await service.getMembershipFinances(
+        club.id,
+        administrator.account.id,
+      );
+
+    expect(result.income.membership).toBe('0.00');
+
+    expect(result.income.confirmedPayments).toBe(0);
+
+    expect(result.income.cash).toBe('0.00');
+
+    expect(result.income.online).toBe('0.00');
+
+    expect(result.current.activeMembers).toBe(0);
+
+    expect(result.history).toEqual([]);
+
+    expect(result.future).toEqual({
+      eventIncome: null,
+      expenses: null,
+      budgetRemaining: null,
+    });
+  });
+
+  // TEST 2
+  it('reports pending cash separately without counting it as confirmed income', async () => {
+    const fixture =
+      await createAwaitingCashApplication();
+
+    const administrator =
+      await createClubAdministrator(
+        fixture.club.id,
+      );
+
+    const service = createFinancesService();
+
+    const result =
+      await service.getMembershipFinances(
+        fixture.club.id,
+        administrator.account.id,
+      );
+
+    expect(result.income.membership).toBe('0.00');
+
+    expect(result.income.confirmedPayments).toBe(0);
+
+    expect(result.current.activeMembers).toBe(0);
+
+    expect(
+      result.current.pendingApplicationCount,
+    ).toBe(1);
+
+    expect(result.current.pendingCash).toEqual({
+      amount: '30.00',
+
+      count: 1,
+
+      ordinary: {
+        amount: '30.00',
+        count: 1,
+      },
+
+      boardNomination: {
+        amount: '0.00',
+        count: 0,
+      },
+    });
+
+    expect(result.history).toEqual([]);
+  });
+
+  // TEST 3
+  it('counts confirmed ordinary cash payments as membership income', async () => {
+    const fixture =
+      await createAwaitingCashApplication();
+
+    const administrator =
+      await createClubAdministrator(
+        fixture.club.id,
+      );
+
+    await paymentsService.confirmCashPayment(
+      administrator.account.id,
+      fixture.club.id,
+      fixture.payment.id,
+    );
+
+    const service = createFinancesService();
+
+    const result =
+      await service.getMembershipFinances(
+        fixture.club.id,
+        administrator.account.id,
+      );
+
+    expect(result.income.membership).toBe('30.00');
+
+    expect(result.income.confirmedPayments).toBe(1);
+
+    expect(result.income.firstTime).toBe('30.00');
+
+    expect(result.income.renewal).toBe('0.00');
+
+    expect(result.income.ordinary).toBe('30.00');
+
+    expect(result.income.boardNomination).toBe('0.00');
+
+    expect(result.income.cash).toBe('30.00');
+
+    expect(result.income.online).toBe('0.00');
+
+    expect(
+      result.income.cashByAuthority.clubAdministrator,
+    ).toBe('30.00');
+
+    expect(
+      result.income.cashByAuthority.deanship,
+    ).toBe('0.00');
+
+    expect(result.current.activeMembers).toBe(1);
+
+    expect(result.current.pendingCash.count).toBe(0);
+
+    expect(result.history).toHaveLength(1);
+
+    expect(result.history[0]).toMatchObject({
+      paymentId: fixture.payment.id,
+
+      applicationKind: 'ORDINARY',
+
+      feeType: 'FIRST_TIME',
+
+      amount: '30.00',
+
+      currency: 'ILS',
+
+      method: 'IN_PERSON',
+
+      status: 'CONFIRMED',
+
+      confirmedBy: {
+        role: 'STUDENT',
+      },
+    });
+  });
+
+  // TEST 4
+  it('does not double count an idempotently confirmed payment', async () => {
+    const fixture =
+      await createAwaitingCashApplication();
+
+    const administrator =
+      await createClubAdministrator(
+        fixture.club.id,
+      );
+
+    await paymentsService.confirmCashPayment(
+      administrator.account.id,
+      fixture.club.id,
+      fixture.payment.id,
+    );
+
+    await paymentsService.confirmCashPayment(
+      administrator.account.id,
+      fixture.club.id,
+      fixture.payment.id,
+    );
+
+    const service = createFinancesService();
+
+    const result =
+      await service.getMembershipFinances(
+        fixture.club.id,
+        administrator.account.id,
+      );
+
+    expect(result.income.membership).toBe('30.00');
+
+    expect(result.income.confirmedPayments).toBe(1);
+
+    expect(result.history).toHaveLength(1);
+
+    expect(result.current.activeMembers).toBe(1);
+  });
+
+  // TEST 5
+  it('includes verified online payments in membership income', async () => {
+    const fixture =
+      await createProcessingOnlinePayment();
+
+    const administrator =
+      await createClubAdministrator(
+        fixture.club.id,
+      );
+
+    const event =
+      await createOnlineProviderEvent(
+        fixture.attempt.id,
+        'SUCCEEDED',
+      );
+
+    await providerEventsService.processSignedEvent(
+      event,
+    );
+
+    const service = createFinancesService();
+
+    const result =
+      await service.getMembershipFinances(
+        fixture.club.id,
+        administrator.account.id,
+      );
+
+    expect(result.income.membership).toBe('30.00');
+
+    expect(result.income.online).toBe('30.00');
+
+    expect(result.income.cash).toBe('0.00');
+
+    expect(result.income.confirmedPayments).toBe(1);
+
+    expect(result.current.activeMembers).toBe(1);
+
+    expect(result.history[0]).toMatchObject({
+      paymentId: fixture.payment.id,
+
+      method: 'ONLINE',
+
+      provider: 'SIMULATED',
+
+      amount: '30.00',
+
+      status: 'CONFIRMED',
+    });
+  });
+
+  // TEST 6
+  it('excludes processing online payments from confirmed income', async () => {
+    const fixture =
+      await createProcessingOnlinePayment();
+
+    const administrator =
+      await createClubAdministrator(
+        fixture.club.id,
+      );
+
+    const service = createFinancesService();
+
+    const result =
+      await service.getMembershipFinances(
+        fixture.club.id,
+        administrator.account.id,
+      );
+
+    expect(result.income.membership).toBe('0.00');
+
+    expect(result.income.confirmedPayments).toBe(0);
+
+    expect(
+      result.current.pendingApplicationCount,
+    ).toBe(1);
+
+    expect(result.current.pendingCash.count).toBe(0);
+
+    expect(result.current.activeMembers).toBe(0);
+
+    expect(result.history).toEqual([]);
+  });
+
+  // TEST 7
+  it('excludes definitively failed online payments from confirmed income', async () => {
+    const fixture =
+      await createProcessingOnlinePayment();
+
+    const administrator =
+      await createClubAdministrator(
+        fixture.club.id,
+      );
+
+    const event =
+      await createOnlineProviderEvent(
+        fixture.attempt.id,
+        'FAILED',
+      );
+
+    await providerEventsService.processSignedEvent(
+      event,
+    );
+
+    const service = createFinancesService();
+
+    const result =
+      await service.getMembershipFinances(
+        fixture.club.id,
+        administrator.account.id,
+      );
+
+    expect(result.income.membership).toBe('0.00');
+
+    expect(result.income.confirmedPayments).toBe(0);
+
+    expect(result.current.activeMembers).toBe(0);
+
+    expect(result.history).toEqual([]);
+  });
+
+  // TEST 8
+  it('filters income by reporting year without changing current membership counts', async () => {
+    const fixture =
+      await createAwaitingCashApplication();
+
+    const administrator =
+      await createClubAdministrator(
+        fixture.club.id,
+      );
+
+    await paymentsService.confirmCashPayment(
+      administrator.account.id,
+      fixture.club.id,
+      fixture.payment.id,
+    );
+
+    const service = createFinancesService();
+
+    const year = await getReportingYear();
+
+    const current =
+      await service.getMembershipFinances(
+        fixture.club.id,
+        administrator.account.id,
+        year,
+      );
+
+    const previous =
+      await service.getMembershipFinances(
+        fixture.club.id,
+        administrator.account.id,
+        year - 1,
+      );
+
+    expect(current.income.membership).toBe('30.00');
+
+    expect(previous.income.membership).toBe('0.00');
+
+    expect(previous.income.confirmedPayments).toBe(0);
+
+    expect(previous.history).toEqual([]);
+
+    expect(current.current.activeMembers).toBe(1);
+
+    expect(previous.current.activeMembers).toBe(1);
+
+    expect(previous.reportingPeriod.year).toBe(
+      year - 1,
+    );
+  });
+
+  // TEST 9
+  it('does not remove current pending cash when viewing a previous financial year', async () => {
+    const fixture =
+      await createAwaitingCashApplication();
+
+    const administrator =
+      await createClubAdministrator(
+        fixture.club.id,
+      );
+
+    const service = createFinancesService();
+
+    const year = await getReportingYear();
+
+    const result =
+      await service.getMembershipFinances(
+        fixture.club.id,
+        administrator.account.id,
+        year - 1,
+      );
+
+    expect(result.income.membership).toBe('0.00');
+
+    expect(
+      result.current.pendingCash.amount,
+    ).toBe('30.00');
+
+    expect(
+      result.current.pendingCash.count,
+    ).toBe(1);
+  });
+
+  // TEST 10
+  it('excludes another club’s confirmed payments', async () => {
+    const first =
+      await createAwaitingCashApplication();
+
+    const second =
+      await createAwaitingCashApplication();
+
+    const firstAdmin =
+      await createClubAdministrator(
+        first.club.id,
+      );
+
+    const secondAdmin =
+      await createClubAdministrator(
+        second.club.id,
+      );
+
+    await paymentsService.confirmCashPayment(
+      firstAdmin.account.id,
+      first.club.id,
+      first.payment.id,
+    );
+
+    await paymentsService.confirmCashPayment(
+      secondAdmin.account.id,
+      second.club.id,
+      second.payment.id,
+    );
+
+    const service = createFinancesService();
+
+    const result =
+      await service.getMembershipFinances(
+        first.club.id,
+        firstAdmin.account.id,
+      );
+
+    expect(result.income.membership).toBe('30.00');
+
+    expect(result.income.confirmedPayments).toBe(1);
+
+    expect(result.history).toHaveLength(1);
+
+    expect(result.history[0].paymentId).toBe(
+      first.payment.id,
+    );
+
+    expect(
+      result.history.map(item => item.paymentId),
+    ).not.toContain(second.payment.id);
+  });
+
+  // TEST 11
+  it('rejects ordinary students from accessing club finances', async () => {
+    const club = await createClub();
+
+    const { account } =
+      await createStudent();
+
+    const service = createFinancesService();
+
+    await expect(
+      service.getMembershipFinances(
+        club.id,
+        account.id,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  // TEST 12
+  it('rejects administrators accessing another club’s finances', async () => {
+    const club = await createClub();
+
+    const otherClub = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const service = createFinancesService();
+
+    await expect(
+      service.getMembershipFinances(
+        otherClub.id,
+        administrator.account.id,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  // TEST 13
+  it('rejects administrators with revoked assignments', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const adminService =
+      new ClubAdminAssignmentsService(prisma);
+
+    await adminService.revokeAdmin(
+      club.id,
+      administrator.assignment.id,
+      administrator.deanship.id,
+    );
+
+    const service = createFinancesService();
+
+    await expect(
+      service.getMembershipFinances(
+        club.id,
+        administrator.account.id,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  // TEST 14
+  it('rejects disabled administrator accounts from financial reporting', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    await prisma.account.update({
+      where: {
+        id: administrator.account.id,
+      },
+
+      data: {
+        status: 'DISABLED',
+      },
+    });
+
+    const service = createFinancesService();
+
+    await expect(
+      service.getMembershipFinances(
+        club.id,
+        administrator.account.id,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  // TEST 15
+  it('rejects invalid or future reporting years', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const service = createFinancesService();
+
+    const year = await getReportingYear();
+
+    for (const invalidYear of [
+      1999,
+      year + 1,
+      2025.5,
+    ]) {
+      await expect(
+        service.getMembershipFinances(
+          club.id,
+          administrator.account.id,
+          invalidYear,
+        ),
+      ).rejects.toMatchObject({
+        status: 400,
+      });
+    }
+  });
+});
+describe('H.2.D - Club member directory', () => {
+  function createMembersService() {
+    return new ClubMembersService(
+      prisma,
+      new ClubAdminAssignmentsService(prisma),
+    );
+  }
+
+  async function createMembershipPeriod(
+    clubId: string,
+    studentId: string,
+    startOffsetDays: number,
+    endOffsetDays: number,
+  ) {
+    const now = Date.now();
+
+    return prisma.membership.create({
+      data: {
+        clubId,
+        studentId,
+
+        activatedAt: new Date(
+          now + startOffsetDays * DAY_MS,
+        ),
+
+        expiresAt: new Date(
+          now + endOffsetDays * DAY_MS,
+        ),
+      },
+    });
+  }
+
+  // TEST 1
+  it('returns an empty directory for a club without memberships', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const service = createMembersService();
+
+    const result = await service.getClubMembers(
+      club.id,
+      administrator.account.id,
+    );
+
+    expect(result.clubId).toBe(club.id);
+
+    expect(result.members).toEqual([]);
+
+    expect(result.stats).toEqual({
+      totalMembers: 0,
+      activeMembers: 0,
+      upcomingMembers: 0,
+      expiredMembers: 0,
+    });
+  });
+
+  // TEST 2
+  it('returns active members with their academic and membership information', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const { student, major, faculty } =
+      await createStudent();
+
+    const membership =
+      await createMembershipPeriod(
+        club.id,
+        student.id,
+        -30,
+        335,
+      );
+
+    const service = createMembersService();
+
+    const result = await service.getClubMembers(
+      club.id,
+      administrator.account.id,
+    );
+
+    expect(result.stats).toEqual({
+      totalMembers: 1,
+      activeMembers: 1,
+      upcomingMembers: 0,
+      expiredMembers: 0,
+    });
+
+    expect(result.members[0]).toMatchObject({
+      studentId: student.id,
+
+      universityId: student.universityId,
+
+      fullName: student.fullName,
+
+      email: student.email,
+
+      status: 'ACTIVE',
+
+      major: {
+        id: major.id,
+        name: major.name,
+
+        faculty: {
+          id: faculty.id,
+          name: faculty.name,
+        },
+      },
+
+      membership: {
+        id: membership.id,
+
+        membershipNumber:
+          membership.membershipNumber,
+
+        status: 'ACTIVE',
+      },
+    });
+
+    expect(
+      result.members[0].membershipHistory,
+    ).toHaveLength(1);
+  });
+
+  // TEST 3
+  it('does not count unpaid applicants as members', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const { account } = await createStudent();
+
+    await applicationsService.createOrdinaryApplication(
+      account.id,
+      club.id,
+    );
+
+    const service = createMembersService();
+
+    const result = await service.getClubMembers(
+      club.id,
+      administrator.account.id,
+    );
+
+    expect(result.stats.totalMembers).toBe(0);
+
+    expect(result.stats.activeMembers).toBe(0);
+
+    expect(result.members).toEqual([]);
+  });
+
+  // TEST 4
+  it('counts a student with multiple membership periods only once', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const { student } = await createStudent();
+
+    const expired =
+      await createMembershipPeriod(
+        club.id,
+        student.id,
+        -730,
+        -365,
+      );
+
+    const active =
+      await createMembershipPeriod(
+        club.id,
+        student.id,
+        -30,
+        335,
+      );
+
+    const upcoming =
+      await createMembershipPeriod(
+        club.id,
+        student.id,
+        336,
+        701,
+      );
+
+    const service = createMembersService();
+
+    const result = await service.getClubMembers(
+      club.id,
+      administrator.account.id,
+    );
+
+    expect(result.stats).toEqual({
+      totalMembers: 1,
+      activeMembers: 1,
+      upcomingMembers: 0,
+      expiredMembers: 0,
+    });
+
+    expect(result.members).toHaveLength(1);
+
+    const member = result.members[0];
+
+    expect(member.status).toBe('ACTIVE');
+
+    expect(member.membership.id).toBe(active.id);
+
+    expect(member.firstMembershipAt).toEqual(
+      expired.activatedAt,
+    );
+
+    expect(member.membershipHistory).toHaveLength(3);
+
+    expect(
+      member.membershipHistory.map(
+        item => item.id,
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expired.id,
+        active.id,
+        upcoming.id,
+      ]),
+    );
+  });
+
+  // TEST 5
+  it('distinguishes active, upcoming and expired members', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const active = await createStudent();
+
+    const upcoming = await createStudent();
+
+    const expired = await createStudent();
+
+    await createMembershipPeriod(
+      club.id,
+      active.student.id,
+      -30,
+      335,
+    );
+
+    await createMembershipPeriod(
+      club.id,
+      upcoming.student.id,
+      10,
+      375,
+    );
+
+    await createMembershipPeriod(
+      club.id,
+      expired.student.id,
+      -400,
+      -35,
+    );
+
+    const service = createMembersService();
+
+    const result = await service.getClubMembers(
+      club.id,
+      administrator.account.id,
+    );
+
+    expect(result.stats).toEqual({
+      totalMembers: 3,
+      activeMembers: 1,
+      upcomingMembers: 1,
+      expiredMembers: 1,
+    });
+
+    expect(result.members).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          studentId: active.student.id,
+          status: 'ACTIVE',
+        }),
+
+        expect.objectContaining({
+          studentId: upcoming.student.id,
+          status: 'UPCOMING',
+        }),
+
+        expect.objectContaining({
+          studentId: expired.student.id,
+          status: 'EXPIRED',
+        }),
+      ]),
+    );
+  });
+
+  // TEST 6
+  it('selects the nearest upcoming membership when no active period exists', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const { student } = await createStudent();
+
+    await createMembershipPeriod(
+      club.id,
+      student.id,
+      -400,
+      -35,
+    );
+
+    const nearest =
+      await createMembershipPeriod(
+        club.id,
+        student.id,
+        10,
+        375,
+      );
+
+    await createMembershipPeriod(
+      club.id,
+      student.id,
+      376,
+      741,
+    );
+
+    const service = createMembersService();
+
+    const result = await service.getClubMembers(
+      club.id,
+      administrator.account.id,
+    );
+
+    expect(result.members[0].status).toBe(
+      'UPCOMING',
+    );
+
+    expect(
+      result.members[0].membership.id,
+    ).toBe(nearest.id);
+
+    expect(result.stats.upcomingMembers).toBe(1);
+
+    expect(result.stats.activeMembers).toBe(0);
+  });
+
+  // TEST 7
+  it('does not expose membership records belonging to another club', async () => {
+    const club = await createClub();
+
+    const otherClub = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const { student } = await createStudent();
+
+    const ownMembership =
+      await createMembershipPeriod(
+        club.id,
+        student.id,
+        -30,
+        335,
+      );
+
+    const otherMembership =
+      await createMembershipPeriod(
+        otherClub.id,
+        student.id,
+        -30,
+        335,
+      );
+
+    const otherStudent = await createStudent();
+
+    await createMembershipPeriod(
+      otherClub.id,
+      otherStudent.student.id,
+      -30,
+      335,
+    );
+
+    const service = createMembersService();
+
+    const result = await service.getClubMembers(
+      club.id,
+      administrator.account.id,
+    );
+
+    expect(result.members).toHaveLength(1);
+
+    expect(
+      result.members[0].studentId,
+    ).toBe(student.id);
+
+    expect(
+      result.members[0].membershipHistory,
+    ).toHaveLength(1);
+
+    expect(
+      result.members[0].membershipHistory[0].id,
+    ).toBe(ownMembership.id);
+
+    expect(
+      result.members[0].membershipHistory.map(
+        membership => membership.id,
+      ),
+    ).not.toContain(otherMembership.id);
+  });
+
+  // TEST 8
+  it('rejects ordinary students even if they are active club members', async () => {
+    const club = await createClub();
+
+    const { student, account } =
+      await createStudent();
+
+    await createMembershipPeriod(
+      club.id,
+      student.id,
+      -30,
+      335,
+    );
+
+    const service = createMembersService();
+
+    await expect(
+      service.getClubMembers(
+        club.id,
+        account.id,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  // TEST 9
+  it('rejects administrators attempting to access another club directory', async () => {
+    const club = await createClub();
+
+    const otherClub = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const service = createMembersService();
+
+    await expect(
+      service.getClubMembers(
+        otherClub.id,
+        administrator.account.id,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  // TEST 10
+  it('rejects administrators whose assignment has been revoked', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    const adminService =
+      new ClubAdminAssignmentsService(prisma);
+
+    await adminService.revokeAdmin(
+      club.id,
+      administrator.assignment.id,
+      administrator.deanship.id,
+    );
+
+    const service = createMembersService();
+
+    await expect(
+      service.getClubMembers(
+        club.id,
+        administrator.account.id,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  // TEST 11
+  it('rejects disabled administrators', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    await prisma.account.update({
+      where: {
+        id: administrator.account.id,
+      },
+
+      data: {
+        status: 'DISABLED',
+      },
+    });
+
+    const service = createMembersService();
+
+    await expect(
+      service.getClubMembers(
+        club.id,
+        administrator.account.id,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  // TEST 12
+  it('rejects administrators of archived clubs', async () => {
+    const club = await createClub();
+
+    const administrator =
+      await createClubAdministrator(club.id);
+
+    await prisma.club.update({
+      where: {
+        id: club.id,
+      },
+
+      data: {
+        status: 'ARCHIVED',
+      },
+    });
+
+    const service = createMembersService();
+
+    await expect(
+      service.getClubMembers(
+        club.id,
+        administrator.account.id,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+});
   // TEST 1
   it('creates a first-time ordinary application with the correct fee', async () => {
     const club = await createClub();
@@ -6304,7 +7454,7 @@ describe('Sprint 6.G - Direct appointments and provisional nominations', () => {
 
       response: {
         code:
-          'BOARD_CANDIDATE_HAS_LIVE_APPLICATION',
+          'BOARD_APPLICATION_REPLACEMENT_REQUIRED',
       },
     });
 
@@ -6317,7 +7467,420 @@ describe('Sprint 6.G - Direct appointments and provisional nominations', () => {
       }),
     ).toBe(0);
   });
+it('replaces an authorized unpaid ordinary application with a board nomination', async () => {
+  const fixture = await createBoardFixture();
 
+  const { application } =
+    await applicationsService.createOrdinaryApplication(
+      fixture.account.id,
+      fixture.club.id,
+    );
+
+  const result =
+    await fixture.boardService.create(
+      fixture.club.id,
+      {
+        ...fixture.dto,
+
+        replaceApplicationId: application.id,
+      },
+      fixture.deanship.id,
+    );
+
+  expect(result.outcome).toBe(
+    'NOMINATION_CREATED',
+  );
+
+  if (result.outcome !== 'NOMINATION_CREATED') {
+    throw new Error('Expected nomination creation.');
+  }
+
+  const original =
+    await prisma.membershipApplication.findUniqueOrThrow({
+      where: {
+        id: application.id,
+      },
+    });
+
+  expect(original.status).toBe('CANCELED');
+
+  expect(original.endReason).toBe(
+    'SUPERSEDED_BY_BOARD_NOMINATION',
+  );
+
+  expect(original.canceledAt).not.toBeNull();
+
+  expect(result.application.id).not.toBe(
+    application.id,
+  );
+
+  expect(result.application.kind).toBe(
+    'BOARD_ONBOARDING',
+  );
+
+  expect(result.application.status).toBe(
+    'PENDING_PAYMENT',
+  );
+
+  expect(result.application.boardNominationId).toBe(
+    result.nomination.id,
+  );
+
+  expect(
+    result.nomination.deadlineAt.getTime() -
+      result.nomination.nominatedAt.getTime(),
+  ).toBe(72 * 60 * 60 * 1000);
+
+  expect(
+    await prisma.membershipApplication.count({
+      where: {
+        clubId: fixture.club.id,
+        studentId: fixture.student.id,
+
+        status: {
+          in: [
+            'PENDING_PAYMENT',
+            'PAYMENT_PROCESSING',
+          ],
+        },
+      },
+    }),
+  ).toBe(1);
+});
+it('requires confirmation that no cash was collected before replacing an ordinary cash application', async () => {
+  const fixture = await createBoardFixture();
+
+  const { application } =
+    await applicationsService.createOrdinaryApplication(
+      fixture.account.id,
+      fixture.club.id,
+    );
+
+  const { payment } =
+    await paymentsService.selectCashPayment(
+      fixture.account.id,
+      application.id,
+    );
+
+  await expect(
+    fixture.boardService.create(
+      fixture.club.id,
+      {
+        ...fixture.dto,
+
+        replaceApplicationId: application.id,
+      },
+      fixture.deanship.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 409,
+
+    response: {
+      code:
+        'BOARD_APPLICATION_CASH_CONFIRMATION_REQUIRED',
+    },
+  });
+
+  const original =
+    await prisma.membershipApplication.findUniqueOrThrow({
+      where: {
+        id: application.id,
+      },
+    });
+
+  const originalPayment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: payment.id,
+      },
+    });
+
+  expect(original.status).toBe(
+    'PENDING_PAYMENT',
+  );
+
+  expect(originalPayment.status).toBe(
+    'AWAITING_CASH',
+  );
+
+  expect(
+    await prisma.boardNomination.count({
+      where: {
+        clubId: fixture.club.id,
+      },
+    }),
+  ).toBe(0);
+});
+it('safely replaces an ordinary cash application after explicit confirmation', async () => {
+  const fixture = await createBoardFixture();
+
+  const { application } =
+    await applicationsService.createOrdinaryApplication(
+      fixture.account.id,
+      fixture.club.id,
+    );
+
+  const { payment } =
+    await paymentsService.selectCashPayment(
+      fixture.account.id,
+      application.id,
+    );
+
+  const result =
+    await fixture.boardService.create(
+      fixture.club.id,
+      {
+        ...fixture.dto,
+
+        replaceApplicationId: application.id,
+
+        confirmNoCashCollected: true,
+      },
+      fixture.deanship.id,
+    );
+
+  expect(result.outcome).toBe(
+    'NOMINATION_CREATED',
+  );
+
+  if (result.outcome !== 'NOMINATION_CREATED') {
+    throw new Error('Expected nomination creation.');
+  }
+
+  const original =
+    await prisma.membershipApplication.findUniqueOrThrow({
+      where: {
+        id: application.id,
+      },
+    });
+
+  const originalPayment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: payment.id,
+      },
+    });
+
+  expect(original.status).toBe('CANCELED');
+
+  expect(original.endReason).toBe(
+    'SUPERSEDED_BY_BOARD_NOMINATION',
+  );
+
+  expect(originalPayment.status).toBe(
+    'EXPIRED',
+  );
+
+  expect(result.application.kind).toBe(
+    'BOARD_ONBOARDING',
+  );
+
+  expect(result.nomination.status).toBe(
+    'PENDING_PAYMENT',
+  );
+
+  expect(result.appointment).toBeNull();
+
+  expect(
+    await prisma.membership.count({
+      where: {
+        clubId: fixture.club.id,
+        studentId: fixture.student.id,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.membershipApplication.count({
+      where: {
+        clubId: fixture.club.id,
+        studentId: fixture.student.id,
+
+        status: {
+          in: [
+            'PENDING_PAYMENT',
+            'PAYMENT_PROCESSING',
+          ],
+        },
+      },
+    }),
+  ).toBe(1);
+});
+it('does not replace an application when the authorized application ID is incorrect', async () => {
+  const fixture = await createBoardFixture();
+
+  const { application } =
+    await applicationsService.createOrdinaryApplication(
+      fixture.account.id,
+      fixture.club.id,
+    );
+
+  await expect(
+    fixture.boardService.create(
+      fixture.club.id,
+      {
+        ...fixture.dto,
+
+        replaceApplicationId: randomUUID(),
+
+        confirmNoCashCollected: true,
+      },
+      fixture.deanship.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 409,
+
+    response: {
+      code:
+        'BOARD_APPLICATION_REPLACEMENT_REQUIRED',
+
+      applicationId: application.id,
+    },
+  });
+
+  const original =
+    await prisma.membershipApplication.findUniqueOrThrow({
+      where: {
+        id: application.id,
+      },
+    });
+
+  expect(original.status).toBe(
+    'PENDING_PAYMENT',
+  );
+
+  expect(
+    await prisma.boardNomination.count({
+      where: {
+        clubId: fixture.club.id,
+      },
+    }),
+  ).toBe(0);
+});
+it('blocks board nomination replacement while an online payment is processing', async () => {
+  const fixture = await createBoardFixture();
+
+  const { application } =
+    await applicationsService.createOrdinaryApplication(
+      fixture.account.id,
+      fixture.club.id,
+    );
+
+  await prisma.membershipApplication.update({
+    where: {
+      id: application.id,
+    },
+
+    data: {
+      status: 'PAYMENT_PROCESSING',
+
+      processingGraceEndsAt:
+        new Date(Date.now() + 30 * MINUTE_MS),
+    },
+  });
+
+  /*
+   * Restore the normal pending application state
+   * before initiating payment through the actual service.
+   */
+  await prisma.membershipApplication.update({
+    where: {
+      id: application.id,
+    },
+
+    data: {
+      status: 'PENDING_PAYMENT',
+
+      processingGraceEndsAt: null,
+    },
+  });
+
+  await onlinePaymentsService.initiateOnlinePayment(
+    fixture.account.id,
+    application.id,
+  );
+
+  await expect(
+    fixture.boardService.create(
+      fixture.club.id,
+      {
+        ...fixture.dto,
+
+        replaceApplicationId: application.id,
+
+        confirmNoCashCollected: true,
+      },
+      fixture.deanship.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 409,
+
+    response: {
+      code:
+        'BOARD_APPLICATION_PAYMENT_UNRESOLVED',
+    },
+  });
+
+  const original =
+    await prisma.membershipApplication.findUniqueOrThrow({
+      where: {
+        id: application.id,
+      },
+    });
+
+  expect(original.status).toBe(
+    'PAYMENT_PROCESSING',
+  );
+
+  expect(
+    await prisma.boardNomination.count({
+      where: {
+        clubId: fixture.club.id,
+      },
+    }),
+  ).toBe(0);
+});
+it('rejects replacement authorization when the selected application is no longer live', async () => {
+  const fixture = await createBoardFixture();
+
+  await expect(
+    fixture.boardService.create(
+      fixture.club.id,
+      {
+        ...fixture.dto,
+
+        replaceApplicationId: randomUUID(),
+
+        confirmNoCashCollected: true,
+      },
+      fixture.deanship.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 409,
+
+    response: {
+      code:
+        'BOARD_APPLICATION_REPLACEMENT_CONFLICT',
+    },
+  });
+
+  expect(
+    await prisma.boardNomination.count({
+      where: {
+        clubId: fixture.club.id,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.membershipApplication.count({
+      where: {
+        clubId: fixture.club.id,
+        studentId: fixture.student.id,
+      },
+    }),
+  ).toBe(0);
+});
   // TEST 11
   it('prevents nomination fee snapshots from affecting ordinary membership prices', async () => {
   const fixture =
@@ -6537,7 +8100,114 @@ describe('Nomination cash payments', () => {
         createBoardPaymentsService(),
     };
   }
+it('reports pending board nomination cash separately from ordinary cash', async () => {
+  const fixture =
+    await createAwaitingNominationCashPayment();
 
+  const administrator =
+    await createClubAdministrator(
+      fixture.club.id,
+    );
+
+  const service =
+    new ClubFinancesService(
+      prisma,
+      new ClubAdminAssignmentsService(prisma),
+    );
+
+  const result =
+    await service.getMembershipFinances(
+      fixture.club.id,
+      administrator.account.id,
+    );
+
+  expect(result.income.membership).toBe('0.00');
+
+  expect(result.current.pendingCash).toEqual({
+    amount: '30.00',
+
+    count: 1,
+
+    ordinary: {
+      amount: '0.00',
+      count: 0,
+    },
+
+    boardNomination: {
+      amount: '30.00',
+      count: 1,
+    },
+  });
+
+  expect(result.history).toEqual([]);
+});
+it('attributes Deanship-confirmed nomination payments to the correct club income', async () => {
+  const fixture =
+    await createAwaitingNominationCashPayment();
+
+  await fixture.boardPaymentsService.confirmCashPayment(
+    fixture.deanship.id,
+    fixture.club.id,
+    fixture.payment.id,
+  );
+
+  const administrator =
+    await createClubAdministrator(
+      fixture.club.id,
+    );
+
+  const service =
+    new ClubFinancesService(
+      prisma,
+      new ClubAdminAssignmentsService(prisma),
+    );
+
+  const result =
+    await service.getMembershipFinances(
+      fixture.club.id,
+      administrator.account.id,
+    );
+
+  expect(result.income.membership).toBe('30.00');
+
+  expect(result.income.confirmedPayments).toBe(1);
+
+  expect(result.income.boardNomination).toBe('30.00');
+
+  expect(result.income.ordinary).toBe('0.00');
+
+  expect(result.income.cash).toBe('30.00');
+
+  expect(
+    result.income.cashByAuthority.deanship,
+  ).toBe('30.00');
+
+  expect(
+    result.income.cashByAuthority.clubAdministrator,
+  ).toBe('0.00');
+
+  expect(result.current.activeMembers).toBe(1);
+
+  expect(result.current.pendingCash.count).toBe(0);
+
+  expect(result.history).toHaveLength(1);
+
+  expect(result.history[0]).toMatchObject({
+    paymentId: fixture.payment.id,
+
+    applicationKind: 'BOARD_ONBOARDING',
+
+    amount: '30.00',
+
+    method: 'IN_PERSON',
+
+    status: 'CONFIRMED',
+
+    confirmedBy: {
+      role: 'DEANSHIP',
+    },
+  });
+});
   // TEST 1
   it('allows a nominated student to select cash payment', async () => {
     const fixture =

@@ -1,0 +1,753 @@
+import {
+  BadRequestException,
+  Injectable,
+} from '@nestjs/common';
+
+import {
+  Prisma,
+} from '../../generated/prisma/client';
+
+import {
+  PrismaService,
+} from '../../shared/prisma/prisma.service';
+
+import {
+  ClubAdminAssignmentsService,
+} from './club-admin-assignments.service';
+
+import {
+  MEMBERSHIP_TIME_ZONE,
+} from '../../shared/membership/membership-time';
+
+import {
+  reconcileApplicationById,
+} from '../../shared/membership/membership-lifecycle';
+
+function zero() {
+  return new Prisma.Decimal(0);
+}
+
+@Injectable()
+export class ClubFinancesService {
+  constructor(
+    private readonly prisma: PrismaService,
+
+    private readonly adminAssignmentsService:
+      ClubAdminAssignmentsService,
+  ) {}
+
+  /**
+   * Return confirmed membership income and
+   * payment history for one reporting year.
+   *
+   * Pending payment information represents
+   * the current outstanding financial state.
+   */
+  async getMembershipFinances(
+    clubId: string,
+
+    administratorAccountId: string,
+
+    requestedYear?: number,
+  ) {
+    /*
+     * Authorization must happen before
+     * reconciliation or financial data access.
+     */
+    await this.adminAssignmentsService.assertCanManageClub(
+      clubId,
+
+      administratorAccountId,
+    );
+
+    const initialClock =
+      await this.prisma.$queryRaw<
+        { now: Date }[]
+      >`
+        SELECT clock_timestamp() AS now
+      `;
+
+    const initialNow = initialClock[0].now;
+
+    const currentYear = Number(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: MEMBERSHIP_TIME_ZONE,
+
+        year: 'numeric',
+      }).format(initialNow),
+    );
+
+    const year =
+      requestedYear ?? currentYear;
+
+    if (
+      !Number.isInteger(year) ||
+      year < 2000 ||
+      year > currentYear
+    ) {
+      throw new BadRequestException(
+        `Reporting year must be between 2000 and ${currentYear}.`,
+      );
+    }
+
+    /*
+     * Reconcile existing live applications
+     * before calculating pending payments.
+     *
+     * This prevents expired applications
+     * from appearing as expected income.
+     */
+    const liveApplications =
+      await this.prisma.membershipApplication.findMany({
+        where: {
+          clubId,
+
+          status: {
+            in: [
+              'PENDING_PAYMENT',
+              'PAYMENT_PROCESSING',
+            ],
+          },
+        },
+
+        select: {
+          id: true,
+        },
+      });
+
+    for (const application of liveApplications) {
+      await reconcileApplicationById(
+        this.prisma,
+
+        application.id,
+      );
+    }
+
+    /*
+     * Administrative access may have changed
+     * during lifecycle reconciliation.
+     */
+    await this.adminAssignmentsService.assertCanManageClub(
+      clubId,
+
+      administratorAccountId,
+    );
+
+    return this.prisma.$transaction(
+      async tx => {
+        await this.adminAssignmentsService.assertCanManageClub(
+          clubId,
+
+          administratorAccountId,
+
+          tx,
+        );
+
+        /*
+         * PostgreSQL calculates reporting boundaries
+         * in Palestine's timezone.
+         *
+         * This avoids hardcoded UTC offsets and
+         * daylight-saving-time errors.
+         */
+        const boundaries =
+          await tx.$queryRaw<
+            {
+              now: Date;
+
+              yearStart: Date;
+
+              yearEnd: Date;
+
+              todayStart: Date;
+
+              tomorrowStart: Date;
+            }[]
+          >`
+            SELECT
+              clock_timestamp() AS "now",
+
+              (
+                make_date(${year}::int, 1, 1)::timestamp
+                AT TIME ZONE ${MEMBERSHIP_TIME_ZONE}
+              ) AS "yearStart",
+
+              (
+                make_date(${year + 1}::int, 1, 1)::timestamp
+                AT TIME ZONE ${MEMBERSHIP_TIME_ZONE}
+              ) AS "yearEnd",
+
+              (
+                date_trunc(
+                  'day',
+                  clock_timestamp()
+                  AT TIME ZONE ${MEMBERSHIP_TIME_ZONE}
+                )
+                AT TIME ZONE ${MEMBERSHIP_TIME_ZONE}
+              ) AS "todayStart",
+
+              (
+                (
+                  date_trunc(
+                    'day',
+                    clock_timestamp()
+                    AT TIME ZONE ${MEMBERSHIP_TIME_ZONE}
+                  ) + INTERVAL '1 day'
+                )
+                AT TIME ZONE ${MEMBERSHIP_TIME_ZONE}
+              ) AS "tomorrowStart"
+          `;
+
+        const {
+          now,
+          yearStart,
+          yearEnd,
+          todayStart,
+          tomorrowStart,
+        } = boundaries[0];
+
+        /*
+         * A confirmed payment belongs to the
+         * club of its membership application.
+         *
+         * Do not join through membership periods
+         * when calculating revenue.
+         */
+        const confirmedPayments =
+          await tx.payment.findMany({
+            where: {
+              status: 'CONFIRMED',
+
+              currency: 'ILS',
+
+              confirmedAt: {
+                gte: yearStart,
+
+                lt: yearEnd,
+              },
+
+              membershipApplication: {
+                is: {
+                  clubId,
+
+                  status: 'PAID',
+                },
+              },
+            },
+
+            select: {
+              id: true,
+
+              referenceKey: true,
+
+              method: true,
+
+              provider: true,
+
+              status: true,
+
+              amount: true,
+
+              currency: true,
+
+              createdAt: true,
+
+              confirmedAt: true,
+
+              confirmedBy: {
+                select: {
+                  id: true,
+
+                  role: true,
+
+                  universityStudent: {
+                    select: {
+                      fullName: true,
+                    },
+                  },
+                },
+              },
+
+              membershipApplication: {
+                select: {
+                  id: true,
+
+                  kind: true,
+
+                  feeType: true,
+
+                  student: {
+                    select: {
+                      id: true,
+
+                      fullName: true,
+
+                      universityId: true,
+
+                      email: true,
+                    },
+                  },
+                },
+              },
+            },
+
+            orderBy: [
+              {
+                confirmedAt: 'desc',
+              },
+
+              {
+                id: 'asc',
+              },
+            ],
+          });
+
+        /*
+         * Use Decimal arithmetic throughout.
+         */
+        let membershipIncome = zero();
+
+        let firstTimeIncome = zero();
+
+        let renewalIncome = zero();
+
+        let ordinaryIncome = zero();
+
+        let boardNominationIncome = zero();
+
+        let cashIncome = zero();
+
+        let onlineIncome = zero();
+
+        let deanshipConfirmedCashIncome = zero();
+
+        let administratorConfirmedCashIncome = zero();
+
+        let otherCashIncome = zero();
+
+        let confirmedTodayIncome = zero();
+
+        let confirmedTodayCount = 0;
+
+        for (const payment of confirmedPayments) {
+          const application =
+            payment.membershipApplication!;
+
+          membershipIncome =
+            membershipIncome.plus(payment.amount);
+
+          /*
+           * Breakdown by membership fee type.
+           */
+          if (application.feeType === 'FIRST_TIME') {
+            firstTimeIncome =
+              firstTimeIncome.plus(payment.amount);
+          } else {
+            renewalIncome =
+              renewalIncome.plus(payment.amount);
+          }
+
+          /*
+           * Breakdown by application purpose.
+           */
+          if (application.kind === 'ORDINARY') {
+            ordinaryIncome =
+              ordinaryIncome.plus(payment.amount);
+          } else {
+            boardNominationIncome =
+              boardNominationIncome.plus(payment.amount);
+          }
+
+          /*
+           * Breakdown by payment method.
+           */
+          if (payment.method === 'IN_PERSON') {
+            cashIncome =
+              cashIncome.plus(payment.amount);
+
+            /*
+             * Distinguish Deanship-confirmed cash
+             * from club administrator-confirmed cash.
+             */
+            if (payment.confirmedBy?.role === 'DEANSHIP') {
+              deanshipConfirmedCashIncome =
+                deanshipConfirmedCashIncome.plus(
+                  payment.amount,
+                );
+            } else if (
+              payment.confirmedBy?.role === 'STUDENT'
+            ) {
+              administratorConfirmedCashIncome =
+                administratorConfirmedCashIncome.plus(
+                  payment.amount,
+                );
+            } else {
+              otherCashIncome =
+                otherCashIncome.plus(payment.amount);
+            }
+          } else {
+            onlineIncome =
+              onlineIncome.plus(payment.amount);
+          }
+
+          /*
+           * Today's income is a subset of the
+           * selected reporting year's income.
+           */
+          if (
+            payment.confirmedAt &&
+            payment.confirmedAt >= todayStart &&
+            payment.confirmedAt < tomorrowStart
+          ) {
+            confirmedTodayIncome =
+              confirmedTodayIncome.plus(
+                payment.amount,
+              );
+
+            confirmedTodayCount++;
+          }
+        }
+
+        /*
+         * Count currently payable cash selections.
+         *
+         * Board onboarding payments are included
+         * in financial information, but they cannot
+         * be confirmed by club administrators.
+         */
+        const pendingCashPayments =
+          await tx.payment.findMany({
+            where: {
+              method: 'IN_PERSON',
+
+              provider: 'MANUAL',
+
+              status: 'AWAITING_CASH',
+
+              currency: 'ILS',
+
+              membershipApplication: {
+                is: {
+                  clubId,
+
+                  status: 'PENDING_PAYMENT',
+
+                  paymentDeadlineAt: {
+                    gt: now,
+                  },
+
+                  OR: [
+                    {
+                      kind: 'ORDINARY',
+                    },
+
+                    {
+                      kind: 'BOARD_ONBOARDING',
+
+                      boardNomination: {
+                        is: {
+                          status: 'PENDING_PAYMENT',
+
+                          deadlineAt: {
+                            gt: now,
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+
+            select: {
+              amount: true,
+
+              membershipApplication: {
+                select: {
+                  kind: true,
+                },
+              },
+            },
+          });
+
+        let pendingCashAmount = zero();
+
+        let pendingOrdinaryCashAmount = zero();
+
+        let pendingBoardCashAmount = zero();
+
+        let pendingOrdinaryCashCount = 0;
+
+        let pendingBoardCashCount = 0;
+
+        for (const payment of pendingCashPayments) {
+          pendingCashAmount =
+            pendingCashAmount.plus(
+              payment.amount,
+            );
+
+          if (
+            payment.membershipApplication?.kind ===
+            'ORDINARY'
+          ) {
+            pendingOrdinaryCashAmount =
+              pendingOrdinaryCashAmount.plus(
+                payment.amount,
+              );
+
+            pendingOrdinaryCashCount++;
+          } else {
+            pendingBoardCashAmount =
+              pendingBoardCashAmount.plus(
+                payment.amount,
+              );
+
+            pendingBoardCashCount++;
+          }
+        }
+
+        /*
+         * Count all current live applications,
+         * including those whose payment method
+         * has not yet been selected.
+         */
+        const pendingApplicationCount =
+          await tx.membershipApplication.count({
+            where: {
+              clubId,
+
+              status: {
+                in: [
+                  'PENDING_PAYMENT',
+                  'PAYMENT_PROCESSING',
+                ],
+              },
+            },
+          });
+
+        /*
+         * Unresolved refunds are financial
+         * exceptions, not recognized income.
+         */
+        const refundRequiredCount =
+          await tx.payment.count({
+            where: {
+              status: 'REFUND_REQUIRED',
+
+              membershipApplication: {
+                is: {
+                  clubId,
+                },
+              },
+            },
+          });
+
+        /*
+         * Count unique students with valid
+         * current membership coverage.
+         */
+        const activeMembers =
+          await tx.universityStudent.count({
+            where: {
+              memberships: {
+                some: {
+                  clubId,
+
+                  activatedAt: {
+                    lte: now,
+                  },
+
+                  expiresAt: {
+                    gt: now,
+                  },
+                },
+              },
+            },
+          });
+
+        /*
+         * Build the confirmed payment history.
+         *
+         * Do not expose provider secrets,
+         * internal payloads or authentication data.
+         */
+        const history =
+          confirmedPayments.map(payment => ({
+            paymentId: payment.id,
+
+            referenceKey: payment.referenceKey,
+
+            applicationId:
+              payment.membershipApplication!.id,
+
+            applicationKind:
+              payment.membershipApplication!.kind,
+
+            feeType:
+              payment.membershipApplication!.feeType,
+
+            student:
+              payment.membershipApplication!.student,
+
+            amount:
+              payment.amount.toFixed(2),
+
+            currency:
+              payment.currency,
+
+            method:
+              payment.method,
+
+            provider:
+              payment.provider,
+
+            status:
+              payment.status,
+
+            createdAt:
+              payment.createdAt,
+
+            confirmedAt:
+              payment.confirmedAt,
+
+            confirmedBy:
+              payment.confirmedBy
+                ? {
+                    role: payment.confirmedBy.role,
+
+                    fullName:
+                      payment.confirmedBy.universityStudent
+                        ?.fullName ?? null,
+                  }
+                : null,
+          }));
+
+        await this.adminAssignmentsService.assertCanManageClub(
+          clubId,
+
+          administratorAccountId,
+
+          tx,
+        );
+
+        return {
+          clubId,
+
+          checkedAt: now,
+
+          currency: 'ILS',
+
+          reportingPeriod: {
+            year,
+
+            currentYear,
+
+            startsAt: yearStart,
+
+            endsAt: yearEnd,
+
+            timezone: MEMBERSHIP_TIME_ZONE,
+          },
+
+          income: {
+            membership:
+              membershipIncome.toFixed(2),
+
+            confirmedPayments:
+              confirmedPayments.length,
+
+            firstTime:
+              firstTimeIncome.toFixed(2),
+
+            renewal:
+              renewalIncome.toFixed(2),
+
+            ordinary:
+              ordinaryIncome.toFixed(2),
+
+            boardNomination:
+              boardNominationIncome.toFixed(2),
+
+            cash:
+              cashIncome.toFixed(2),
+
+            online:
+              onlineIncome.toFixed(2),
+
+            cashByAuthority: {
+              deanship:
+                deanshipConfirmedCashIncome.toFixed(2),
+
+              clubAdministrator:
+                administratorConfirmedCashIncome.toFixed(2),
+
+              other:
+                otherCashIncome.toFixed(2),
+            },
+
+            confirmedToday: {
+              amount:
+                confirmedTodayIncome.toFixed(2),
+
+              count:
+                confirmedTodayCount,
+            },
+          },
+
+          current: {
+            activeMembers,
+
+            pendingApplicationCount,
+
+            refundRequiredCount,
+
+            pendingCash: {
+              amount:
+                pendingCashAmount.toFixed(2),
+
+              count:
+                pendingCashPayments.length,
+
+              ordinary: {
+                amount:
+                  pendingOrdinaryCashAmount.toFixed(2),
+
+                count:
+                  pendingOrdinaryCashCount,
+              },
+
+              boardNomination: {
+                amount:
+                  pendingBoardCashAmount.toFixed(2),
+
+                count:
+                  pendingBoardCashCount,
+              },
+            },
+          },
+
+          /*
+           * These financial capabilities belong
+           * to future implementation checkpoints.
+           *
+           * Null means unavailable, not zero.
+           */
+          future: {
+            eventIncome: null,
+
+            expenses: null,
+
+            budgetRemaining: null,
+          },
+
+          history,
+        };
+      },
+
+      {
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.RepeatableRead,
+      },
+    );
+  }
+}

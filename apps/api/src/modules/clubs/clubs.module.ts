@@ -25,6 +25,20 @@ import {
 import {
   BoardNominationsService,
 } from './board-nominations.service';
+import {
+  ClubMembersController,
+} from './club-members.controller';
+
+import {
+  ClubMembersService,
+} from './club-members.service';
+import {
+  ClubFinancesController,
+} from './club-finances.controller';
+
+import {
+  ClubFinancesService,
+} from './club-finances.service';
 
 @Module({
   imports: [
@@ -39,6 +53,8 @@ import {
   ClubImagesController,
 
   BoardNominationsController,
+  ClubMembersController,
+  ClubFinancesController,
 ],
 
   providers: [
@@ -49,6 +65,8 @@ import {
   MembershipWindowReconcilerService,
 
   BoardNominationsService,
+  ClubMembersService,
+  ClubFinancesService,
 ],
 
   exports: [
@@ -58,6 +76,8 @@ import {
   BoardAppointmentsService,
 
   BoardNominationsService,
+  ClubMembersService,
+  ClubFinancesService,
 ],
 })
 export class ClubsModule {}

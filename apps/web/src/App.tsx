@@ -447,14 +447,24 @@ if (page === 'admin' || page === 'staff') {
         ) : page === 'club' && selectedClubId ? (
           <ClubPage
   clubId={selectedClubId}
+
   accessToken={
     session?.account.role === 'STUDENT'
       ? session.accessToken
       : null
   }
+
   onSignIn={() => setPage('signin')}
+
   onBack={() => {
     setPage('clubs')
+
+    window.scrollTo(0, 0)
+  }}
+
+  onDashboard={() => {
+    setPage('dashboard')
+
     window.scrollTo(0, 0)
   }}
 />
@@ -471,8 +481,23 @@ if (page === 'admin' || page === 'staff') {
                ) : session?.account.role === 'STUDENT' ? (
                 <Dashboard
                   account={session.account}
-                  onClubs={() => setPage('clubs')}
-                  onProfile={() => setPage('profile')}
+                  onClubs={() => {setPage('clubs') 
+                     window.scrollTo(0, 0)
+                     }}
+                  onProfile={() => {
+                        setPage('profile')
+
+                        window.scrollTo(0, 0)
+                      }}
+                  accessToken={session.accessToken}
+
+                  onClub={(clubId) => {
+                    setSelectedClubId(clubId)
+
+                    setPage('club')
+
+                    window.scrollTo(0, 0)
+                  }}
                 />
               ) : null}
         </main>

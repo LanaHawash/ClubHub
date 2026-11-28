@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react'
 import { Check, LockKeyhole, Plus, Search, Trash2 } from 'lucide-react'
+import { useRef } from 'react'
 
+import BoardApplicationReplacementModal
+  from './BoardApplicationReplacementModal'
+
+import type {
+  BoardApplicationReplacement,
+} from './BoardApplicationReplacementModal'
 type BoardAppointment = {
   id: string
   studentId: string
@@ -26,6 +33,48 @@ type Candidate = {
 }
 
 type Props = { clubId: string; accessToken: string }
+type BoardCreationResponse = {
+  outcome:
+    | 'DIRECT_APPOINTMENT'
+    | 'NOMINATION_CREATED'
+}
+
+type BoardApiErrorBody = {
+  message?: string | string[]
+
+  code?: string
+
+  applicationId?: string
+
+  requiresCashConfirmation?: boolean
+
+  existingApplication?:
+    BoardApplicationReplacement['existingApplication']
+}
+
+class BoardApiError extends Error {
+  readonly status: number
+
+  readonly body: BoardApiErrorBody
+
+  constructor(
+    status: number,
+    body: BoardApiErrorBody,
+  ) {
+    super(
+      Array.isArray(body.message)
+        ? body.message.join(' ')
+        : body.message ||
+          `Request failed (${status})`,
+    )
+
+    this.name = 'BoardApiError'
+
+    this.status = status
+
+    this.body = body
+  }
+}
 const today = () => {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
@@ -34,16 +83,45 @@ const displayDate = (date: string | null) => date ? date.slice(0, 10) : 'Ongoing
 const isActive = (member: BoardAppointment) => !member.endedAt && member.startDate.slice(0, 10) <= today() && (!member.endDate || member.endDate.slice(0, 10) >= today())
 const initials = (name: string) => name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('')
 
-async function api<T>(url: string, token: string, init: RequestInit = {}): Promise<T> {
+async function api<T>(
+  url: string,
+
+  token: string,
+
+  init: RequestInit = {},
+): Promise<T> {
+  const headers = new Headers(init.headers)
+
+  headers.set(
+    'Authorization',
+    `Bearer ${token}`,
+  )
+
+  if (init.body) {
+    headers.set(
+      'Content-Type',
+      'application/json',
+    )
+  }
+
   const response = await fetch(url, {
     ...init,
+
     cache: 'no-store',
-    headers: { Authorization: `Bearer ${token}`, ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers },
+
+    headers,
   })
+
   if (!response.ok) {
-    const result: { message?: string | string[] } = await response.json().catch(() => ({}))
-    throw new Error(Array.isArray(result.message) ? result.message.join(' ') : result.message || `Request failed (${response.status})`)
+    const result: BoardApiErrorBody =
+      await response.json().catch(() => ({}))
+
+    throw new BoardApiError(
+      response.status,
+      result,
+    )
   }
+
   return response.json() as Promise<T>
 }
 
@@ -73,7 +151,14 @@ export default function BoardAppointmentsPanel({ clubId, accessToken }: Props) {
   const [startDate, setStartDate] = useState(today())
   const [endDate, setEndDate] = useState('')
   const [showHistory, setShowHistory] = useState(false)
+  const [replacement, setReplacement] =
+  useState<BoardApplicationReplacement | null>(null)
 
+const [replacementError, setReplacementError] =
+  useState('')
+
+const creationRef =
+  useRef(false)
   async function reload() {
     const [active, all] = await Promise.all([
       api<BoardAppointment[]>(`/api/clubs/${clubId}/board`, accessToken),
@@ -122,15 +207,140 @@ export default function BoardAppointmentsPanel({ clubId, accessToken }: Props) {
     finally { setBusy(false) }
   }
 
-  async function addMember() {
-    if (!selected || !position.trim()) { setError('Select a registered student and enter a board position.'); return }
-    const ok = await perform(
-      () => api(`/api/clubs/${clubId}/board`, accessToken, {
-        method: 'POST', body: JSON.stringify({ studentId: selected.studentId, position: position.trim(), startDate, ...(endDate ? { endDate } : {}) }),
-      }), 'Board member added.',
-    )
-    if (ok) { setAdding(false); setSelected(null); setSearch(''); setCandidates([]); setPosition(''); setStartDate(today()); setEndDate('') }
+  async function addMember(
+  authorization?: {
+    replaceApplicationId: string
+
+    confirmNoCashCollected: boolean
+  },
+) {
+  if (creationRef.current) {
+    return
   }
+
+  if (
+    !selected ||
+    !position.trim() ||
+    !startDate ||
+    !endDate
+  ) {
+    setError(
+      'Select a student and provide a position, start date and end date.',
+    )
+
+    return
+  }
+
+  if (endDate < startDate) {
+    setError(
+      'The end date cannot be before the start date.',
+    )
+
+    return
+  }
+
+  creationRef.current = true
+
+  setBusy(true)
+  setError('')
+  setSuccess('')
+  setReplacementError('')
+
+  try {
+    const result =
+      await api<BoardCreationResponse>(
+        `/api/clubs/${clubId}/board`,
+
+        accessToken,
+
+        {
+          method: 'POST',
+
+          body: JSON.stringify({
+            studentId: selected.studentId,
+
+            position: position.trim(),
+
+            startDate,
+
+            endDate,
+
+            ...authorization,
+          }),
+        },
+      )
+
+    setReplacement(null)
+    setAdding(false)
+    setSelected(null)
+    setSearch('')
+    setCandidates([])
+    setPosition('')
+    setStartDate(today())
+    setEndDate('')
+
+    if (
+      result.outcome === 'NOMINATION_CREATED'
+    ) {
+      setSuccess(
+        'Board nomination created. The student has 72 hours to complete the required membership payment.',
+      )
+    } else {
+      setSuccess(
+        'Board appointment recorded successfully.',
+      )
+    }
+
+    try {
+      await reload()
+    } catch {
+      setError(
+        'The operation succeeded, but the board list could not be refreshed. Reload the page.',
+      )
+    }
+
+    window.dispatchEvent(
+      new Event('clubhub:board-changed'),
+    )
+  } catch (reason) {
+    if (
+      reason instanceof BoardApiError &&
+      reason.status === 409 &&
+      reason.body.code ===
+        'BOARD_APPLICATION_REPLACEMENT_REQUIRED' &&
+      reason.body.applicationId &&
+      reason.body.existingApplication
+    ) {
+      setReplacement({
+        applicationId:
+          reason.body.applicationId,
+
+        requiresCashConfirmation:
+          reason.body.requiresCashConfirmation === true,
+
+        existingApplication:
+          reason.body.existingApplication,
+      })
+
+      return
+    }
+
+    const message =
+      reason instanceof Error
+        ? reason.message
+        : 'Unable to create board appointment.'
+
+    if (authorization) {
+      setReplacementError(message)
+    } else {
+      setError(message)
+    }
+  } finally {
+    creationRef.current = false
+
+    setBusy(false)
+  }
+}
 
   async function savePosition(id: string) {
     if (!editPosition.trim()) { setError('Enter a position.'); return }
@@ -179,9 +389,16 @@ export default function BoardAppointmentsPanel({ clubId, accessToken }: Props) {
             </div>
             <label className="text-sm font-semibold">Role / position<input value={position} onChange={(event) => setPosition(event.target.value)} placeholder="e.g. Secretary" className="mt-1.5 w-full rounded-xl border border-ink/20 bg-white px-4 py-3 font-normal" /></label>
             <label className="text-sm font-semibold">Start date<input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} className="mt-1.5 w-full rounded-xl border border-ink/20 bg-white px-4 py-3 font-normal" /></label>
-            <label className="text-sm font-semibold">End date <span className="font-normal text-ink-2">(optional)</span><input type="date" min={startDate} value={endDate} onChange={(event) => setEndDate(event.target.value)} className="mt-1.5 w-full rounded-xl border border-ink/20 bg-white px-4 py-3 font-normal" /></label>
+            <label className="text-sm font-semibold">End date <span className="font-normal text-ink-2">End Date</span><input type="date" min={startDate} value={endDate} onChange={(event) => setEndDate(event.target.value)} className="mt-1.5 w-full rounded-xl border border-ink/20 bg-white px-4 py-3 font-normal" /></label>
           </div>
-          <div className="mt-4 flex gap-3"><button type="button" disabled={busy || !selected || !position.trim()} onClick={() => void addMember()} className="rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-paper disabled:opacity-40">{busy ? 'Saving…' : 'Add member'}</button><button type="button" onClick={() => setAdding(false)} className="rounded-full border border-ink/20 px-5 py-2.5 text-sm font-semibold">Cancel</button></div>
+          <div className="mt-4 flex gap-3"><button type="button" disabled={
+  busy ||
+  !selected ||
+  !position.trim() ||
+  !startDate ||
+  !endDate ||
+  endDate < startDate
+} onClick={() => void addMember()} className="rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-paper disabled:opacity-40">{busy ? 'Saving…' : 'Add member'}</button><button type="button" onClick={() => setAdding(false)} className="rounded-full border border-ink/20 px-5 py-2.5 text-sm font-semibold">Cancel</button></div>
         </div>
       )}
       <div className="mt-5 divide-y divide-ink/10">
@@ -201,6 +418,38 @@ export default function BoardAppointmentsPanel({ clubId, accessToken }: Props) {
         <button type="button" onClick={() => setShowHistory((value) => !value)} className="text-sm font-semibold text-ink underline underline-offset-4">{showHistory ? 'Hide board history' : 'View board history'}</button>
         {showHistory && <div className="mt-4 divide-y divide-ink/10">{history.filter((member) => !isActive(member)).length === 0 && <p className="text-sm text-ink-2">No past appointments yet.</p>}{history.filter((member) => !isActive(member)).map((member) => <div key={member.id} className="flex flex-wrap items-center gap-3 py-3"><Avatar member={member} /><div className="flex-1"><p className="text-sm font-semibold">{member.student.fullName} · {member.position}</p><p className="text-xs text-ink-2">{displayDate(member.startDate)} – {displayDate(member.endDate)}{member.endedAt ? ` · Removed ${new Date(member.endedAt).toLocaleString()}` : ''}</p></div>{!isActive(member) && <span className="rounded-full bg-paper-2 px-3 py-1 text-xs text-ink-2"><LockKeyhole size={12} className="mr-1 inline" />{member.endedAt ? 'Ended manually' : member.startDate.slice(0, 10) > today() ? 'Scheduled' : 'Expired'}</span>}</div>)}</div>}
       </div>
+          {replacement && selected && (
+        <BoardApplicationReplacementModal
+          key={replacement.applicationId}
+
+          replacement={replacement}
+
+          studentName={selected.name}
+
+          position={position.trim()}
+
+          submitting={busy}
+
+          error={replacementError}
+
+          onClose={() => {
+            if (!creationRef.current) {
+              setReplacement(null)
+              setReplacementError('')
+            }
+          }}
+
+          onConfirm={confirmNoCashCollected => {
+            void addMember({
+              replaceApplicationId:
+                replacement.applicationId,
+
+              confirmNoCashCollected,
+            })
+          }}
+        />
+      )}
+
     </section>
   )
 }

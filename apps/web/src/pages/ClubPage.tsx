@@ -42,6 +42,7 @@ type ApiClub = {
   name: string
   description: string
   logoUrl: string | null
+    memberCount: number
   classification: string
   foundedYear?: number | null
   contactEmail?: string | null
@@ -426,10 +427,17 @@ useEffect(() => {
       setLeadership(null)
       setLeadershipError(false)
       try {
-        const [clubResponse, leadershipResponse] = await Promise.all([
-          fetch(`/api/clubs/${clubId}`, { signal: controller.signal }),
-          fetch(`/api/clubs/${clubId}/leadership`, { signal: controller.signal }),
-        ])
+const [clubResponse, leadershipResponse] = await Promise.all([
+  fetch(`/api/clubs/${clubId}`, {
+    signal: controller.signal,
+    cache: 'no-store',
+  }),
+
+  fetch(`/api/clubs/${clubId}/leadership`, {
+    signal: controller.signal,
+    cache: 'no-store',
+  }),
+])
         if (!clubResponse.ok) throw new Error('Unable to load club')
         const data: ApiClub = await clubResponse.json()
         if (!controller.signal.aborted) setClub(data)
@@ -445,7 +453,7 @@ useEffect(() => {
     }
     void loadClub()
     return () => controller.abort()
-  }, [clubId])
+  }, [clubId, membershipRefresh])
 
   useEffect(() => {
   setCardOpen(false)
@@ -816,7 +824,10 @@ if (
             <p className="max-w-2xl font-display text-3xl leading-snug sm:text-4xl">{club.description}</p>
             <div className="mt-10 grid gap-4 sm:grid-cols-3"><div className="rounded-2xl border border-ink/10 bg-card p-5">
               <Users size={18} className="mb-3 text-rose" />
-              <p className="font-semibold">Member count not available yet</p>
+              <p className="font-semibold">
+  {club.memberCount.toLocaleString('en-US')}{' '}
+  {club.memberCount === 1 ? 'member' : 'members'}
+</p>
               {club.foundedYear && <p className="text-sm text-ink-2">Since {club.foundedYear}</p>}
             </div></div>
             

@@ -67,7 +67,17 @@ create(@Body() dto: CreateClubDto, @Req() request: AuthenticatedRequest) {
   findOneForDeanship(@Param('id', ParseUUIDPipe) id: string) {
     return this.clubsService.findOneForDeanship(id);
   }
-
+  @Get('my-supervised-clubs')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(AccountRole.SUPERVISOR)
+  findMySupervisedClubs(
+    @Req()
+    request: AuthenticatedRequest,
+  ) {
+    return this.clubsService.findAllForSupervisor(
+      request.user.id,
+    );
+  }
   @Get('my-admin-assignments')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(AccountRole.STUDENT)

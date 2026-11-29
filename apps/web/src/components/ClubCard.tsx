@@ -42,6 +42,7 @@ type ApiClub = {
   classification: "GENERAL" | "FACULTY_BASED" | "MAJOR_BASED";
   status: "ACTIVE" | "ARCHIVED";
   logoUrl: string | null;
+    memberCount: number;
   faculty: { id: string; name: string } | null;
   eligibleMajors: { major: { id: string; name: string } }[];
   labels: { label: { id: string; name: string } }[];
@@ -173,6 +174,7 @@ export function useClubs() {
                     ? "faculty"
                     : "general",
               imageUrl: c.logoUrl || undefined,
+              members: c.memberCount,
               labels: (c.labels ?? []).map((x) => x.label.name),
               eligibleMajors: (c.eligibleMajors ?? []).map((x) => x.major.name),
               facultyName: c.faculty?.name ?? null,
@@ -406,7 +408,12 @@ export default function ClubCard({
         </p>
         <div className="mt-auto flex items-center justify-between pt-5 text-sm">
           <span className="inline-flex items-center gap-1.5 text-ink-2">
-            <Users size={14} /> {club.members ?? "Members TBD"}
+            <Users size={14} />{" "}
+{club.members === undefined
+  ? "Members unavailable"
+  : `${club.members.toLocaleString("en-US")} ${
+      club.members === 1 ? "member" : "members"
+    }`}
           </span>
           <span
             aria-hidden="true"

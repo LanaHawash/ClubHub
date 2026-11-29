@@ -13,7 +13,8 @@
     "html-to-image": "^1.11.13",
     "lucide-react": "^1.53.0",
     "react": "^19.2.8",
-    "react-dom": "^19.2.8"
+    "react-dom": "^19.2.8",
+    "react-easy-crop": "^6.2.5"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

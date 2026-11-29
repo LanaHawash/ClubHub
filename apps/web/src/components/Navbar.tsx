@@ -13,6 +13,7 @@ type NavbarProps = {
   onSignOut: () => void
   signedInEmail?: string
   accountRole?: string
+  profilePhotoUrl?: string | null
   onProfile: () => void
   hasClubAdminAccess?: boolean
   onManageClub?: () => void
@@ -28,6 +29,7 @@ export default function Navbar({
   onSignOut,
   signedInEmail,
   accountRole,
+  profilePhotoUrl,
   onProfile,
   hasClubAdminAccess = false,
   onManageClub,
@@ -97,8 +99,20 @@ export default function Navbar({
                     : accountRole === 'DEANSHIP' || accountRole === 'SUPERVISOR'
                       ? 'Admin interface'
                       : 'My dashboard'
-                } title={signedInEmail} className="grid size-10 place-items-center rounded-full border-2 border-rose bg-lilac text-ink transition hover:ring-2 hover:ring-rose/40">
-                <UserRound size={19} aria-hidden="true" />
+                } title={signedInEmail} className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border-2 border-rose bg-lilac text-ink transition hover:ring-2 hover:ring-rose/40">
+                {accountRole === 'STUDENT' && profilePhotoUrl ? (
+<img
+  src={profilePhotoUrl}
+  alt=""
+  className="absolute inset-0 block h-full w-full rounded-full object-cover object-center"
+  draggable={false}
+/>
+                ) : (
+                  <UserRound
+                    size={19}
+                    aria-hidden="true"
+                  />
+                )}
               </button>
               <button type="button" onClick={() => navigate(onSignOut)} aria-label="Sign out" title="Sign out" className="hidden size-10 place-items-center rounded-full transition hover:bg-paper-2 md:grid">
                 <LogOut size={18} aria-hidden="true" />

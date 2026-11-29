@@ -12,6 +12,8 @@ import {
 import ClubsManagementPage from './ClubsManagementPage'
 import ClubManagementDetailPage from './ClubManagementDetailPage'
 import SupervisorsPage from './SupervisorsPage'
+import SupervisorClubsPage from './SupervisorClubsPage'
+
 type StaffRole = 'DEANSHIP' | 'SUPERVISOR'
 
 type Section =
@@ -190,9 +192,13 @@ export default function StaffApp({
 
       {/* MAIN CONTENT */}
       <main className="min-w-0 px-5 py-10 sm:px-8 lg:px-12">
-        {isDeanship && section === 'supervisors' ? (
-          <SupervisorsPage accessToken={accessToken} />
-        ) : isDeanship && section === 'clubs' ? (
+{isDeanship && section === 'supervisors' ? (
+  <SupervisorsPage accessToken={accessToken} />
+) : !isDeanship && section === 'clubs' ? (
+  <SupervisorClubsPage
+    accessToken={accessToken}
+  />
+) : isDeanship && section === 'clubs' ? (
           selectedClubId ? (
             <ClubManagementDetailPage
               clubId={selectedClubId}

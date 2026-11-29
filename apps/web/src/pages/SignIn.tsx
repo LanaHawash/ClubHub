@@ -6,6 +6,7 @@ export type SignedInAccount = {
   email: string
   role: string
   status: string
+  profilePhotoUrl?: string | null
 
   supervisorProfile?: {
     fullName: string

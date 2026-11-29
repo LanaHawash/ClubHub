@@ -37,7 +37,11 @@ import {
 
   RolesGuard,
 )
-@Roles(AccountRole.STUDENT)
+@Roles(
+  AccountRole.STUDENT,
+  AccountRole.SUPERVISOR,
+  AccountRole.DEANSHIP,
+)
 export class ClubMembersController {
   constructor(
     private readonly clubMembersService:

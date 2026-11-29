@@ -1,7 +1,13 @@
 import {
   Injectable,
+  ForbiddenException,
+  NotFoundException,
 } from '@nestjs/common';
 
+import {
+  AccountRole,
+  AccountStatus,
+} from '../../generated/prisma/client';
 import {
   PrismaService,
 } from '../../shared/prisma/prisma.service';
@@ -52,7 +58,99 @@ export class ClubMembersService {
     private readonly adminAssignmentsService:
       ClubAdminAssignmentsService,
   ) {}
+  private async assertCanViewMembers(
+    clubId: string,
+    accountId: string,
+  ) {
+    const account =
+      await this.prisma.account.findUnique({
+        where: {
+          id: accountId,
+        },
 
+        select: {
+          role: true,
+
+          status: true,
+
+          supervisorProfile: {
+            select: {
+              id: true,
+            },
+          },
+        },
+      });
+
+    if (
+      !account ||
+      account.status !== AccountStatus.ACTIVE
+    ) {
+      throw new ForbiddenException(
+        'Your account cannot access club members.',
+      );
+    }
+
+    if (account.role === AccountRole.STUDENT) {
+      await this.adminAssignmentsService.assertCanManageClub(
+        clubId,
+        accountId,
+      );
+
+      return;
+    }
+
+    if (account.role === AccountRole.DEANSHIP) {
+      const club =
+        await this.prisma.club.findUnique({
+          where: {
+            id: clubId,
+          },
+
+          select: {
+            id: true,
+          },
+        });
+
+      if (!club) {
+        throw new NotFoundException(
+          'Club not found.',
+        );
+      }
+
+      return;
+    }
+
+    if (
+      account.role === AccountRole.SUPERVISOR &&
+      account.supervisorProfile
+    ) {
+      const club =
+        await this.prisma.club.findFirst({
+          where: {
+            id: clubId,
+
+            supervisorId:
+              account.supervisorProfile.id,
+          },
+
+          select: {
+            id: true,
+          },
+        });
+
+      if (!club) {
+        throw new ForbiddenException(
+          'You do not supervise this club.',
+        );
+      }
+
+      return;
+    }
+
+    throw new ForbiddenException(
+      'You do not have permission to view club members.',
+    );
+  }
   async getClubMembers(
     clubId: string,
 
@@ -62,7 +160,7 @@ export class ClubMembersService {
      * A student account must have an effective
      * administrator assignment for this club.
      */
-    await this.adminAssignmentsService.assertCanManageClub(
+    await this.assertCanViewMembers(
       clubId,
 
       administratorAccountId,
@@ -268,7 +366,7 @@ export class ClubMembersService {
      * Recheck authorization before releasing
      * personal membership information.
      */
-    await this.adminAssignmentsService.assertCanManageClub(
+    await this.assertCanViewMembers(
       clubId,
 
       administratorAccountId,

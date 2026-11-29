@@ -64,13 +64,15 @@ export default function MembershipCardModal({
     expired &&
     membership.club.status === 'ACTIVE'
 
-  async function handleDownload() {
-    if (
-      !cardRef.current ||
-      downloadInProgress.current
-    ) {
-      return
-    }
+async function handleDownload() {
+  if (
+    expired ||
+    new Date(membership.expiresAt).getTime() <= Date.now() ||
+    !cardRef.current ||
+    downloadInProgress.current
+  ) {
+    return
+  }
 
     downloadInProgress.current = true
 
@@ -150,18 +152,20 @@ export default function MembershipCardModal({
       )}
 
       <div className="mt-5 flex gap-3">
-        <Btn
-          type="button"
-          className="flex-1"
-          disabled={downloading}
-          onClick={handleDownload}
-        >
-          <Download size={16} />
+{!expired && (
+  <Btn
+    type="button"
+    className="flex-1"
+    disabled={downloading}
+    onClick={handleDownload}
+  >
+    <Download size={16} />
 
-          {downloading
-            ? 'Downloading...'
-            : 'Download card'}
-        </Btn>
+    {downloading
+      ? 'Downloading...'
+      : 'Download card'}
+  </Btn>
+)}
 
         {canRenew && (
           <Btn

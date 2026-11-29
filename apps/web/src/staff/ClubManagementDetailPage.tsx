@@ -19,7 +19,7 @@ import {
 import BoardNominationPaymentsPanel from "./BoardNominationPaymentsPanel";
 import BoardNominationsPanel from "./BoardNominationsPanel";
 import RegistrationPeriodMonth from "../components/RegistrationPeriodMonth";
-
+import StaffClubMembers from "./StaffClubMembers";
 type Club = {
   id: string;
   name: string;
@@ -2121,16 +2121,37 @@ export default function ClubManagementDetailPage({
             </div>
           )}
 
-          {activeTab !== "overview" && (
-            <div className="mt-10 rounded-3xl border border-ink/10 bg-card p-8">
-              <h2 className="font-display text-3xl capitalize">{activeTab}</h2>
+{activeTab === "members" && (
+  <div className="mt-10">
 
-              <p className="mt-4 text-ink-2">
-                This section will be connected to its corresponding ClubHub API
-                in a later sprint.
-              </p>
-            </div>
-          )}
+    <StaffClubMembers
+      key={club.id}
+
+      clubId={club.id}
+
+      clubName={club.name}
+
+      accessToken={accessToken}
+    />
+
+  </div>
+)}
+
+{(activeTab === "events" ||
+  activeTab === "finance") && (
+  <div className="mt-10 rounded-3xl border border-ink/10 bg-card p-8">
+
+    <h2 className="font-display text-3xl capitalize">
+      {activeTab}
+    </h2>
+
+    <p className="mt-4 text-ink-2">
+      This section will be connected to its corresponding ClubHub API
+      in a later sprint.
+    </p>
+
+  </div>
+)}
         </>
       )}
     </section>

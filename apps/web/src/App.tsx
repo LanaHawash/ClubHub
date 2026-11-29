@@ -389,6 +389,7 @@ if (page === 'admin' || page === 'staff') {
           onEvents={() => setPage('events')}
           onSignIn={() => setPage('signin')}
           accountRole={session?.account.role}
+          profilePhotoUrl={session?.account.profilePhotoUrl}
           onDashboard={() => {
             if (session?.account.role === 'DEANSHIP') {
               setPage('admin')
@@ -475,9 +476,36 @@ if (page === 'admin' || page === 'staff') {
           onSignIn={() => setPage('signin')}
           />
           ) : page === 'profile' && session?.account.role === 'STUDENT' ? (
-          <StudentProfile
-            accessToken={session.accessToken}
-            onBack={() => setPage('dashboard')}
+<StudentProfile
+  key={session.account.id}
+  accessToken={session.accessToken}
+  onBack={() => {
+    setPage('dashboard')
+    window.scrollTo(0, 0)
+  }}
+  onClub={openClub}
+            onPhotoChanged={profilePhotoUrl => {
+              const accountId = session.account.id
+
+              setSession(current => {
+                if (
+                  !current ||
+                  current.account.id !== accountId
+                ) {
+                  return current
+                }
+
+                return {
+                  ...current,
+
+                  account: {
+                    ...current.account,
+
+                    profilePhotoUrl,
+                  },
+                }
+              })
+            }}
           />
                ) : session?.account.role === 'STUDENT' ? (
                 <Dashboard

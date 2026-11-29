@@ -38,8 +38,8 @@ export async function getClubMembers(
     throw new Error(
       message ||
       (
-        response.status === 403
-          ? 'Your club administrator access is no longer active.'
+response.status === 403
+  ? 'You no longer have permission to view this club’s members.'
           : `Unable to load club members (${response.status}).`
       ),
     )

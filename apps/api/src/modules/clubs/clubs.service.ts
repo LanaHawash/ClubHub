@@ -66,6 +66,45 @@ import {
 @Injectable()
 export class ClubsService {
   constructor(private readonly prisma: PrismaService) {}
+    private async getActiveMemberCounts(
+    clubIds: string[],
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>(
+      clubIds.map(id => [id, 0]),
+    );
+
+    if (clubIds.length === 0) {
+      return counts;
+    }
+
+    const rows = await this.prisma.$queryRaw<
+      {
+        clubId: string;
+        memberCount: number;
+      }[]
+    >`
+      SELECT
+        "clubId",
+        COUNT(DISTINCT "studentId")::integer AS "memberCount"
+      FROM "Membership"
+      WHERE
+        "clubId" IN (${Prisma.join(clubIds.map(
+          id => Prisma.sql`${id}::uuid`
+        ))})
+        AND "activatedAt" <= statement_timestamp()
+        AND "expiresAt" > statement_timestamp()
+      GROUP BY "clubId"
+    `;
+
+    for (const row of rows) {
+      counts.set(
+        row.clubId,
+        row.memberCount,
+      );
+    }
+
+    return counts;
+  }
   private async validateSupervisor(
   supervisorId?: string | null,
 ): Promise<void> {
@@ -235,8 +274,19 @@ async findAll(pageParam?: string, limitParam?: string) {
     }),
   ]);
 
+  const memberCounts =
+    await this.getActiveMemberCounts(
+      clubs.map(club => club.id),
+    );
+
   return {
-    data: clubs,
+    data: clubs.map(club => ({
+      ...club,
+
+      memberCount:
+        memberCounts.get(club.id) ?? 0,
+    })),
+
     meta: {
       page,
       limit,
@@ -245,7 +295,83 @@ async findAll(pageParam?: string, limitParam?: string) {
     },
   };
 }
+  async findAllForSupervisor(
+    accountId: string,
+  ) {
+    const supervisor =
+      await this.prisma.supervisorProfile.findFirst({
+        where: {
+          accountId,
 
+          account: {
+            is: {
+              role: AccountRole.SUPERVISOR,
+
+              status: AccountStatus.ACTIVE,
+            },
+          },
+        },
+
+        select: {
+          id: true,
+        },
+      });
+
+    if (!supervisor) {
+      throw new ForbiddenException(
+        'Supervisor access is unavailable.',
+      );
+    }
+
+    const clubs =
+      await this.prisma.club.findMany({
+        where: {
+          supervisorId: supervisor.id,
+        },
+
+        select: {
+          id: true,
+
+          name: true,
+
+          logoUrl: true,
+
+          classification: true,
+
+          status: true,
+
+          supervisor: {
+            select: {
+              id: true,
+
+              fullName: true,
+            },
+          },
+        },
+
+        orderBy: [
+          {
+            name: 'asc',
+          },
+
+          {
+            id: 'asc',
+          },
+        ],
+      });
+
+    const memberCounts =
+      await this.getActiveMemberCounts(
+        clubs.map(club => club.id),
+      );
+
+    return clubs.map(club => ({
+      ...club,
+
+      memberCount:
+        memberCounts.get(club.id) ?? 0,
+    }));
+  }
 // Deanship only: retrieve all clubs, including archived clubs.
 async findAllForDeanship(
   pageParam?: string,
@@ -365,7 +491,15 @@ async findAllForDeanship(
       throw new NotFoundException('Club not found');
     }
 
-    return club;
+    const memberCounts =
+      await this.getActiveMemberCounts([club.id]);
+
+    return {
+      ...club,
+
+      memberCount:
+        memberCounts.get(club.id) ?? 0,
+    };
   }
 
 // Deanship only: retrieve a club regardless of its status.

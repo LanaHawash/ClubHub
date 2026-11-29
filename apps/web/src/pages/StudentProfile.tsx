@@ -6,13 +6,14 @@ import {
   Lock,
   Mail,
   QrCode,
-  UserRound,
 } from 'lucide-react'
+import { formatCardDate } from './MembershipCard'
 
-import MembershipCard from './MembershipCard'
-
-import MembershipCardModal from '../components/MembershipCardModal'
-
+import {
+  clubTone,
+  getClubInitials,
+} from '../components/ClubCard'
+import StudentProfilePhoto from '../components/StudentProfilePhoto'
 import { Btn } from '../components/PaymentUI'
 
 import {
@@ -50,6 +51,8 @@ type StudentProfileData = {
 type StudentProfileProps = {
   accessToken: string
   onBack: () => void
+  onPhotoChanged: (url: string | null) => void
+  onClub: (clubId: string) => void
 }
 
 const words = [
@@ -71,6 +74,8 @@ const statusOrder: Record<
 export default function StudentProfile({
   accessToken,
   onBack,
+  onPhotoChanged,
+  onClub,
 }: StudentProfileProps) {
   const [profile, setProfile] =
     useState<StudentProfileData | null>(null)
@@ -81,8 +86,10 @@ export default function StudentProfile({
   const [error, setError] =
     useState('')
 
-  const [cardId, setCardId] =
-    useState<string | null>(null)
+  const [photoError, setPhotoError] =
+    useState('')
+
+
 
   const {
     data: membershipData,
@@ -98,7 +105,7 @@ export default function StudentProfile({
       setLoading(true)
       setError('')
       setProfile(null)
-      setCardId(null)
+
 
       try {
         const response = await fetch(
@@ -181,28 +188,75 @@ export default function StudentProfile({
   const firstName =
     profile.fullName.trim().split(/\s+/)[0] ?? ''
 
-  const student =
-    membershipData?.student ?? {
-      fullName: profile.fullName,
+  const student = {
+    fullName: profile.fullName,
 
-      profilePhotoUrl:
-        profile.account?.profilePhotoUrl ?? null,
-    }
+    profilePhotoUrl:
+      profile.account?.profilePhotoUrl ?? null,
+  }
+  function handlePhotoChanged(
+    profilePhotoUrl: string | null,
+  ) {
+    setProfile(current => {
+      if (!current?.account) {
+        return current
+      }
 
+      return {
+        ...current,
+
+        account: {
+          ...current.account,
+
+          profilePhotoUrl,
+        },
+      }
+    })
+
+    onPhotoChanged(profilePhotoUrl)
+
+    refreshMemberships()
+  }
   const memberships =
     membershipData?.memberships ?? []
 
-  const sortedMemberships =
-    [...memberships].sort(
-      (a, b) =>
-        statusOrder[a.status] -
-        statusOrder[b.status],
-    )
+const sortedMemberships =
+  [...memberships].sort((a, b) => {
+    const priority =
+      statusOrder[a.status] -
+      statusOrder[b.status]
 
-  const selectedCard =
-    memberships.find(
-      membership => membership.id === cardId,
-    ) ?? null
+    if (priority !== 0) {
+      return priority
+    }
+
+    if (a.status === 'UPCOMING') {
+      return (
+        new Date(a.activatedAt).getTime() -
+        new Date(b.activatedAt).getTime()
+      )
+    }
+
+    return (
+      new Date(b.expiresAt).getTime() -
+      new Date(a.expiresAt).getTime()
+    )
+  })
+
+const seenClubIds = new Set<string>()
+
+const profileClubs =
+  sortedMemberships.filter(membership => {
+    if (seenClubIds.has(membership.clubId)) {
+      return false
+    }
+
+    seenClubIds.add(membership.clubId)
+
+    return true
+  })
+
+
 
   const activeCount =
     membershipData?.stats.activeMemberships
@@ -269,23 +323,13 @@ export default function StudentProfile({
 
             <div className="w-72 rounded-[2rem] border-[5px] border-lilac/70 bg-paper p-4 text-ink shadow-[0_30px_80px_-20px_rgba(0,0,0,0.7)]">
 
-              <div className="relative grid h-52 place-items-center overflow-hidden rounded-2xl bg-lilac">
-
-                {student.profilePhotoUrl ? (
-                  <img
-                    src={student.profilePhotoUrl}
-                    alt={`${profile.fullName}'s profile`}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <UserRound
-                    size={90}
-                    strokeWidth={1.3}
-                    aria-label="Default profile picture"
-                  />
-                )}
-
-              </div>
+                <StudentProfilePhoto
+                accessToken={accessToken}
+                fullName={profile.fullName}
+                profilePhotoUrl={student.profilePhotoUrl}
+                onPhotoChanged={handlePhotoChanged}
+                onError={setPhotoError}
+              />
 
               <div className="flex items-end justify-between gap-3 pt-4">
 
@@ -340,8 +384,17 @@ export default function StudentProfile({
             {profile.major.name}, {profile.major.faculty.name}
           </p>
 
+          {photoError && (
+            <p
+              role="alert"
+              className="mt-4 rounded-xl bg-rose-soft px-4 py-2 text-sm font-semibold text-[#8a1f47]"
+            >
+              {photoError}
+            </p>
+          )}
+
           <p className="mt-4 text-xs text-white/50">
-            Your profile photo appears on your membership cards.
+            Photo appears on your membership cards · JPG, PNG or WebP up to 5 MB
           </p>
 
         </div>
@@ -417,13 +470,29 @@ export default function StudentProfile({
 
           <div>
 
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-rose">
-              Involvement
-            </p>
+<div className="mb-6 flex items-end justify-between gap-4">
 
-            <h2 className="mb-6 mt-2 font-display text-5xl">
-              Clubs I'm in
-            </h2>
+  <div>
+    <p className="font-mono text-xs uppercase tracking-[0.2em] text-rose">
+      Involvement
+    </p>
+
+    <h2 className="mt-2 font-display text-5xl">
+      Clubs I'm in
+    </h2>
+  </div>
+
+  <Btn
+    type="button"
+    v="ghost"
+    size="sm"
+    className="shrink-0"
+    onClick={onBack}
+  >
+    Dashboard
+  </Btn>
+
+</div>
 
             {membershipLoading && (
               <div
@@ -464,67 +533,94 @@ export default function StudentProfile({
                 </div>
               )}
 
-            {sortedMemberships.length > 0 && (
-              <div className="grid gap-5 sm:grid-cols-2">
+{profileClubs.length > 0 && (
+  <div className="grid gap-3 sm:grid-cols-2">
 
-                {sortedMemberships.map(membership => (
-                  <div key={membership.id}>
+    {profileClubs.map(membership => {
+      const club = membership.club
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCardId(membership.id)
-                      }}
-                      className="block w-full text-left transition hover:-translate-y-1"
-                      aria-label={`Open ${membership.club.name} membership card`}
-                    >
+      const initials =
+        getClubInitials(club.name)
 
-                      <MembershipCard
-                        m={membership}
-                        student={student}
-                      />
+      const [bg, fg] =
+        clubTone(club.id)
 
-                    </button>
+      const active =
+        membership.status === 'ACTIVE'
 
-                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-sm">
+      const upcoming =
+        membership.status === 'UPCOMING'
 
-                      <span className="font-semibold">
-                        {membership.club.name}
-                      </span>
+      return (
+        <button
+          key={club.id}
+          type="button"
+          onClick={() => onClub(club.id)}
+          title={club.name}
+          className="flex items-center gap-4 rounded-3xl border border-ink/10 bg-card p-4 text-left transition hover:-translate-y-0.5"
+        >
 
-                      {membership.status === 'ACTIVE' && (
-                        <span className="rounded-full bg-mint px-2.5 py-1 text-xs font-semibold text-[#16342a]">
-                          Active
-                        </span>
-                      )}
+          <span
+            className={
+              'grid size-14 shrink-0 place-items-center rounded-2xl font-display italic leading-none tracking-tight ' +
+              (
+                initials.length > 3
+                  ? 'text-base'
+                  : initials.length === 3
+                    ? 'text-xl'
+                    : 'text-2xl'
+              )
+            }
+            style={{
+              background: bg,
+              color: fg,
+            }}
+          >
+            {initials}
+          </span>
 
-                      {membership.status === 'UPCOMING' && (
-                        <span className="rounded-full bg-butter px-2.5 py-1 text-xs font-semibold">
-                          Upcoming
-                        </span>
-                      )}
+          <span className="min-w-0 flex-1">
 
-                      {membership.status === 'EXPIRED' && (
-                        <span className="rounded-full bg-ink/10 px-2.5 py-1 text-xs font-semibold">
-                          Expired
-                        </span>
-                      )}
+            <span className="block truncate font-semibold">
+              {club.name}
+            </span>
 
-                    </div>
+            <span className="text-sm text-ink-2">
+              {upcoming ? 'Starts' : 'Since'}{' '}
+              {formatCardDate(
+                membership.activatedAt,
+              )}
+            </span>
 
-                  </div>
-                ))}
+          </span>
 
-              </div>
-            )}
+          <span
+            className={
+              'inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-xs font-semibold ' +
+              (
+                active
+                  ? 'bg-mint text-[#16342a]'
+                  : upcoming
+                    ? 'bg-butter'
+                    : 'bg-ink/10'
+              )
+            }
+          >
+            {active
+              ? 'Active'
+              : upcoming
+                ? 'Upcoming'
+                : 'Expired'}
+          </span>
 
-            <button
-              type="button"
-              onClick={onBack}
-              className="mt-5 rounded-full border border-ink/20 px-5 py-2.5 text-sm font-semibold hover:bg-paper-2"
-            >
-              Back to dashboard
-            </button>
+        </button>
+      )
+    })}
+
+  </div>
+)}
+
+
 
           </div>
 
@@ -532,20 +628,7 @@ export default function StudentProfile({
 
       </div>
 
-      {/* Shared membership card popup */}
 
-      {selectedCard && membershipData && (
-        <MembershipCardModal
-          key={selectedCard.id}
-          membership={selectedCard}
-          student={student}
-          onClose={() => setCardId(null)}
-          onRenew={() => {
-            setCardId(null)
-            onBack()
-          }}
-        />
-      )}
 
     </div>
   )

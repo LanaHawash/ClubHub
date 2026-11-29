@@ -94,6 +94,14 @@ prismaMock.$queryRaw.mockImplementation(
       args[0] as TemplateStringsArray;
 
     const sql = strings.join(' ');
+        if (sql.includes('COUNT(DISTINCT "studentId")')) {
+      return [
+        {
+          clubId: 'club-1',
+          memberCount: 3,
+        },
+      ];
+    }
 
     if (sql.includes('clock_timestamp()')) {
       return [
@@ -137,7 +145,16 @@ prismaMock.membershipApplication.updateMany.mockResolvedValue(
     it('returns paginated active clubs', async () => {
       const result = await service.findAll('1', '2');
 
-      expect(result.data).toEqual(clubs);
+      expect(result.data).toEqual([
+  {
+    ...clubs[0],
+    memberCount: 3,
+  },
+  {
+    ...clubs[1],
+    memberCount: 0,
+  },
+]);
 
       expect(result.meta).toEqual({
         page: 1,
@@ -218,7 +235,88 @@ prismaMock.membershipApplication.updateMany.mockResolvedValue(
       },
     );
   });
+  describe('Sprint 7 - Public active member counts', () => {
+    it('returns active member counts for all clubs in the page', async () => {
+      const result =
+        await service.findAll('1', '2');
 
+      expect(result.data).toEqual([
+        expect.objectContaining({
+          id: 'club-1',
+          memberCount: 3,
+        }),
+
+        expect.objectContaining({
+          id: 'club-2',
+          memberCount: 0,
+        }),
+      ]);
+    });
+
+    it('returns zero when the club has no active members', async () => {
+      prismaMock.club.findFirst.mockResolvedValue(
+        clubs[1] as never,
+      );
+
+      const result =
+        await service.findOne('club-2');
+
+      expect(result.memberCount).toBe(0);
+    });
+
+    it('counts distinct students using active coverage boundaries', async () => {
+      await service.findAll('1', '2');
+
+      const countQuery =
+        prismaMock.$queryRaw.mock.calls.find(
+          call => {
+            const strings =
+              call[0] as TemplateStringsArray;
+
+            return strings
+              .join(' ')
+              .includes('COUNT(DISTINCT "studentId")');
+          },
+        );
+
+      expect(countQuery).toBeDefined();
+
+      const sql = (
+        countQuery![0] as TemplateStringsArray
+      ).join(' ');
+
+      expect(sql).toContain(
+        'COUNT(DISTINCT "studentId")',
+      );
+
+      expect(sql).toContain(
+        '"activatedAt" <= statement_timestamp()',
+      );
+
+      expect(sql).toContain(
+        '"expiresAt" > statement_timestamp()',
+      );
+
+      expect(sql).toContain(
+        'GROUP BY "clubId"',
+      );
+    });
+
+    it('does not query member counts for an empty club page', async () => {
+      prismaMock.club.findMany.mockResolvedValue(
+        [] as never,
+      );
+
+      const result =
+        await service.findAll('1', '2');
+
+      expect(result.data).toEqual([]);
+
+      expect(
+        prismaMock.$queryRaw,
+      ).not.toHaveBeenCalled();
+    });
+  });
   describe('findOne', () => {
     it('retrieves only an active club', async () => {
       const club = clubs[0];
@@ -227,7 +325,10 @@ prismaMock.membershipApplication.updateMany.mockResolvedValue(
 
       const result = await service.findOne(club.id);
 
-      expect(result).toEqual(club);
+      expect(result).toEqual({
+  ...club,
+  memberCount: 3,
+});
 
       expect(prismaMock.club.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({

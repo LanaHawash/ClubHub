@@ -126,7 +126,7 @@ useEffect(() => {
           onCropComplete={(_, pixels) => {
             setCroppedArea(pixels)
           }}
-         
+
         />
 
       </div>

@@ -4,7 +4,6 @@ import {
   Award,
   Banknote,
   Clock3,
-  ShieldCheck,
 } from 'lucide-react'
 
 import { Btn } from './PaymentUI'
@@ -26,15 +25,6 @@ type BoardNominationMembershipProps = {
   onViewPaymentStatus: () => void
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Hebron',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(new Date(value))
-}
-
 function formatDeadline(value: string) {
   return new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Hebron',
@@ -49,7 +39,6 @@ function formatDeadline(value: string) {
 export default function BoardNominationMembership({
   nomination,
   application,
-  alreadyActiveMember,
   submitting,
   onPayment,
   onRefresh,
@@ -84,6 +73,8 @@ export default function BoardNominationMembership({
 
   return (
     <>
+      {/* Board nomination badge */}
+
       <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-butter px-3 py-1.5 text-xs font-semibold text-ink">
         <Award size={15} />
         Board nomination
@@ -93,30 +84,7 @@ export default function BoardNominationMembership({
         You've been nominated.
       </h2>
 
-      <p className="mt-3 text-sm leading-relaxed text-white/70">
-        {alreadyActiveMember
-          ? 'Your current membership does not cover the entire proposed board term. Complete your renewal to qualify.'
-          : 'Complete your membership payment to qualify for your proposed board position.'}
-      </p>
-
-      <div className="mt-5 rounded-2xl bg-white/10 p-4">
-        <p className="font-mono text-[10px] uppercase tracking-widest text-white/60">
-          Proposed position
-        </p>
-
-        <p className="mt-1 font-semibold">
-          {nomination.position
-            .replaceAll('_', ' ')
-            .toLowerCase()
-            .replace(/\b\w/g, char => char.toUpperCase())}
-        </p>
-
-        <p className="mt-2 text-xs text-white/70">
-          {formatDate(nomination.proposedStartDate)}
-          {' — '}
-          {formatDate(nomination.proposedEndDate)}
-        </p>
-      </div>
+      {/* Countdown */}
 
       <div className="mt-6">
         <NominationCountdown
@@ -131,7 +99,10 @@ export default function BoardNominationMembership({
         {formatDeadline(nomination.deadlineAt)}
       </p>
 
+      {/* Membership fee */}
+
       <div className="mt-6 flex items-end gap-3">
+
         <p className="font-display text-6xl leading-none">
           {amount}
         </p>
@@ -139,6 +110,7 @@ export default function BoardNominationMembership({
         <p className="pb-1 text-sm text-white/70">
           {application.currency}
         </p>
+
       </div>
 
       <p className="mt-2 text-sm text-white/70">
@@ -147,23 +119,12 @@ export default function BoardNominationMembership({
           : 'First-time membership fee'}
       </p>
 
-      <div className="mt-5 flex items-start gap-2 rounded-xl bg-mint/15 p-3 text-sm text-mint">
-        <ShieldCheck
-          size={18}
-          className="mt-0.5 shrink-0"
-        />
-
-        <span>
-          This nomination allows you to complete
-          membership payment outside the ordinary
-          registration window.
-        </span>
-      </div>
+      {/* Payment status */}
 
       {processing ? (
         <>
-          <div className="mt-5 rounded-2xl bg-white/10 p-4 text-sm">
-            Your online payment is awaiting confirmation.
+          <div className="mt-5 rounded-2xl bg-white/10 p-4 text-sm font-semibold">
+            Online payment processing
           </div>
 
           <Btn
@@ -177,8 +138,7 @@ export default function BoardNominationMembership({
       ) : expired ? (
         <>
           <p className="mt-5 rounded-xl bg-rose/15 p-3 text-sm text-rose-soft">
-            The nomination payment deadline has passed.
-            Contact the Deanship if you need assistance.
+            Payment deadline passed.
           </p>
 
           <Btn
@@ -191,23 +151,17 @@ export default function BoardNominationMembership({
         </>
       ) : awaitingCash ? (
         <>
-          <div className="mt-5 flex items-start gap-3 rounded-2xl bg-white/10 p-4">
+          <div className="mt-5 flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+
             <Banknote
               size={20}
               className="shrink-0 text-butter"
             />
 
-            <div>
-              <p className="font-semibold">
-                Pay at the Deanship
-              </p>
+            <p className="font-semibold">
+              Pay at the Deanship
+            </p>
 
-              <p className="mt-1 text-sm text-white/70">
-                Complete your payment before the deadline.
-                Your nomination remains pending until
-                payment is confirmed.
-              </p>
-            </div>
           </div>
 
           <Btn
@@ -231,12 +185,6 @@ export default function BoardNominationMembership({
             : 'Complete membership payment'}
         </Btn>
       )}
-
-      <p className="mt-4 text-center text-xs leading-relaxed text-white/50">
-        Your board nomination is provisional.
-        Official appointment requires successful
-        membership payment and qualification.
-      </p>
     </>
   )
 }

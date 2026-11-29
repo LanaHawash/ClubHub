@@ -1285,9 +1285,7 @@ if (
 
     )}
 
-    <p className="mt-5 text-center text-xs text-white/50">
-      Valid for one year from the day you join
-    </p>
+    
 
   </div>
 </aside>

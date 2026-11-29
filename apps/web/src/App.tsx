@@ -331,10 +331,11 @@ if (page === 'club-admin') {
 
   return (
     <ClubAdminDashboard
-      accessToken={session.accessToken}
-      clubId={managedClubId}
-      onBack={() => setPage('dashboard')}
-    />
+  accessToken={session.accessToken}
+  clubId={managedClubId}
+  onBack={() => setPage('dashboard')}
+  onSignOut={handleSignOut}
+/>
   )
 }
 

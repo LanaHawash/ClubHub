@@ -35,6 +35,10 @@ type Props = {
   clubId: string
 
   clubName: string
+
+  embedded?: boolean
+
+  onPaymentConfirmed?: () => void
 }
 
 function formatDateTime(value: string) {
@@ -69,6 +73,10 @@ export default function ClubAdminPayments({
   clubId,
 
   clubName,
+
+  embedded = false,
+
+  onPaymentConfirmed,
 }: Props) {
   const [payments, setPayments] =
     useState<PendingCashPayment[]>([])
@@ -240,7 +248,9 @@ export default function ClubAdminPayments({
 
       setSelectedPayment(null)
 
-      refresh()
+refresh()
+
+onPaymentConfirmed?.()
     } catch (cause) {
       setConfirmationError(
         cause instanceof Error
@@ -263,7 +273,8 @@ export default function ClubAdminPayments({
 
   return (
     <>
-
+{!embedded && (
+      <>
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
 
         <div>
@@ -343,7 +354,8 @@ export default function ClubAdminPayments({
         </div>
 
       </div>
-
+    </>
+    )}
       {success && (
         <div
           role="status"

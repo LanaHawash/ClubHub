@@ -3,16 +3,12 @@ import {
 } from 'react'
 
 import {
-  ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
-  RefreshCw,
   Search,
-  Users,
 } from 'lucide-react'
 
 import {
   Btn,
+  Eyebrow,
   inputCls,
 } from '../components/PaymentUI'
 
@@ -20,81 +16,49 @@ import {
   useClubMembers,
 } from '../hooks/useClubMembers'
 
-import type {
-  ClubMemberStatus,
-} from '../api/clubMembers.types'
+import {
+  useClubMembershipFees,
+} from '../hooks/useClubMembershipFees'
 
 import ClubMemberDetailsModal
   from './ClubMemberDetailsModal'
 
+import ClubMemberApplications
+  from './ClubMemberApplications'
+
 type Props = {
   accessToken: string
-
   clubId: string
-
   clubName: string
-
   onPayments: () => void
 }
 
-type StatusFilter =
-  | 'ALL'
-  | ClubMemberStatus
-
-const PAGE_SIZE = 10
-
-const statusPresentation: Record<
-  ClubMemberStatus,
-  {
-    label: string
-    color: string
-  }
-> = {
-  ACTIVE: {
-    label: 'Active',
-    color: 'bg-mint text-[#16342a]',
-  },
-
-  UPCOMING: {
-    label: 'Upcoming',
-    color: 'bg-butter text-ink',
-  },
-
-  EXPIRED: {
-    label: 'Expired',
-    color: 'bg-ink/10 text-ink-2',
-  },
-}
+type MemberFilter =
+  | 'ACTIVE'
+  | 'PREVIOUS'
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Hebron',
-
     day: 'numeric',
-
     month: 'short',
-
     year: 'numeric',
   }).format(new Date(value))
 }
 
-function initials(name: string) {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map(part => part[0]?.toUpperCase() ?? '')
-    .join('')
+function formatAmount(
+  amount: string,
+  currency: string,
+) {
+  return `${Number(amount).toLocaleString('en-US', {
+    maximumFractionDigits: 2,
+  })} ${currency}`
 }
 
 export default function ClubAdminMembers({
   accessToken,
-
   clubId,
-
   clubName,
-
-  onPayments,
 }: Props) {
   const {
     data,
@@ -103,18 +67,19 @@ export default function ClubAdminMembers({
     refresh,
   } = useClubMembers(
     accessToken,
-
     clubId,
   )
 
-  const [query, setQuery] =
+  const fees = useClubMembershipFees(
+    accessToken,
+    clubId,
+  )
+
+  const [q, setQ] =
     useState('')
 
-  const [statusFilter, setStatusFilter] =
-    useState<StatusFilter>('ALL')
-
-  const [page, setPage] =
-    useState(1)
+  const [filter, setFilter] =
+    useState<MemberFilter>('ACTIVE')
 
   const [selectedStudentId, setSelectedStudentId] =
     useState<string | null>(null)
@@ -122,276 +87,150 @@ export default function ClubAdminMembers({
   const members =
     data?.members ?? []
 
-  const normalizedQuery =
-    query.trim().toLowerCase()
+  const search =
+    q.trim().toLowerCase()
 
-  const filteredMembers =
-    members.filter(member => {
-      const searchable = [
-        member.fullName,
+  const list = members.filter(member => {
+    /*
+     * The default directory contains active
+     * members only.
+     *
+     * A previous member must have had at least
+     * one expired membership and must not
+     * currently have active membership coverage.
+     */
+    const matchesFilter =
+      filter === 'ACTIVE'
+        ? member.status === 'ACTIVE'
+        : (
+            member.status !== 'ACTIVE' &&
+            member.membershipHistory.some(
+              period => period.status === 'EXPIRED',
+            )
+          )
 
-        member.email,
+    const searchable = [
+      member.fullName,
+      member.email,
+      member.major.name,
+      member.universityId,
+      member.membership.membershipNumber,
+    ].join(' ').toLowerCase()
 
-        member.universityId,
-
-        member.major.name,
-
-        member.major.faculty.name,
-
-        member.membership.membershipNumber,
-      ].join(' ').toLowerCase()
-
-      const matchesSearch =
-        searchable.includes(normalizedQuery)
-
-      const matchesStatus =
-        statusFilter === 'ALL' ||
-        member.status === statusFilter
-
-      return matchesSearch && matchesStatus
-    })
-
-  const pageCount = Math.max(
-    1,
-
-    Math.ceil(
-      filteredMembers.length / PAGE_SIZE,
-    ),
-  )
-
-  const currentPage =
-    Math.min(page, pageCount)
-
-  const startIndex =
-    (currentPage - 1) * PAGE_SIZE
-
-  const visibleMembers =
-    filteredMembers.slice(
-      startIndex,
-
-      startIndex + PAGE_SIZE,
+    return (
+      matchesFilter &&
+      searchable.includes(search)
     )
+  })
 
   const selectedMember =
-    members.find(
+    list.find(
       member =>
         member.studentId === selectedStudentId,
     ) ?? null
 
-  const stats = [
-    {
-      label: 'Total members',
+  const activeCount =
+    data?.stats.activeMembers
 
-      value:
-        data?.stats.totalMembers ?? '—',
+  const subtitle =
+    activeCount === undefined
+      ? 'Membership information for your club.'
+      : (
+          `${activeCount} active ${
+            activeCount === 1
+              ? 'member'
+              : 'members'
+          } this period.` +
 
-      color: 'bg-card',
-    },
-
-    {
-      label: 'Active members',
-
-      value:
-        data?.stats.activeMembers ?? '—',
-
-      color: 'bg-mint/60',
-    },
-
-    {
-      label: 'Upcoming members',
-
-      value:
-        data?.stats.upcomingMembers ?? '—',
-
-      color: 'bg-butter/60',
-    },
-
-    {
-      label: 'Expired members',
-
-      value:
-        data?.stats.expiredMembers ?? '—',
-
-      color: 'bg-lilac/40',
-    },
-  ]
+          (
+            fees
+              ? ` Membership is ${formatAmount(
+                  fees.firstTimeFee,
+                  fees.currency,
+                )} for first-timers and ${formatAmount(
+                  fees.renewalFee,
+                  fees.currency,
+                )} to renew.`
+              : ''
+          )
+        )
 
   return (
     <>
-      {/* Original Figma page heading */}
+
+      {/* Original Figma PageHead */}
 
       <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
 
         <div>
 
-          <p className="mb-2 font-mono text-xs uppercase tracking-[0.2em] text-rose">
+          <Eyebrow className="mb-2 text-rose opacity-100">
             Members
-          </p>
+          </Eyebrow>
 
           <h1 className="font-display text-5xl leading-none sm:text-6xl">
             Your members
           </h1>
 
           <p className="mt-3 max-w-xl text-ink-2">
-
-            {data
-              ? `${data.stats.activeMembers} active ${
-                  data.stats.activeMembers === 1
-                    ? 'member'
-                    : 'members'
-                } this period.`
-              : 'View and manage membership information for your club.'}
-
+            {subtitle}
           </p>
 
         </div>
 
-        <Btn
-          type="button"
-
-          v="ghost"
-
-          size="sm"
-
-          disabled={loading}
-
-          onClick={refresh}
-        >
-
-          <RefreshCw
-            size={15}
-            className={
-              loading ? 'animate-spin' : ''
-            }
-          />
-
-          Refresh
-
-        </Btn>
-
       </div>
 
-      {/* Membership statistics */}
+      {/* Original Figma Applications panel */}
 
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <ClubMemberApplications
+        accessToken={accessToken}
+        clubId={clubId}
+        clubName={clubName}
+        onPaymentConfirmed={refresh}
+      />
 
-        {stats.map(stat => (
-          <div
-            key={stat.label}
-            className={`rounded-3xl border border-ink/10 p-5 ${stat.color}`}
-          >
+      {/* Original search with the requested filter */}
 
-            <p className="text-xs font-semibold uppercase tracking-wider text-ink-2">
-              {stat.label}
-            </p>
-
-            <p className="mt-2 font-display text-4xl leading-none">
-              {stat.value}
-            </p>
-
-          </div>
-        ))}
-
-      </div>
-
-      {/* Original Figma applications section */}
-
-      <section className="mb-6 rounded-3xl border border-ink/10 bg-card p-5 sm:p-6">
-
-        <div className="flex flex-wrap items-center justify-between gap-4">
-
-          <div>
-
-            <h2 className="font-display text-2xl leading-none">
-              Applications
-            </h2>
-
-            <p className="mt-3 max-w-xl text-sm leading-relaxed text-ink-2">
-              Review ordinary membership applications
-              awaiting cash payment. Students become
-              members after their payment is confirmed.
-            </p>
-
-          </div>
-
-          <Btn
-            type="button"
-
-            size="sm"
-
-            v="butter"
-
-            onClick={onPayments}
-          >
-            Manage payments
-
-            <ArrowUpRight size={15} />
-          </Btn>
-
-        </div>
-
-      </section>
-
-      {/* Original member search, extended with filtering */}
-
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 px-2 sm:px-3">
 
         <div className="relative w-full max-w-sm">
 
           <Search
             size={16}
-            className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-2"
+            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-2"
           />
 
           <input
-            type="search"
-
-            className={`${inputCls} pl-10`}
-
+            className={inputCls + ' pl-10'}
             placeholder="Search members"
-
-            aria-label="Search members"
-
-            value={query}
-
+            value={q}
             onChange={event => {
-              setQuery(event.target.value)
-              setPage(1)
+              setQ(event.target.value)
             }}
+            aria-label="Search members"
           />
 
         </div>
 
         <select
-          aria-label="Filter membership status"
-
-          value={statusFilter}
-
+          aria-label="Membership directory filter"
+          value={filter}
           onChange={event => {
-            setStatusFilter(
-              event.target.value as StatusFilter,
+            setFilter(
+              event.target.value as MemberFilter,
             )
 
-            setPage(1)
+            setSelectedStudentId(null)
           }}
-
-          className="rounded-xl border border-ink/20 bg-card px-4 py-3 text-sm outline-none focus:border-ink"
+          className="rounded-full border border-ink/20 bg-card py-2 pl-4 pr-6 text-sm font-semibold text-ink outline-none transition focus:border-ink"
         >
 
-          <option value="ALL">
-            All statuses
-          </option>
-
           <option value="ACTIVE">
-            Active
+            Active members
           </option>
 
-          <option value="UPCOMING">
-            Upcoming
-          </option>
-
-          <option value="EXPIRED">
-            Expired
+          <option value="PREVIOUS">
+            Previous members
           </option>
 
         </select>
@@ -399,27 +238,23 @@ export default function ClubAdminMembers({
       </div>
 
       {loading && (
-        <p
-          role="status"
-          className="rounded-3xl border border-ink/10 bg-card p-8 text-center text-sm text-ink-2"
-        >
-          Loading club members...
+        <p role="status" className="text-ink-2">
+          Loading members...
         </p>
       )}
 
       {error && (
-        <div className="rounded-3xl border border-rose/30 bg-card p-6">
+        <div className="rounded-3xl border border-ink/10 bg-card p-5">
 
-          <p
-            role="alert"
-            className="text-sm text-rose"
-          >
+          <p role="alert" className="text-sm text-rose">
             {error}
           </p>
 
           <Btn
-            className="mt-4"
+            type="button"
             size="sm"
+            v="ghost"
+            className="mt-3"
             onClick={refresh}
           >
             Try again
@@ -428,257 +263,135 @@ export default function ClubAdminMembers({
         </div>
       )}
 
-      {!loading &&
-        !error &&
-        filteredMembers.length === 0 && (
-          <div className="rounded-3xl border border-dashed border-ink/20 p-10 text-center">
+      {!loading && !error && (
+        list.length === 0 ? (
 
-            <Users
-              size={30}
-              className="mx-auto mb-4 text-ink-2/50"
-            />
+          /* Original Figma Empty component */
 
-            <h2 className="font-display text-3xl">
+          <div className="rounded-3xl border-2 border-dashed border-ink/20 p-10 text-center">
 
-              {members.length === 0
-                ? 'No members yet'
-                : 'No members match'}
+            <p className="font-display text-3xl">
 
-            </h2>
+              {search
+                ? 'No members match'
+                : filter === 'ACTIVE'
+                  ? 'No active members'
+                  : 'No previous members'}
 
-            <p className="mt-2 text-sm text-ink-2">
+            </p>
 
-              {members.length === 0
-                ? 'Students will appear here after completing their membership payments.'
-                : 'Try a different search or membership status.'}
+            <p className="mx-auto mt-2 max-w-sm text-ink-2">
+
+              {search
+                ? 'Try a different search.'
+                : filter === 'ACTIVE'
+                  ? 'Students will appear here once their membership becomes active.'
+                  : 'Previous members will appear here when their membership expires.'}
 
             </p>
 
           </div>
-        )}
 
-      {/* Original Figma member table */}
+        ) : (
 
-      {!loading &&
-        !error &&
-        filteredMembers.length > 0 && (
-          <>
+          /* Original Figma member table */
 
-            <div className="overflow-x-auto rounded-3xl border border-ink/10 bg-card">
+          <div className="overflow-x-auto rounded-3xl border border-ink/10 bg-card">
 
-              <table className="w-full min-w-[32rem] text-left text-sm">
+            <table className="w-full min-w-[32rem] text-left text-sm">
 
-                <thead className="border-b border-ink/10 text-xs uppercase tracking-wider text-ink-2">
+              <thead className="border-b border-ink/10 text-xs uppercase tracking-wider text-ink-2">
 
-                  <tr>
+                <tr>
 
-                    <th
-                      scope="col"
-                      className="p-4 font-semibold"
-                    >
-                      Member
-                    </th>
+                  <th className="p-4 font-semibold">
+                    Member
+                  </th>
 
-                    <th
-                      scope="col"
-                      className="p-4 font-semibold"
-                    >
-                      Major
-                    </th>
+                  <th className="p-4 font-semibold">
+                    Major
+                  </th>
 
-                    <th
-                      scope="col"
-                      className="p-4 font-semibold"
-                    >
-                      Since
-                    </th>
+                  <th className="p-4 font-semibold">
+                    Since
+                  </th>
 
-                    <th
-                      scope="col"
-                      className="p-4 font-semibold"
-                    >
-                      Status
-                    </th>
+                  <th className="p-4 font-semibold">
+                    Status
+                  </th>
+
+                </tr>
+
+              </thead>
+
+              <tbody className="divide-y divide-ink/10">
+
+                {list.map(member => (
+                  <tr key={member.studentId}>
+
+                    <td className="p-4">
+
+                      <button
+                        type="button"
+                        className="text-left font-semibold hover:underline"
+                        onClick={() => {
+                          setSelectedStudentId(
+                            member.studentId,
+                          )
+                        }}
+                      >
+                        {member.fullName}
+                      </button>
+
+                      <p className="text-xs text-ink-2">
+                        {member.email}
+                      </p>
+
+                    </td>
+
+                    <td className="p-4 text-ink-2">
+                      {member.major.name}
+                    </td>
+
+                    <td className="p-4 text-ink-2">
+
+                      {formatDate(
+                        member.firstMembershipAt,
+                      )}
+
+                    </td>
+
+                    <td className="p-4">
+
+                      {filter === 'ACTIVE' ? (
+                        <span className="inline-flex rounded-full bg-mint px-2.5 py-1 text-xs font-semibold text-[#16342a]">
+                          Active
+                        </span>
+                      ) : (
+                        <span className="inline-flex rounded-full bg-ink/10 px-2.5 py-1 text-xs font-semibold text-ink-2">
+                          Inactive
+                        </span>
+                      )}
+
+                    </td>
 
                   </tr>
+                ))}
 
-                </thead>
+              </tbody>
 
-                <tbody className="divide-y divide-ink/10">
+            </table>
 
-                  {visibleMembers.map(member => {
-                    const presentation =
-                      statusPresentation[member.status]
+          </div>
 
-                    return (
-                      <tr
-                        key={member.studentId}
-                        className="transition hover:bg-paper/60"
-                      >
-
-                        <td className="p-4">
-
-                          <button
-                            type="button"
-
-                            onClick={() => {
-                              setSelectedStudentId(
-                                member.studentId,
-                              )
-                            }}
-
-                            className="flex items-center gap-3 text-left"
-
-                            aria-label={`View details for ${member.fullName}`}
-                          >
-
-                            {member.profilePhotoUrl ? (
-                              <img
-                                src={member.profilePhotoUrl}
-                                alt=""
-                                className="size-10 shrink-0 rounded-full object-cover"
-                              />
-                            ) : (
-                              <span className="grid size-10 shrink-0 place-items-center rounded-full bg-lilac font-display text-lg">
-
-                                {initials(member.fullName)}
-
-                              </span>
-                            )}
-
-                            <div className="min-w-0">
-
-                              <p className="font-semibold hover:underline">
-                                {member.fullName}
-                              </p>
-
-                              <p className="break-all text-xs text-ink-2">
-                                {member.email}
-                              </p>
-
-                              <p className="mt-1 font-mono text-[10px] text-ink-2">
-                                {member.universityId}
-                              </p>
-
-                            </div>
-
-                          </button>
-
-                        </td>
-
-                        <td className="p-4 text-ink-2">
-                          {member.major.name}
-                        </td>
-
-                        <td className="whitespace-nowrap p-4 text-ink-2">
-
-                          {formatDate(
-                            member.firstMembershipAt,
-                          )}
-
-                        </td>
-
-                        <td className="p-4">
-
-                          <span
-                            className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${presentation.color}`}
-                          >
-                            {presentation.label}
-                          </span>
-
-                        </td>
-
-                      </tr>
-                    )
-                  })}
-
-                </tbody>
-
-              </table>
-
-            </div>
-
-            {/* Pagination */}
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-
-              <p className="text-xs text-ink-2">
-
-                Showing {startIndex + 1}
-
-                {'–'}
-
-                {Math.min(
-                  startIndex + PAGE_SIZE,
-
-                  filteredMembers.length,
-                )}
-
-                {' of '}
-
-                {filteredMembers.length}
-
-                {' '}
-
-                {filteredMembers.length === 1
-                  ? 'member'
-                  : 'members'}
-
-              </p>
-
-              <div className="flex items-center gap-3">
-
-                <button
-                  type="button"
-
-                  aria-label="Previous page"
-
-                  disabled={currentPage <= 1}
-
-                  onClick={() => {
-                    setPage(currentPage - 1)
-                  }}
-
-                  className="grid size-9 place-items-center rounded-full border border-ink/10 bg-card transition hover:bg-lilac/40 disabled:cursor-not-allowed disabled:opacity-30"
-                >
-                  <ChevronLeft size={18} />
-                </button>
-
-                <span className="text-sm font-semibold">
-                  {currentPage} / {pageCount}
-                </span>
-
-                <button
-                  type="button"
-
-                  aria-label="Next page"
-
-                  disabled={currentPage >= pageCount}
-
-                  onClick={() => {
-                    setPage(currentPage + 1)
-                  }}
-
-                  className="grid size-9 place-items-center rounded-full border border-ink/10 bg-card transition hover:bg-lilac/40 disabled:cursor-not-allowed disabled:opacity-30"
-                >
-                  <ChevronRight size={18} />
-                </button>
-
-              </div>
-
-            </div>
-
-          </>
-        )}
+        )
+      )}
 
       {selectedMember && !error && (
         <ClubMemberDetailsModal
           key={selectedMember.studentId}
-
           member={selectedMember}
-
           clubName={clubName}
-
           onClose={() => {
             setSelectedStudentId(null)
           }}

@@ -54,16 +54,12 @@ export class ClubsController {
     return this.clubsService.findAllForDeanship(page, limit);
   }
 
-  @Post()
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(AccountRole.DEANSHIP)
-  create(@Body() dto: CreateClubDto, @Req() request: AuthenticatedRequest) {
-    // Preserve the original one-argument call for legacy club-only creation.
-    // Composite creation needs the authenticated actor for administrator grants.
-    return dto.administrators?.length
-      ? this.clubsService.create(dto, request.user.id)
-      : this.clubsService.create(dto);
-  }
+@Post()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(AccountRole.DEANSHIP)
+create(@Body() dto: CreateClubDto, @Req() request: AuthenticatedRequest) {
+  return this.clubsService.create(dto, request.user.id);
+}
 
   @Get('admin/:id')
   @UseGuards(JwtAuthGuard, RolesGuard)

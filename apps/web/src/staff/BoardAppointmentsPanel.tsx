@@ -168,19 +168,111 @@ const creationRef =
     setHistory(all)
   }
 
-  useEffect(() => {
-    let alive = true
-    setLoading(true)
-    Promise.all([
-      api<BoardAppointment[]>(`/api/clubs/${clubId}/board`, accessToken),
-      api<BoardAppointment[]>(`/api/clubs/${clubId}/board/history`, accessToken),
-    ]).then(([active, all]) => {
-      if (alive) { setCurrent(active.filter(isActive)); setHistory(all); setError('') }
-    }).catch((reason: unknown) => {
-      if (alive) setError(reason instanceof Error ? reason.message : 'Unable to load board.')
-    }).finally(() => { if (alive) setLoading(false) })
-    return () => { alive = false }
-  }, [clubId, accessToken])
+ useEffect(() => {
+  const controller =
+    new AbortController()
+
+  let requesting = false
+
+  setLoading(true)
+
+  async function load() {
+    if (
+      requesting ||
+      controller.signal.aborted
+    ) {
+      return
+    }
+
+    requesting = true
+
+    try {
+      const [active, all] =
+        await Promise.all([
+          api<BoardAppointment[]>(
+            `/api/clubs/${clubId}/board`,
+            accessToken,
+            {
+              signal: controller.signal,
+            },
+          ),
+
+          api<BoardAppointment[]>(
+            `/api/clubs/${clubId}/board/history`,
+            accessToken,
+            {
+              signal: controller.signal,
+            },
+          ),
+        ])
+
+      if (!controller.signal.aborted) {
+        setCurrent(
+          active.filter(isActive),
+        )
+
+        setHistory(all)
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        setCurrent([])
+        setHistory([])
+
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : 'Unable to load board.',
+        )
+      }
+    } finally {
+      requesting = false
+
+      if (!controller.signal.aborted) {
+        setLoading(false)
+      }
+    }
+  }
+
+  function onBoardChanged() {
+    void load()
+  }
+
+  void load()
+
+  const timer = window.setInterval(() => {
+    if (
+      document.visibilityState === 'visible'
+    ) {
+      void load()
+    }
+  }, 15_000)
+
+  window.addEventListener(
+    'clubhub:board-changed',
+    onBoardChanged,
+  )
+
+  window.addEventListener(
+    'focus',
+    onBoardChanged,
+  )
+
+  return () => {
+    controller.abort()
+
+    window.clearInterval(timer)
+
+    window.removeEventListener(
+      'clubhub:board-changed',
+      onBoardChanged,
+    )
+
+    window.removeEventListener(
+      'focus',
+      onBoardChanged,
+    )
+  }
+}, [clubId, accessToken])
 
   useEffect(() => {
     if (!adding || selected || search.trim().length < 2) { setCandidates([]); return }

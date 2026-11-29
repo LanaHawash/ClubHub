@@ -198,3 +198,34 @@ html {
 .payment-history-scroll::-webkit-scrollbar-thumb:hover {
   background: #51345f;
 }
+/* Registration periods — ClubHub themed scrollbar */
+
+.registration-period-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: #cdbcff transparent;
+  scrollbar-gutter: stable;
+}
+
+.registration-period-scroll::-webkit-scrollbar {
+  width: 7px;
+}
+
+.registration-period-scroll::-webkit-scrollbar-track {
+  background: transparent;
+  border-radius: 999px;
+}
+
+.registration-period-scroll::-webkit-scrollbar-thumb {
+  background: #cdbcff;
+  border-radius: 999px;
+}
+
+.registration-period-scroll::-webkit-scrollbar-thumb:hover {
+  background: #ef6c9c;
+}
+
+.registration-period-scroll:focus-visible {
+  outline: 2px solid #cdbcff;
+  outline-offset: 4px;
+  border-radius: 12px;
+}

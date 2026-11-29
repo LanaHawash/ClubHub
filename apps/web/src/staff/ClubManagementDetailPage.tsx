@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import {
+  ArrowLeft,
+  CalendarDays,
+  Clock,
+  LockKeyhole,
+} from "lucide-react";
 import ClubAdministratorsPanel from "./ClubAdministratorsPanel";
 import BoardAppointmentsPanel from "./BoardAppointmentsPanel";
 import ClubImageUpload from "./ClubImageUpload";
@@ -12,6 +17,8 @@ import {
   formatMembershipDateTime,
 } from "../utils/membershipDates";
 import BoardNominationPaymentsPanel from "./BoardNominationPaymentsPanel";
+import BoardNominationsPanel from "./BoardNominationsPanel";
+import RegistrationPeriodMonth from "../components/RegistrationPeriodMonth";
 
 type Club = {
   id: string;
@@ -84,7 +91,14 @@ type ClubManagementDetailPageProps = {
   accessToken: string;
   onBack: () => void;
 };
-
+function formatRegistrationDay(value: string) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(`${value}T12:00:00Z`));
+}
 export default function ClubManagementDetailPage({
   clubId,
   accessToken,
@@ -1143,7 +1157,7 @@ export default function ClubManagementDetailPage({
           {activeTab === "overview" && (
             <div className="mt-8 grid gap-6 lg:grid-cols-2">
               {/* CLUB DETAILS */}
-              <section className="rounded-3xl border border-ink/10 bg-card p-6">
+<section className="rounded-3xl border border-ink/10 bg-card p-6">
                 <h2 className="font-display text-3xl">Details</h2>
 
                 <p className="mt-4 text-sm leading-relaxed text-ink-2">
@@ -1298,8 +1312,8 @@ export default function ClubManagementDetailPage({
                 )}
               </section>
 
-              {/* SUPERVISOR — Sprint 3.4 */}
-              <section className="rounded-3xl border border-ink/10 bg-card p-6">
+{/* SUPERVISOR — Sprint 3.4 */}
+<section className="rounded-3xl border border-ink/10 bg-card p-6">
                 <div className="flex items-center justify-between gap-3">
                   <h2 className="font-display text-3xl">Supervisor</h2>
 
@@ -1375,125 +1389,7 @@ export default function ClubManagementDetailPage({
                 </p>
               </section>
 
-              {/* Figma: membership fees editor — backend scheduled for a later sprint. */}
-              <section className="rounded-3xl border border-ink/10 bg-card p-6">
-                <h2 className="font-display text-3xl">Membership fees</h2>
 
-                {!club.membershipSettings && (
-                  <p className="mt-4 text-sm text-ink-2">
-                    Enter this club's actual membership fees to enable
-                    registration settings. Registration will start in Any time
-                    mode; you can choose Set a window afterward.
-                  </p>
-                )}
-                <>
-                  <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                    <label className="block text-sm font-semibold">
-                      First-time members (ILS)
-                      <input
-                        type="number"
-                        min="0.00"
-                        max="99999999.99"
-                        step="5"
-                        value={firstTimeFee}
-                        disabled={savingFees || club.status !== "ACTIVE"}
-                        onChange={(event) => {
-                          setFirstTimeFee(event.target.value);
-                          setFeesSuccess("");
-                        }}
-                        className="mt-2 w-full rounded-xl border border-ink/20 bg-paper px-4 py-3"
-                      />
-                    </label>
-
-                    <label className="block text-sm font-semibold">
-                      Renewals (ILS)
-                      <input
-                        type="number"
-                        min="0.00"
-                        max="99999999.99"
-                        step="5"
-                        value={renewalFee}
-                        disabled={savingFees || club.status !== "ACTIVE"}
-                        onChange={(event) => {
-                          setRenewalFee(event.target.value);
-                          setFeesSuccess("");
-                        }}
-                        className="mt-2 w-full rounded-xl border border-ink/20 bg-paper px-4 py-3"
-                      />
-                    </label>
-                  </div>
-
-                  <p className="mt-4 text-xs text-ink-2">
-                    {!club.membershipSettings
-                      ? "Save the initial fees to configure membership for this existing club."
-                      : club.membershipSettings.registrationMode ===
-                          "ALWAYS_OPEN"
-                        ? "Changes to these fees take effect immediately. Previous prices remain in history."
-                        : "Changes are saved for future registration windows. Prices already locked to a window remain unchanged."}
-                  </p>
-
-                  <div className="mt-5 rounded-xl border border-ink/10 bg-paper p-4">
-                    <p className="text-sm font-semibold">
-                      Latest effective fee version
-                    </p>
-
-                    {club.membershipFeeVersions?.[0] ? (
-                      <p className="mt-2 text-sm text-ink-2">
-                        First-time: {club.membershipFeeVersions[0].firstTimeFee}{" "}
-                        {club.membershipFeeVersions[0].currency}
-                        {" · "}
-                        Renewal: {club.membershipFeeVersions[0].renewalFee}{" "}
-                        {club.membershipFeeVersions[0].currency}
-                      </p>
-                    ) : (
-                      <p className="mt-2 text-sm text-ink-2">
-                        No effective fee version has been recorded yet.
-                      </p>
-                    )}
-                  </div>
-
-                  {club.status !== "ACTIVE" && (
-                    <p className="mt-4 text-sm text-ink-2">
-                      Membership fees cannot be changed while this club is
-                      archived.
-                    </p>
-                  )}
-
-                  {feesError && (
-                    <p role="alert" className="mt-4 text-sm text-rose">
-                      {feesError}
-                    </p>
-                  )}
-
-                  {feesSuccess && (
-                    <p role="status" className="mt-4 text-sm text-ink-2">
-                      {feesSuccess}
-                    </p>
-                  )}
-
-                  <div className="mt-5 flex items-center justify-end border-t border-ink/10 pt-4">
-                    <button
-                      type="button"
-                      onClick={() => void saveMembershipFees()}
-                      disabled={
-                        savingFees ||
-                        club.status !== "ACTIVE" ||
-                        (firstTimeFee ===
-                          club.membershipSettings?.pendingFirstTimeFee &&
-                          renewalFee ===
-                            club.membershipSettings?.pendingRenewalFee)
-                      }
-                      className="rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-paper disabled:opacity-40"
-                    >
-                      {savingFees
-                        ? "Saving..."
-                        : club.membershipSettings
-                          ? "Save fees"
-                          : "Configure membership"}
-                    </button>
-                  </div>
-                </>
-              </section>
 
               {/* Original Figma AudiencePicker: full-width and editable with Sprint 3 API. */}
               <section className="lg:col-span-2 rounded-3xl border border-ink/10 bg-card p-6">
@@ -1627,7 +1523,126 @@ export default function ClubManagementDetailPage({
                   {eligibilitySaving ? "Saving..." : "Save eligibility"}
                 </button>
               </section>
+                            {/* Figma: membership fees editor — backend scheduled for a later sprint. */}
+              {/* Membership fees and authoritative price configuration. */}
+<section className="lg:col-span-2 rounded-3xl border border-ink/10 bg-card p-6">
+  <h2 className="font-display text-3xl">Membership fees</h2>
 
+                {!club.membershipSettings && (
+                  <p className="mt-4 text-sm text-ink-2">
+                    Enter this club's actual membership fees to enable
+                    registration settings. Registration will start in Any time
+                    mode; you can choose Set a window afterward.
+                  </p>
+                )}
+                <>
+                  <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                    <label className="block text-sm font-semibold">
+                      First-time members (ILS)
+                      <input
+                        type="number"
+                        min="0.00"
+                        max="99999999.99"
+                        step="5"
+                        value={firstTimeFee}
+                        disabled={savingFees || club.status !== "ACTIVE"}
+                        onChange={(event) => {
+                          setFirstTimeFee(event.target.value);
+                          setFeesSuccess("");
+                        }}
+                        className="mt-2 w-full rounded-xl border border-ink/20 bg-paper px-4 py-3"
+                      />
+                    </label>
+
+                    <label className="block text-sm font-semibold">
+                      Renewals (ILS)
+                      <input
+                        type="number"
+                        min="0.00"
+                        max="99999999.99"
+                        step="5"
+                        value={renewalFee}
+                        disabled={savingFees || club.status !== "ACTIVE"}
+                        onChange={(event) => {
+                          setRenewalFee(event.target.value);
+                          setFeesSuccess("");
+                        }}
+                        className="mt-2 w-full rounded-xl border border-ink/20 bg-paper px-4 py-3"
+                      />
+                    </label>
+                  </div>
+
+                  <p className="mt-4 text-xs text-ink-2">
+                    {!club.membershipSettings
+                      ? "Save the initial fees to configure membership for this existing club."
+                      : club.membershipSettings.registrationMode ===
+                          "ALWAYS_OPEN"
+                        ? "Changes to these fees take effect immediately. Previous prices remain in history."
+                        : "Changes are saved for future registration windows. Prices already locked to a window remain unchanged."}
+                  </p>
+
+                  <div className="mt-5 rounded-xl border border-ink/10 bg-paper p-4">
+                    <p className="text-sm font-semibold">
+                      Latest effective fee version
+                    </p>
+
+                    {club.membershipFeeVersions?.[0] ? (
+                      <p className="mt-2 text-sm text-ink-2">
+                        First-time: {club.membershipFeeVersions[0].firstTimeFee}{" "}
+                        {club.membershipFeeVersions[0].currency}
+                        {" · "}
+                        Renewal: {club.membershipFeeVersions[0].renewalFee}{" "}
+                        {club.membershipFeeVersions[0].currency}
+                      </p>
+                    ) : (
+                      <p className="mt-2 text-sm text-ink-2">
+                        No effective fee version has been recorded yet.
+                      </p>
+                    )}
+                  </div>
+
+                  {club.status !== "ACTIVE" && (
+                    <p className="mt-4 text-sm text-ink-2">
+                      Membership fees cannot be changed while this club is
+                      archived.
+                    </p>
+                  )}
+
+                  {feesError && (
+                    <p role="alert" className="mt-4 text-sm text-rose">
+                      {feesError}
+                    </p>
+                  )}
+
+                  {feesSuccess && (
+                    <p role="status" className="mt-4 text-sm text-ink-2">
+                      {feesSuccess}
+                    </p>
+                  )}
+
+                  <div className="mt-5 flex items-center justify-end border-t border-ink/10 pt-4">
+                    <button
+                      type="button"
+                      onClick={() => void saveMembershipFees()}
+                      disabled={
+                        savingFees ||
+                        club.status !== "ACTIVE" ||
+                        (firstTimeFee ===
+                          club.membershipSettings?.pendingFirstTimeFee &&
+                          renewalFee ===
+                            club.membershipSettings?.pendingRenewalFee)
+                      }
+                      className="rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-paper disabled:opacity-40"
+                    >
+                      {savingFees
+                        ? "Saving..."
+                        : club.membershipSettings
+                          ? "Save fees"
+                          : "Configure membership"}
+                    </button>
+                  </div>
+                </>
+              </section>
               {/* Figma WindowPanel visual structure; existing Sprint 5 membership APIs stay connected. */}
               <section className="lg:col-span-2 rounded-3xl border border-ink/10 bg-card p-6 sm:p-8">
                 <h2 className="font-display text-3xl">
@@ -1747,15 +1762,11 @@ export default function ClubManagementDetailPage({
                   </button>
                 </div>
                 {/* Existing scheduling history and lifecycle controls are retained below the Figma editor. */}
-                {club.membershipSettings && (
-                  <div className="mt-6 space-y-3">
-                    <h3 className="font-semibold">Registration periods</h3>
-                    {!club.registrationWindows?.length ? (
-                      <p className="text-sm text-ink-2">
-                        No registration windows recorded.
-                      </p>
-                    ) : (
-                      club.registrationWindows.map((registrationWindow) => {
+                  {club.membershipSettings && (
+                    <RegistrationPeriodMonth
+                      key={club.id}
+                      windows={club.registrationWindows ?? []}
+                      renderWindow={(registrationWindow) => {
                         const now = new Date();
                         const opensAt = new Date(registrationWindow.opensAt);
                         const closesAt = new Date(registrationWindow.closesAt);
@@ -1887,28 +1898,77 @@ export default function ClubManagementDetailPage({
                                 )}
                               </div>
                             </div>
-                            <p className="mt-3 text-sm text-ink-2">
-                              Opens:{" "}
-                              {formatMembershipDateTime(
-                                registrationWindow.opensAt,
-                              )}
-                              {" (Palestine time)"}
-                            </p>
+<div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
 
-                            <p className="mt-1 text-sm text-ink-2">
-                              Last registration day:{" "}
-                              {membershipUtcToInclusiveClosingDate(
-                                registrationWindow.closesAt,
-                              )}
-                            </p>
+  {/* Opening date */}
 
-                            <p className="mt-1 text-xs text-ink-2">
-                              Registration closes at:{" "}
-                              {formatMembershipDateTime(
-                                registrationWindow.closesAt,
-                              )}
-                              {" (Palestine time, exclusive boundary)"}
-                            </p>
+  <div className="flex items-center gap-3">
+
+    <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-lilac/40">
+      <CalendarDays size={17} />
+    </span>
+
+    <div>
+
+      <p className="font-mono text-[10px] uppercase tracking-wider text-ink-2">
+        Opens
+      </p>
+
+      <p className="mt-0.5 text-sm font-semibold">
+        {formatRegistrationDay(
+          membershipUtcToDate(
+            registrationWindow.opensAt,
+          ),
+        )}
+      </p>
+
+    </div>
+
+  </div>
+
+  {/* Last registration day */}
+
+  <div className="flex items-center gap-3">
+
+    <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-mint/50">
+      <CalendarDays size={17} />
+    </span>
+
+    <div>
+
+      <p className="font-mono text-[10px] uppercase tracking-wider text-ink-2">
+        Last registration day
+      </p>
+
+      <p className="mt-0.5 text-sm font-semibold">
+        {formatRegistrationDay(
+          membershipUtcToInclusiveClosingDate(
+            registrationWindow.closesAt,
+          ),
+        )}
+      </p>
+
+    </div>
+
+  </div>
+
+</div>
+
+{/* Precise closing information */}
+
+<p className="mt-3 flex items-center gap-2 text-xs text-ink-2">
+
+  <Clock size={13} className="shrink-0" />
+
+  <span>
+    Closes{" "}
+    {formatMembershipDateTime(
+      registrationWindow.closesAt,
+    )}
+    {" · Palestine time"}
+  </span>
+
+</p>
                             {extendingWindowId === registrationWindow.id && (
                               <div className="mt-4 rounded-xl border border-ink/15 bg-card p-4">
                                 <label className="block text-sm font-semibold">
@@ -1974,17 +2034,34 @@ export default function ClubManagementDetailPage({
                                 {" (Palestine time)"}
                               </p>
                             )}
-                            <p className="mt-2 text-xs text-ink-2">
-                              {registrationWindow.effectiveFeeVersionId
-                                ? "Prices locked"
-                                : "Prices not locked"}
-                            </p>
+                           <div className="mt-3 flex items-center gap-2">
+
+  {registrationWindow.effectiveFeeVersionId ? (
+
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-mint/40 px-2.5 py-1 text-xs font-semibold">
+
+      <LockKeyhole size={12} />
+
+      Prices locked
+
+    </span>
+
+  ) : (
+
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-ink/5 px-2.5 py-1 text-xs text-ink-2">
+
+      Prices not locked
+
+    </span>
+
+  )}
+
+</div>
                           </div>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
+                          );
+                        }}
+                      />
+                  )}
               </section>
 
               <div className="lg:col-span-2 space-y-6">
@@ -1994,12 +2071,18 @@ export default function ClubManagementDetailPage({
                   accessToken={accessToken}
                 />
 
-                <BoardNominationPaymentsPanel
-                  key={`${club.id}:${accessToken}`}
-                  clubId={club.id}
-                  clubName={club.name}
-                  accessToken={accessToken}
-                />
+<BoardNominationsPanel
+  key={`nominations:${club.id}`}
+  clubId={club.id}
+  accessToken={accessToken}
+/>
+
+<BoardNominationPaymentsPanel
+  key={`nomination-payments:${club.id}`}
+  clubId={club.id}
+  clubName={club.name}
+  accessToken={accessToken}
+/>
 
                 <ClubAdministratorsPanel
                   clubId={club.id}

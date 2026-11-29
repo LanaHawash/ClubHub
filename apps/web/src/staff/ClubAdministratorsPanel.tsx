@@ -152,16 +152,15 @@ export default function ClubAdministratorsPanel({ clubId, accessToken }: Props) 
       <h2 className="font-display text-2xl leading-none">Club administration</h2>
       {loading ? <p className="mt-5 text-sm text-ink-2">Loading administrators…</p> : (
         <form onSubmit={save}>
-          <div className="mt-5 border-t border-ink/10 pt-4">
-            <p className="text-sm font-semibold">Who manages the club?</p>
-            <p className="mb-3 text-xs text-ink-2">Choose up to two current board members. One President and one Second Administrator. Board position and administrator permission are separate.</p>
+          <div className="mt-6">
+            
             <div className="grid gap-4 sm:grid-cols-2">
               {SLOTS.map((position, index) => {
                 const assignment = byPosition(position)
                 return (
                   <div key={position}>
                     <label htmlFor={`board-admin-${position}`} className="mb-1.5 block text-sm font-semibold">
-                      {index === 0 ? 'Club administrator 1 · President' : 'Club administrator 2 · Second Administrator'}
+                      {index === 0 ? 'Club administrator 1' : 'Club administrator 2'}
                     </label>
                     {assignment ? (
                       <div className="space-y-2">
@@ -183,12 +182,15 @@ export default function ClubAdministratorsPanel({ clubId, accessToken }: Props) 
                 )
               })}
             </div>
-            {currentBoard.length === 0 && <p className="mt-3 text-xs text-ink-2">Add an eligible board member first, then assign administrator access.</p>}
+     {currentBoard.length === 0 && (
+  <p className="mt-4 text-sm text-ink-2">
+    No qualified board members yet.
+  </p>
+)}
           </div>
           {error && <p role="alert" className="mt-3 text-sm font-medium text-[#8a1f47]">{error}</p>}
           {notice && <p role="status" className="mt-3 text-sm text-ink-2">{notice}</p>}
-          <div className="mt-5 flex items-center justify-between gap-3 border-t border-ink/10 pt-4">
-            <p className="text-xs text-ink-2">Administrators are selected only from current board appointments. Historical records are preserved.</p>
+          <div className="mt-5 flex items-center justify-end gap-3 border-t border-ink/10 pt-4">
             <button type="submit" disabled={busy || !SLOTS.some((position) => !byPosition(position) && selection[position])} className="shrink-0 rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-paper transition hover:bg-plum-2 disabled:opacity-50">{busy ? 'Saving…' : 'Save administrators'}</button>
           </div>
         </form>

@@ -138,7 +138,7 @@ export default function ClubsManagementPage({
     { studentId: '', name: '', universityId: '', role: 'President', startDate: new Date().toISOString().slice(0, 10), endDate: '' },
     { studentId: '', name: '', universityId: '', role: 'Vice President', startDate: new Date().toISOString().slice(0, 10), endDate: '' },
   ])
-  const [boardAdmins, setBoardAdmins] = useState<string[]>(['', ''])
+  
   const [firstFee, setFirstFee] = useState('')
   const [renewalFee, setRenewalFee] = useState('')
   const [windowEnabled, setWindowEnabled] = useState(false)
@@ -277,7 +277,7 @@ export default function ClubsManagementPage({
     })
     setSupervisorId('')
     setBoard([{ studentId: '', name: '', universityId: '', role: 'President', startDate: new Date().toISOString().slice(0, 10), endDate: '' }, { studentId: '', name: '', universityId: '', role: 'Vice President', startDate: new Date().toISOString().slice(0, 10), endDate: '' }])
-    setBoardAdmins(['', ''])
+    
     setFirstFee('')
     setRenewalFee('')
     setWindowEnabled(false)
@@ -320,15 +320,18 @@ export default function ClubsManagementPage({
       setFormError('The same student cannot be added twice to the board.')
       return
     }
-    if (selectedBoard.some((member) => member.endDate && member.endDate < member.startDate)) {
-      setFormError('Board end dates cannot precede their start dates.')
-      return
-    }
-    const adminIndexes = boardAdmins.map((id) => board.findIndex((m) => m.studentId === id))
-    if (adminIndexes[0] >= 0 && adminIndexes[0] === adminIndexes[1]) {
-      setFormError('Select two different board members for administrator slots.')
-      return
-    }
+    if (selectedBoard.some(
+  (member) =>
+    !member.startDate ||
+    !member.endDate ||
+    member.endDate < member.startDate
+)) {
+  setFormError(
+    'Every selected board member must have a valid start and end date.'
+  )
+  return
+}
+    
     if (!editingClubId) {
   const validFee = (value: string) =>
     /^(?:0|[1-9]\d{0,7})(?:\.\d{1,2})?$/.test(value) &&
@@ -415,10 +418,7 @@ export default function ClubsManagementPage({
           boardMembers: selectedBoard.map(({ studentId, role, startDate, endDate }) => ({
             studentId, position: role.trim(), startDate, ...(endDate ? { endDate } : {}),
           })),
-          administrators: boardAdmins.flatMap((id, slot) => {
-            const boardIndex = selectedBoard.findIndex((member) => member.studentId === id)
-            return boardIndex < 0 ? [] : [{ boardIndex, position: slot === 0 ? 'PRESIDENT' : 'SECOND_ADMIN' }]
-          }),
+          
           ...(editingClubId
             ? { logoUrl: logoUrl.trim() || null, foundedYear: year ?? null }
             : {
@@ -650,18 +650,44 @@ const visibleClubs =
                   <div key={index} className="grid gap-2 border-b border-ink/10 pb-4 last:border-b-0 last:pb-0 sm:grid-cols-[1.5fr_1fr_1fr_2.5rem] sm:items-stretch">
                     <StudentBoardPicker accessToken={accessToken} selected={member.studentId ? { studentId: member.studentId, name: member.name, universityId: member.universityId } : null} onSelect={(student) => {
                       setBoard((items) => items.map((item, i) => i === index ? { ...item, studentId: student?.studentId ?? '', name: student?.name ?? '', universityId: student?.universityId ?? '' } : item))
-                      setBoardAdmins((slots) => slots.map((id) => id === member.studentId ? '' : id))
+                      
                     }} />
                     <input aria-label="Board position" placeholder="Role, e.g. President" value={member.role} onChange={(event) => setBoard((items) => items.map((item, i) => i === index ? { ...item, role: event.target.value } : item))} className="w-full rounded-xl border border-ink/20 bg-white px-4 py-3" />
-                    <div className="space-y-1"><input type="date" aria-label="Start date" value={member.startDate} onChange={(event) => setBoard((items) => items.map((item, i) => i === index ? { ...item, startDate: event.target.value } : item))} className="w-full rounded-xl border border-ink/20 bg-white px-2 py-2 text-sm" /><input type="date" aria-label="End date (optional)" title="Optional end date" min={member.startDate} value={member.endDate} onChange={(event) => setBoard((items) => items.map((item, i) => i === index ? { ...item, endDate: event.target.value } : item))} className="w-full rounded-xl border border-ink/20 bg-white px-2 py-2 text-sm" /></div>
-                    <button type="button" aria-label="Remove member" onClick={() => { setBoard((items) => items.filter((_, i) => i !== index)); setBoardAdmins((slots) => slots.map((id) => id === member.studentId ? '' : id)) }} className="grid size-11 place-items-center rounded-full text-ink-2 hover:bg-ink/10"><Trash2 size={16} /></button>
+                    <div className="space-y-1"><input type="date" aria-label="Start date" value={member.startDate} onChange={(event) => setBoard((items) => items.map((item, i) => i === index ? { ...item, startDate: event.target.value } : item))} className="w-full rounded-xl border border-ink/20 bg-white px-2 py-2 text-sm" /><input type="date" aria-label="End date" title="Required end date" min={member.startDate} value={member.endDate} onChange={(event) => setBoard((items) => items.map((item, i) => i === index ? { ...item, endDate: event.target.value } : item))} className="w-full rounded-xl border border-ink/20 bg-white px-2 py-2 text-sm" /></div>
+                    <button
+  type="button"
+  aria-label="Remove member"
+  onClick={() => {
+    setBoard((items) =>
+      items.filter((_, i) => i !== index)
+    )
+  }}
+  className="grid size-11 place-items-center rounded-full text-ink-2 hover:bg-ink/10"
+>
+  <Trash2 size={16} />
+</button>
                   </div>
                 ))}
               </div>
               <button type="button" onClick={() => setBoard((items) => [...items, { studentId: '', name: '', universityId: '', role: '', startDate: new Date().toISOString().slice(0, 10), endDate: '' }])} className="mt-3 inline-flex items-center gap-2 rounded-full border border-ink/25 px-3.5 py-1.5 text-sm font-semibold hover:bg-ink hover:text-paper"><Plus size={15} />Add board member</button>
-              <div className="mt-5 border-t border-ink/10 pt-4"><p className="text-sm font-semibold">Who manages the club?</p><p className="mb-3 text-xs text-ink-2">Choose up to two people from the board above. Administrators receive access only while their board appointment is current.</p>
-                <div className="grid gap-4 sm:grid-cols-2">{[0, 1].map((slot) => <label key={slot} className="block"><span className="mb-1.5 block text-sm font-semibold">{slot === 0 ? 'Club administrator 1 · President' : 'Club administrator 2 · Second Administrator'}</span><select value={boardAdmins[slot]} onChange={(event) => setBoardAdmins((values) => values.map((value, index) => index === slot ? event.target.value : value))} className="w-full rounded-xl border border-ink/20 bg-white px-4 py-3"><option value="">Choose from the board…</option>{board.filter((member) => member.studentId && member.studentId !== boardAdmins[1 - slot]).map((member) => <option key={member.studentId} value={member.studentId}>{member.name} · {member.universityId} · {member.role}</option>)}</select></label>)}</div>
-              </div>
+              <div className="mt-5 border-t border-ink/10 pt-4">
+
+  <p className="text-sm font-semibold">
+    Who manages the club?
+  </p>
+
+  <p className="mt-2 text-sm text-ink-2">
+    Initial board members must complete their membership
+    payment within 72 hours before their appointments
+    become official.
+  </p>
+
+  <p className="mt-2 text-xs text-ink-2">
+    Club administrators can be assigned after qualification
+    through the club management page.
+  </p>
+
+</div>
               <div className="mt-4 max-w-sm"><label className="block"><span className="mb-1.5 block text-sm font-semibold">Club contact email</span><input type="email" required value={contactEmail} onChange={(e) => setContactEmail(e.target.value)} placeholder="name@clubs.uni.edu" className="w-full rounded-xl border border-ink/20 bg-white px-4 py-3" /></label><p className="mt-1 text-xs text-ink-2">A contact address for the club; administrator access uses individual student accounts.</p></div>
               <div className="mt-6 grid gap-4 sm:grid-cols-2">{[['First-time fee (ILS)', firstFee, setFirstFee], ['Renewal fee (ILS)', renewalFee, setRenewalFee]].map(([label, val, setter]) => <label key={label as string} className="block"><span className="mb-1.5 block text-sm font-semibold">{label as string}</span><input type="number" min="0.01" step="0.01" value={val as string} onChange={(e) => (setter as (v: string) => void)(e.target.value)} className="w-full rounded-xl border border-ink/20 bg-white px-4 py-3" /></label>)}</div>
               <p className="mb-2 mt-6 text-sm font-semibold">Membership registration window<span className="font-normal text-ink-2">(optional)</span></p>
@@ -678,8 +704,8 @@ const visibleClubs =
               {formError && <p role="alert" className="mt-4 rounded-xl bg-rose-soft px-4 py-3 text-sm font-medium text-[#8a1f47]">{formError}</p>}
               <button type="submit" disabled={saving} className="mt-6 inline-flex items-center justify-center rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-paper disabled:opacity-40">{saving ? 'Saving...' : 'Create club'}</button>
               <p className="mt-2 text-xs text-ink-2">
-                Club details, board appointments, administrator assignments,
-                membership fees, and registration settings are saved together.
+                Club details, provisional board nominations, membership fees,
+and registration settings are saved together.
               </p>
             </form>
           </div>

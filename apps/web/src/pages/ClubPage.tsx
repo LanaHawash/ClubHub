@@ -25,6 +25,7 @@ import {
   createMembershipApplication,
   selectCashPayment,
   getStudentMemberships,
+  cancelCashApplication,
 } from '../api/membership'
 import type {
   PaymentMethod,
@@ -310,7 +311,62 @@ const [membershipRefresh, setMembershipRefresh] =
 
 const paymentSubmissionRef =
   useRef(false)
+const [cancelingApplication, setCancelingApplication] =
+  useState(false)
 
+const cancellationRef = useRef(false)
+
+async function handleCancelCashApplication() {
+  const pending =
+    membershipEligibility?.membership.pendingApplication
+
+  if (
+    !accessToken ||
+    !pending ||
+    pending.kind !== 'ORDINARY' ||
+    pending.status !== 'PENDING_PAYMENT' ||
+    pending.paymentStatus !== 'AWAITING_CASH' ||
+    cancellationRef.current
+  ) {
+    return
+  }
+
+  const confirmed = window.confirm(
+    'Cancel your membership application?\n\n' +
+    'Only cancel if you have not already handed over your cash payment.\n\n' +
+    'You can apply again if membership registration is still open.',
+  )
+
+  if (!confirmed) return
+
+  cancellationRef.current = true
+  setCancelingApplication(true)
+  setPaymentError(null)
+
+  try {
+    await cancelCashApplication(
+      accessToken,
+      pending.id,
+    )
+
+    setJoinOpen(false)
+    setCheckout(null)
+    setPaymentResult(null)
+
+    setMembershipRefresh(current => current + 1)
+  } catch (error) {
+    setPaymentError(
+      error instanceof Error
+        ? error.message
+        : 'Unable to cancel your application.',
+    )
+
+    setMembershipRefresh(current => current + 1)
+  } finally {
+    cancellationRef.current = false
+    setCancelingApplication(false)
+  }
+}
   const [checkout, setCheckout] =
   useState<MembershipCheckout | null>(null)
 
@@ -951,17 +1007,36 @@ if (
       Awaiting payment confirmation.
     </div>
 
+<button
+  type="button"
+  disabled={cancelingApplication}
+  onClick={() => {
+    setMembershipRefresh(
+      current => current + 1,
+    )
+  }}
+  className="mt-3 w-full rounded-full border border-white/30 px-6 py-3 text-sm font-semibold transition hover:bg-white/10 disabled:opacity-50"
+>
+  Refresh payment status
+</button>
+
+{membershipEligibility.membership.pendingApplication?.kind ===
+  'ORDINARY' &&
+  membershipEligibility.membership.pendingApplication?.status ===
+    'PENDING_PAYMENT' &&
+  membershipEligibility.membership.pendingApplication?.paymentStatus ===
+    'AWAITING_CASH' && (
     <button
       type="button"
-      onClick={() => {
-        setMembershipRefresh(
-          current => current + 1,
-        )
-      }}
-      className="mt-3 w-full rounded-full border border-white/30 px-6 py-3 text-sm font-semibold transition hover:bg-white/10"
+      disabled={cancelingApplication}
+      onClick={() => void handleCancelCashApplication()}
+      className="mt-2 w-full rounded-full border border-rose/50 px-6 py-3 text-sm font-semibold text-rose-soft transition hover:bg-rose/10 disabled:opacity-50"
     >
-      Refresh payment status
+      {cancelingApplication
+        ? 'Canceling application...'
+        : 'Cancel application'}
     </button>
+  )}
   </>
 
 ) : membershipEligibility?.membership.action === 'PAYMENT_PROCESSING' ? (

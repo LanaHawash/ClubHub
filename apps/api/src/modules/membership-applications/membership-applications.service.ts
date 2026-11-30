@@ -24,6 +24,7 @@ import {
   calculateAlwaysOpenDeadline,
 } from '../../shared/membership/membership-time';
 import {
+  cancelOrdinaryApplication,
   reconcileOrdinaryApplication,
   reconcileStudentClubApplications,
   reconcileApplicationById,
@@ -36,7 +37,208 @@ export class MembershipApplicationsService {
     private readonly clubsService: ClubsService,
     private readonly eligibilityService: ClubEligibilityService,
   ) {}
+async cancelCashApplication(
+  accountId: string,
+  applicationId: string,
+) {
+  const account = await this.prisma.account.findUnique({
+    where: { id: accountId },
+    select: {
+      role: true,
+      status: true,
+      universityStudentId: true,
+    },
+  });
 
+  if (
+    !account ||
+    account.role !== 'STUDENT' ||
+    account.status !== 'ACTIVE' ||
+    !account.universityStudentId
+  ) {
+    throw new ForbiddenException({
+      code: 'STUDENT_ACCOUNT_REQUIRED',
+      message: 'An active student account is required.',
+    });
+  }
+
+  const studentId = account.universityStudentId;
+
+  const initial = await this.prisma.membershipApplication.findFirst({
+    where: {
+      id: applicationId,
+      studentId,
+    },
+  });
+
+  if (!initial) {
+    throw new NotFoundException(
+      'Membership application not found.',
+    );
+  }
+
+  // Preserve existing automatic expiration behavior.
+  await reconcileApplicationById(
+    this.prisma,
+    applicationId,
+  );
+
+  const result = await this.prisma.$transaction(async tx => {
+    await lockMembershipClub(tx, initial.clubId);
+
+    await lockMembershipSettings(tx, initial.clubId);
+
+    if (initial.registrationWindowId) {
+      await lockMembershipRegistrationWindow(
+        tx,
+        initial.clubId,
+        initial.registrationWindowId,
+      );
+    }
+
+    await lockStudentClubMembership(
+      tx,
+      initial.clubId,
+      studentId,
+    );
+
+    const currentAccount = await tx.account.findUnique({
+      where: { id: accountId },
+      select: {
+        role: true,
+        status: true,
+        universityStudentId: true,
+      },
+    });
+
+    if (
+      !currentAccount ||
+      currentAccount.role !== 'STUDENT' ||
+      currentAccount.status !== 'ACTIVE' ||
+      currentAccount.universityStudentId !== studentId
+    ) {
+      throw new ForbiddenException(
+        'An active student account is required.',
+      );
+    }
+
+    const application =
+      await tx.membershipApplication.findFirst({
+        where: {
+          id: applicationId,
+          studentId,
+        },
+      });
+
+    if (!application) {
+      throw new NotFoundException(
+        'Membership application not found.',
+      );
+    }
+
+    if (application.kind !== 'ORDINARY') {
+      throw new ConflictException({
+        code: 'APPLICATION_NOT_CANCELABLE',
+        message:
+          'Board nomination applications cannot be canceled here.',
+      });
+    }
+
+    if (
+      application.status === 'CANCELED' &&
+      application.endReason === 'WITHDRAWN'
+    ) {
+      return { canceled: true };
+    }
+
+    if (application.status !== 'PENDING_PAYMENT') {
+      throw new ConflictException({
+        code: 'APPLICATION_NOT_CANCELABLE',
+        message:
+          'This application is no longer awaiting payment.',
+      });
+    }
+
+    const now = await getMembershipTransactionTime(tx);
+
+    const reconciliation =
+      await reconcileOrdinaryApplication(
+        tx,
+        application,
+        now,
+      );
+
+    if (reconciliation.status !== 'PENDING_PAYMENT') {
+      return { canceled: false };
+    }
+
+    const cashPayment = await tx.payment.findFirst({
+      where: {
+        membershipApplicationId: application.id,
+        method: 'IN_PERSON',
+        provider: 'MANUAL',
+        status: 'AWAITING_CASH',
+      },
+      select: { id: true },
+    });
+
+    if (!cashPayment) {
+      throw new ConflictException({
+        code: 'CASH_PAYMENT_REQUIRED',
+        message:
+          'Only applications awaiting in-person payment can be canceled.',
+      });
+    }
+
+    const protectedPayment = await tx.payment.findFirst({
+      where: {
+        membershipApplicationId: application.id,
+        status: {
+          in: [
+            'PROCESSING',
+            'CONFIRMED',
+            'REFUND_REQUIRED',
+            'REFUNDED',
+          ],
+        },
+      },
+      select: { id: true },
+    });
+
+    if (protectedPayment) {
+      throw new ConflictException({
+        code: 'APPLICATION_NOT_CANCELABLE',
+        message:
+          'This application has a payment that cannot be canceled.',
+      });
+    }
+
+    const cancellation = await cancelOrdinaryApplication(
+      tx,
+      application,
+      now,
+      'WITHDRAWN',
+    );
+
+    return {
+      canceled: cancellation.status === 'CANCELED',
+    };
+  });
+
+  if (!result.canceled) {
+    throw new ConflictException({
+      code: 'APPLICATION_NOT_CANCELABLE',
+      message:
+        'This application is no longer awaiting payment.',
+    });
+  }
+
+  return {
+    applicationId,
+    status: 'CANCELED' as const,
+    endReason: 'WITHDRAWN' as const,
+  };
+}
   async getStudentMemberships(accountId: string) {
   const account = await this.prisma.account.findUnique({
     where: {

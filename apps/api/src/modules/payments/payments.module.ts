@@ -59,7 +59,9 @@ import {
 import {
   BoardPaymentConfirmationService,
 } from './board-payment-confirmation.service';
-
+import {
+  SimulatedPaymentTimeoutService,
+} from './simulated-payment-timeout.service';
 @Module({
   imports: [
     AuthModule,
@@ -82,7 +84,7 @@ import {
   SimulatedPaymentProvider,
   PaymentProviderEventsService,
   PaymentSimulationService,
-
+  SimulatedPaymentTimeoutService,
   BoardPaymentsService,
   BoardPaymentConfirmationService,
 

@@ -12,20 +12,32 @@ import type {
 
 interface BoardConflictInput {
   clubId: string;
-
   studentId: string;
-
   position: string;
-
   startDate: Date;
-
   endDate: Date;
-
   now: Date;
-
   excludeAppointmentId?: string;
-
   excludeNominationId?: string;
+}
+
+/**
+ * Serialize board appointment and nomination operations
+ * for the same student across all clubs.
+ */
+export async function lockBoardCandidate(
+  tx: MembershipTransaction,
+  studentId: string,
+): Promise<void> {
+  const lockKey =
+    `clubhub:board-candidate:${studentId}`;
+
+  await tx.$queryRaw<{ locked: boolean }[]>`
+    SELECT TRUE AS locked
+    FROM pg_advisory_xact_lock(
+      hashtextextended(${lockKey}, 0::bigint)
+    )
+  `;
 }
 
 export async function assertNoBoardAppointmentConflict(
@@ -41,20 +53,31 @@ export async function assertNoBoardAppointmentConflict(
     now,
   } = input;
 
+  await lockBoardCandidate(
+    tx,
+    studentId,
+  );
+
   const isPresident =
     position.trim().toLowerCase() ===
     'president';
 
+  /*
+   * Student conflicts apply across all clubs.
+   * President conflicts apply within the selected club.
+   */
   const appointments =
     await tx.boardAppointment.findMany({
       where: {
-        clubId,
+        OR: [
+          { studentId },
+          { clubId },
+        ],
 
         ...(input.excludeAppointmentId
           ? {
               id: {
-                not:
-                  input.excludeAppointmentId,
+                not: input.excludeAppointmentId,
               },
             }
           : {}),
@@ -65,6 +88,7 @@ export async function assertNoBoardAppointmentConflict(
       },
 
       select: {
+        clubId: true,
         studentId: true,
         position: true,
         startDate: true,
@@ -76,7 +100,6 @@ export async function assertNoBoardAppointmentConflict(
   for (const appointment of appointments) {
     if (
       appointment.endedAt &&
-
       startDate >=
         getLocalBoardDate(
           appointment.endedAt,
@@ -94,49 +117,62 @@ export async function assertNoBoardAppointmentConflict(
 
     const overlaps =
       appointment.startDate <= endDate &&
-
       (
         !effectiveEnd ||
         effectiveEnd >= startDate
       );
 
+    if (!overlaps) {
+      continue;
+    }
+
     const conflictingCandidate =
       appointment.studentId === studentId;
 
     const conflictingPresident =
+      appointment.clubId === clubId &&
       isPresident &&
-
       appointment.position
         .trim()
         .toLowerCase() === 'president';
 
-    if (
-      overlaps &&
-
-      (
-        conflictingCandidate ||
-        conflictingPresident
-      )
-    ) {
+    if (conflictingCandidate) {
       throw new ConflictException({
         code: 'BOARD_APPOINTMENT_OVERLAP',
 
         message:
-          'The proposed term overlaps an existing board appointment.',
+          appointment.clubId !== clubId
+            ? 'This student already holds a board position in another club during the proposed term.'
+            : 'This student already holds a board position in this club during the proposed term.',
+      });
+    }
+
+    if (conflictingPresident) {
+      throw new ConflictException({
+        code: 'BOARD_APPOINTMENT_OVERLAP',
+
+        message:
+          'This club already has a president during the proposed term.',
       });
     }
   }
 
+  /*
+   * Pending nominations also reserve the candidate.
+   * Check reservations across all clubs.
+   */
   const nominations =
     await tx.boardNomination.findMany({
       where: {
-        clubId,
+        OR: [
+          { studentId },
+          { clubId },
+        ],
 
         ...(input.excludeNominationId
           ? {
               id: {
-                not:
-                  input.excludeNominationId,
+                not: input.excludeNominationId,
               },
             }
           : {}),
@@ -162,31 +198,38 @@ export async function assertNoBoardAppointmentConflict(
       },
 
       select: {
+        clubId: true,
         studentId: true,
         position: true,
       },
     });
 
-  const conflictingNomination =
-    nominations.some(
-      nomination =>
-        nomination.studentId === studentId ||
+  for (const nomination of nominations) {
+    if (nomination.studentId === studentId) {
+      throw new ConflictException({
+        code: 'BOARD_NOMINATION_OVERLAP',
 
-        (
-          isPresident &&
+        message:
+          nomination.clubId !== clubId
+            ? 'This student already has a pending board nomination in another club during the proposed term.'
+            : 'This student already has a pending board nomination in this club during the proposed term.',
+      });
+    }
 
-          nomination.position
-            .trim()
-            .toLowerCase() === 'president'
-        ),
-    );
+    const conflictingPresident =
+      nomination.clubId === clubId &&
+      isPresident &&
+      nomination.position
+        .trim()
+        .toLowerCase() === 'president';
 
-  if (conflictingNomination) {
-    throw new ConflictException({
-      code: 'BOARD_NOMINATION_OVERLAP',
+    if (conflictingPresident) {
+      throw new ConflictException({
+        code: 'BOARD_NOMINATION_OVERLAP',
 
-      message:
-        'The candidate or president position is reserved by another active nomination.',
-    });
+        message:
+          'The president position is already reserved by another active nomination.',
+      });
+    }
   }
 }

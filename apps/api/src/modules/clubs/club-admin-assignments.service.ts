@@ -66,7 +66,19 @@ private boardIsCurrent(
     ],
   };
 }
+private activeMembershipWhere(
+  now: Date = new Date(),
+) {
+  return {
+    activatedAt: {
+      lte: now,
+    },
 
+    expiresAt: {
+      gt: now,
+    },
+  };
+}
   private async assertActiveDeanship(accountId: string) {
     const account = await this.prisma.account.findUnique({
       where: { id: accountId }, select: { role: true, status: true },
@@ -159,11 +171,84 @@ if (
     'The selected board member no longer has an active student account.',
   );
 }
+const now = new Date();
+
+const activeMembership =
+  await tx.membership.findFirst({
+    where: {
+      clubId,
+
+      student: {
+        account: {
+          is: {
+            id: account.id,
+          },
+        },
+      },
+
+      ...this.activeMembershipWhere(now),
+    },
+
+    select: {
+      id: true,
+    },
+  });
+
+if (!activeMembership) {
+  throw new BadRequestException(
+    'The selected board member must have an active membership in this club.',
+  );
+}
       // Count only effective administrators. Expired terms no longer reserve a position.
-      const active = await tx.clubAdminAssignment.findMany({
-        where: { revokedAt: null, club: { status: 'ACTIVE' }, boardAppointment: { is: this.currentBoardWhere() } },
-        select: { clubId: true, accountId: true, position: true },
-      });
+     const assignments =
+  await tx.clubAdminAssignment.findMany({
+    where: {
+      revokedAt: null,
+
+      club: {
+        status: 'ACTIVE',
+      },
+
+      account: {
+        role: AccountRole.STUDENT,
+        status: AccountStatus.ACTIVE,
+      },
+
+      boardAppointment: {
+        is: this.currentBoardWhere(),
+      },
+    },
+
+    select: {
+      clubId: true,
+      accountId: true,
+      position: true,
+
+      boardAppointment: {
+        select: {
+          student: {
+            select: {
+              memberships: {
+                where: this.activeMembershipWhere(now),
+
+                select: {
+                  clubId: true,
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+
+const active = assignments.filter(
+  assignment =>
+    assignment.boardAppointment?.student.memberships.some(
+      membership =>
+        membership.clubId === assignment.clubId,
+    ) === true,
+);
       if (active.some((item) => item.clubId === clubId && item.position === dto.position)) {
         throw new ConflictException('This club already has an administrator in that position.');
       }
@@ -198,22 +283,75 @@ if (
     };
   }
 
-  async getMyAdminAssignments(accountId: string) {
-    await this.assertActiveStudent(accountId);
-    return this.prisma.clubAdminAssignment.findMany({
-      where: {
-        accountId, revokedAt: null, club: { status: 'ACTIVE' },
-        boardAppointment: { is: this.currentBoardWhere() },
-      },
-      select: {
-        id: true, clubId: true, position: true, assignedAt: true,
-        club: { select: { id: true, name: true, logoUrl: true, classification: true } },
-      },
-      orderBy: { assignedAt: 'asc' },
-    });
-  }
+async getMyAdminAssignments(accountId: string) {
+  await this.assertActiveStudent(accountId);
 
-  async assertCanManageClub(
+  const now = new Date();
+
+  const assignments =
+    await this.prisma.clubAdminAssignment.findMany({
+      where: {
+        accountId,
+        revokedAt: null,
+
+        club: {
+          status: 'ACTIVE',
+        },
+
+        boardAppointment: {
+          is: this.currentBoardWhere(),
+        },
+      },
+
+      select: {
+        id: true,
+        clubId: true,
+        position: true,
+        assignedAt: true,
+
+        club: {
+          select: {
+            id: true,
+            name: true,
+            logoUrl: true,
+            classification: true,
+          },
+        },
+
+        boardAppointment: {
+          select: {
+            student: {
+              select: {
+                memberships: {
+                  where: this.activeMembershipWhere(now),
+
+                  select: {
+                    clubId: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+
+      orderBy: {
+        assignedAt: 'asc',
+      },
+    });
+
+  return assignments
+    .filter(
+      assignment =>
+        assignment.boardAppointment?.student.memberships.some(
+          membership =>
+            membership.clubId === assignment.clubId,
+        ),
+    )
+    .map(({ boardAppointment, ...assignment }) => assignment);
+}
+
+async assertCanManageClub(
   clubId: string,
   accountId: string,
   db: Prisma.TransactionClient = this.prisma,
@@ -222,6 +360,8 @@ if (
     accountId,
     db,
   );
+
+  const now = new Date();
 
   const assignment =
     await db.clubAdminAssignment.findFirst({
@@ -235,7 +375,19 @@ if (
         },
 
         boardAppointment: {
-          is: this.currentBoardWhere(),
+          is: {
+            ...this.currentBoardWhere(),
+
+            student: {
+              memberships: {
+                some: {
+                  clubId,
+
+                  ...this.activeMembershipWhere(now),
+                },
+              },
+            },
+          },
         },
       },
 

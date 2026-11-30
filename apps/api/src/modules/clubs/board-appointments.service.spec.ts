@@ -412,23 +412,23 @@ describe('BoardAppointmentsService - Sprint 6', () => {
 
   // TEST 6
   it('prevents overlapping president appointments', async () => {
-    prisma.boardAppointment.findMany.mockResolvedValue([
-      {
-        studentId: 'different-student',
+   prisma.boardAppointment.findMany.mockResolvedValue([
+  {
+    clubId,
+    studentId: 'different-student',
 
-        position: 'President',
+    position: 'President',
 
-        startDate:
-          addBoardCalendarDays(
-            today,
-            -30,
-          ),
+    startDate:
+      addBoardCalendarDays(
+        today,
+        -30,
+      ),
 
-        endDate: null,
-
-        endedAt: null,
-      },
-    ]);
+    endDate: null,
+    endedAt: null,
+  },
+]);
 
     await expect(
       service.create(
@@ -699,13 +699,13 @@ describe('BoardAppointmentsService - Sprint 6', () => {
 
   // TEST 14
   it('prevents an appointment from conflicting with a live nomination', async () => {
-    prisma.boardNomination.findMany.mockResolvedValue([
-      {
-        studentId: 'different-student',
-
-        position: 'President',
-      },
-    ]);
+   prisma.boardNomination.findMany.mockResolvedValue([
+  {
+    clubId,
+    studentId: 'different-student',
+    position: 'President',
+  },
+]);
 
     await expect(
       service.create(

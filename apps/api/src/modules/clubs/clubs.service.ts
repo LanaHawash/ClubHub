@@ -62,6 +62,10 @@ import {
 import {
   calculateNominationDeadline,
 } from '../../shared/membership/membership-time';
+import {
+  assertNoBoardAppointmentConflict,
+  lockBoardCandidate,
+} from '../../shared/membership/board-appointment-conflicts';
 
 @Injectable()
 export class ClubsService {
@@ -870,6 +874,18 @@ if (initialBoard.length > 0) {
     );
   }
 }
+const boardCandidateIds = [
+  ...new Set(
+    initialBoard.map(entry => entry.studentId),
+  ),
+].sort();
+
+for (const studentId of boardCandidateIds) {
+  await lockBoardCandidate(
+    tx,
+    studentId,
+  );
+}
 
 const nominationTime =
   await getMembershipTransactionTime(tx);
@@ -951,7 +967,22 @@ for (const prepared of preparedBoard) {
     position,
     term,
   } = prepared;
+await assertNoBoardAppointmentConflict(
+  tx,
+  {
+    clubId: created.id,
 
+    studentId: entry.studentId,
+
+    position,
+
+    startDate: term.startDate,
+
+    endDate: term.endDate,
+
+    now: nominationTime,
+  },
+);
   /*
    * Preserve existing account and academic
    * eligibility validation.

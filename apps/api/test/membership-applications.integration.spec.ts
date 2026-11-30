@@ -93,6 +93,9 @@ import {
 import {
   ClubFinancesService,
 } from '../src/modules/clubs/club-finances.service';
+import {
+  SimulatedPaymentTimeoutService,
+} from '../src/modules/payments/simulated-payment-timeout.service';
 
 describe('Sprint 6.C - Membership applications integration', () => {
   let prisma: PrismaService;
@@ -532,6 +535,700 @@ async function simulateOnlinePaymentDeadline(
       await prisma.$disconnect();
     }
   });
+  describe('Sprint 7 - Student cash application cancellation', () => {
+
+  it('allows a student to withdraw their own unpaid cash application', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    const result = await applicationsService.cancelCashApplication(
+      fixture.account.id,
+      fixture.application.id,
+    );
+
+    expect(result).toMatchObject({
+      applicationId: fixture.application.id,
+      status: 'CANCELED',
+      endReason: 'WITHDRAWN',
+    });
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: fixture.application.id },
+      });
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: fixture.payment.id },
+    });
+
+    expect(application.status).toBe('CANCELED');
+    expect(application.endReason).toBe('WITHDRAWN');
+    expect(application.canceledAt).not.toBeNull();
+    expect(application.paidAt).toBeNull();
+
+    expect(payment.status).toBe('EXPIRED');
+    expect(payment.confirmedAt).toBeNull();
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: fixture.student.id,
+          clubId: fixture.club.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('allows reapplication after cash cancellation while registration remains open', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    await applicationsService.cancelCashApplication(
+      fixture.account.id,
+      fixture.application.id,
+    );
+
+    const replacement =
+      await applicationsService.createOrdinaryApplication(
+        fixture.account.id,
+        fixture.club.id,
+      );
+
+    expect(replacement.application.id)
+      .not.toBe(fixture.application.id);
+
+    expect(replacement.application.status)
+      .toBe('PENDING_PAYMENT');
+
+    expect(replacement.application.feeType)
+      .toBe('FIRST_TIME');
+
+    const onlinePayment =
+      await onlinePaymentsService.initiateOnlinePayment(
+        fixture.account.id,
+        replacement.application.id,
+      );
+
+    expect(onlinePayment.attempt.status)
+      .toBe('PROCESSING');
+  });
+
+  it('prevents another student from canceling the application', async () => {
+    const fixture = await createAwaitingCashApplication();
+    const other = await createStudent();
+
+    await expect(
+      applicationsService.cancelCashApplication(
+        other.account.id,
+        fixture.application.id,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: fixture.application.id },
+      });
+
+    expect(application.status).toBe('PENDING_PAYMENT');
+  });
+
+  it('prevents a club administrator from canceling another student application', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    const administrator = await createClubAdministrator(
+      fixture.club.id,
+    );
+
+    await expect(
+      applicationsService.cancelCashApplication(
+        administrator.account.id,
+        fixture.application.id,
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: fixture.payment.id },
+    });
+
+    expect(payment.status).toBe('AWAITING_CASH');
+  });
+
+  it('prevents cancellation after cash payment has been confirmed', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    const administrator = await createClubAdministrator(
+      fixture.club.id,
+    );
+
+    await paymentsService.confirmCashPayment(
+      administrator.account.id,
+      fixture.club.id,
+      fixture.payment.id,
+    );
+
+    await expect(
+      applicationsService.cancelCashApplication(
+        fixture.account.id,
+        fixture.application.id,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: fixture.application.id },
+      });
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: fixture.payment.id },
+    });
+
+    expect(application.status).toBe('PAID');
+    expect(payment.status).toBe('CONFIRMED');
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: fixture.student.id,
+          clubId: fixture.club.id,
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('prevents cash confirmation after student withdrawal', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    const administrator = await createClubAdministrator(
+      fixture.club.id,
+    );
+
+    await applicationsService.cancelCashApplication(
+      fixture.account.id,
+      fixture.application.id,
+    );
+
+    await expect(
+      paymentsService.confirmCashPayment(
+        administrator.account.id,
+        fixture.club.id,
+        fixture.payment.id,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: fixture.student.id,
+          clubId: fixture.club.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('makes repeated student cancellation idempotent', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    const first =
+      await applicationsService.cancelCashApplication(
+        fixture.account.id,
+        fixture.application.id,
+      );
+
+    const second =
+      await applicationsService.cancelCashApplication(
+        fixture.account.id,
+        fixture.application.id,
+      );
+
+    expect(second).toEqual(first);
+  });
+
+  it('prevents cancellation of an unresolved online payment', async () => {
+    const fixture = await createProcessingOnlinePayment();
+
+    await expect(
+      applicationsService.cancelCashApplication(
+        fixture.account.id,
+        fixture.application.id,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    const attempt =
+      await prisma.paymentAttempt.findUniqueOrThrow({
+        where: { id: fixture.attempt.id },
+      });
+
+    expect(attempt.status).toBe('PROCESSING');
+  });
+
+  it('prevents cancellation of a successfully paid online membership', async () => {
+    const fixture = await createProcessingOnlinePayment();
+
+    const event = await createOnlineProviderEvent(
+      fixture.attempt.id,
+      'SUCCEEDED',
+    );
+
+    await providerEventsService.processSignedEvent(event);
+
+    await expect(
+      applicationsService.cancelCashApplication(
+        fixture.account.id,
+        fixture.application.id,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: fixture.application.id },
+      });
+
+    expect(application.status).toBe('PAID');
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: fixture.student.id,
+          clubId: fixture.club.id,
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('does not permit cancellation before cash payment has been selected', async () => {
+    const club = await createClub();
+    const { account } = await createStudent();
+
+    const { application } =
+      await applicationsService.createOrdinaryApplication(
+        account.id,
+        club.id,
+      );
+
+    await expect(
+      applicationsService.cancelCashApplication(
+        account.id,
+        application.id,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    const current =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: application.id },
+      });
+
+    expect(current.status).toBe('PENDING_PAYMENT');
+  });
+
+  it('preserves the original deadline for an awaiting cash application', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    const result = await applicationsService.getApplicationStatus(
+      fixture.account.id,
+      fixture.application.id,
+    );
+
+    expect(result.application.status).toBe('PENDING_PAYMENT');
+
+    expect(result.payment?.status).toBe('AWAITING_CASH');
+
+    expect(
+      new Date(result.application.paymentDeadlineAt).getTime(),
+    ).toBe(
+      new Date(fixture.application.paymentDeadlineAt).getTime(),
+    );
+  });
+
+  it('preserves automatic cash application expiration after the deadline', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    const now = Date.now();
+
+    const deadline = new Date(now - MINUTE_MS);
+
+    await prisma.membershipApplication.update({
+      where: { id: fixture.application.id },
+
+      data: {
+        submittedAt: new Date(
+          deadline.getTime() - 14 * DAY_MS,
+        ),
+
+        paymentDeadlineAt: deadline,
+
+        originalDeadlineAt: deadline,
+      },
+    });
+
+    await reconcileApplicationById(
+      prisma,
+      fixture.application.id,
+    );
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: fixture.application.id },
+      });
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: fixture.payment.id },
+    });
+
+    expect(application.status).toBe('EXPIRED');
+    expect(application.endReason).toBe('TIMEOUT');
+    expect(payment.status).toBe('EXPIRED');
+  });
+
+  it('allows only one outcome when cancellation and cash confirmation happen concurrently', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    const administrator = await createClubAdministrator(
+      fixture.club.id,
+    );
+
+    const results = await Promise.allSettled([
+      applicationsService.cancelCashApplication(
+        fixture.account.id,
+        fixture.application.id,
+      ),
+
+      paymentsService.confirmCashPayment(
+        administrator.account.id,
+        fixture.club.id,
+        fixture.payment.id,
+      ),
+    ]);
+
+    expect(
+      results.filter(result => result.status === 'fulfilled'),
+    ).toHaveLength(1);
+
+    expect(
+      results.filter(result => result.status === 'rejected'),
+    ).toHaveLength(1);
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: fixture.application.id },
+      });
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: fixture.payment.id },
+    });
+
+    const membershipCount = await prisma.membership.count({
+      where: {
+        studentId: fixture.student.id,
+        clubId: fixture.club.id,
+      },
+    });
+
+    if (application.status === 'PAID') {
+      expect(payment.status).toBe('CONFIRMED');
+      expect(membershipCount).toBe(1);
+    } else {
+      expect(application.status).toBe('CANCELED');
+      expect(application.endReason).toBe('WITHDRAWN');
+      expect(payment.status).toBe('EXPIRED');
+      expect(membershipCount).toBe(0);
+    }
+  });
+});
+describe('Sprint 7 - Simulated online payment timeout', () => {
+
+  function createTimeoutService() {
+    return new SimulatedPaymentTimeoutService(
+      prisma,
+
+      new ConfigService({
+        NODE_ENV: 'development',
+
+        ENABLE_PAYMENT_SIMULATION: 'true',
+
+        ENABLE_AUTOMATIC_PAYMENT_SIMULATION: 'true',
+      }),
+
+      simulatedProvider,
+
+      providerEventsService,
+    );
+  }
+
+  async function ageAttempt(
+    applicationId: string,
+    attemptId: string,
+    ageMs: number,
+  ) {
+    const clock =
+      await prisma.$queryRaw<{ now: Date }[]>`
+        SELECT clock_timestamp() AS now
+      `;
+
+    const initiatedAt = new Date(
+      clock[0].now.getTime() - ageMs,
+    );
+
+    await prisma.$transaction([
+      prisma.membershipApplication.update({
+        where: { id: applicationId },
+
+        data: {
+          submittedAt: initiatedAt,
+        },
+      }),
+
+      prisma.paymentAttempt.update({
+        where: { id: attemptId },
+
+        data: {
+          initiatedAt,
+        },
+      }),
+    ]);
+  }
+
+  it('does not time out a newly initiated online payment', async () => {
+    const fixture = await createProcessingOnlinePayment();
+
+    const service = createTimeoutService();
+
+    await service.reconcileTimedOutAttempts(
+      fixture.application.id,
+    );
+
+    const attempt =
+      await prisma.paymentAttempt.findUniqueOrThrow({
+        where: { id: fixture.attempt.id },
+      });
+
+    expect(attempt.status).toBe('PROCESSING');
+  });
+
+  it('resolves a timed-out simulated payment without creating membership', async () => {
+    const fixture = await createProcessingOnlinePayment();
+
+    await ageAttempt(
+      fixture.application.id,
+      fixture.attempt.id,
+      3 * MINUTE_MS,
+    );
+
+    const service = createTimeoutService();
+
+    await service.reconcileTimedOutAttempts(fixture.application.id);
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: fixture.application.id },
+      });
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: fixture.payment.id },
+    });
+
+    const attempt =
+      await prisma.paymentAttempt.findUniqueOrThrow({
+        where: { id: fixture.attempt.id },
+      });
+
+    expect(application.status).toBe('PENDING_PAYMENT');
+    expect(payment.status).toBe('FAILED');
+    expect(attempt.status).toBe('FAILED');
+
+    expect(attempt.failureCode)
+      .toBe('SIMULATED_PAYMENT_TIMEOUT');
+
+    expect(attempt.resolvedAt).not.toBeNull();
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: fixture.student.id,
+          clubId: fixture.club.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('preserves the application deadline after a timed-out payment attempt', async () => {
+    const fixture = await createProcessingOnlinePayment();
+
+    await ageAttempt(
+      fixture.application.id,
+      fixture.attempt.id,
+      3 * MINUTE_MS,
+    );
+
+    const service = createTimeoutService();
+
+    await service.reconcileTimedOutAttempts(
+  fixture.application.id,
+);
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: fixture.application.id },
+      });
+
+    expect(application.status).toBe('PENDING_PAYMENT');
+
+    expect(application.paymentDeadlineAt.getTime())
+      .toBe(
+        new Date(fixture.application.paymentDeadlineAt).getTime(),
+      );
+
+    expect(application.processingGraceEndsAt).toBeNull();
+  });
+
+  it('allows a new payment attempt after definitive simulated timeout', async () => {
+    const fixture = await createProcessingOnlinePayment();
+
+    await ageAttempt(
+      fixture.application.id,
+      fixture.attempt.id,
+      3 * MINUTE_MS,
+    );
+
+    const service = createTimeoutService();
+
+    await service.reconcileTimedOutAttempts(fixture.application.id);
+
+    const status = await applicationsService.getApplicationStatus(
+      fixture.account.id,
+      fixture.application.id,
+    );
+
+    expect(status.canRetry).toBe(true);
+
+    const retry = await onlinePaymentsService.initiateOnlinePayment(
+      fixture.account.id,
+      fixture.application.id,
+    );
+
+    expect(retry.attempt.id).not.toBe(fixture.attempt.id);
+
+    expect(retry.attempt.status).toBe('PROCESSING');
+    expect(retry.existingAttempt).toBe(false);
+
+    const event = await createOnlineProviderEvent(
+      retry.attempt.id,
+      'SUCCEEDED',
+    );
+
+    await providerEventsService.processSignedEvent(event);
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: fixture.student.id,
+          clubId: fixture.club.id,
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('never invalidates an already confirmed online payment', async () => {
+    const fixture = await createProcessingOnlinePayment();
+
+    await ageAttempt(
+      fixture.application.id,
+      fixture.attempt.id,
+      3 * MINUTE_MS,
+    );
+
+    const event = await createOnlineProviderEvent(
+      fixture.attempt.id,
+      'SUCCEEDED',
+    );
+
+    await providerEventsService.processSignedEvent(event);
+
+    const service = createTimeoutService();
+
+    await service.reconcileTimedOutAttempts(
+  fixture.application.id,
+);
+
+    const attempt =
+      await prisma.paymentAttempt.findUniqueOrThrow({
+        where: { id: fixture.attempt.id },
+      });
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: fixture.payment.id },
+    });
+
+    expect(attempt.status).toBe('SUCCEEDED');
+    expect(payment.status).toBe('CONFIRMED');
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: fixture.student.id,
+          clubId: fixture.club.id,
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('does not affect pending in-person payments', async () => {
+    const fixture = await createAwaitingCashApplication();
+
+    const service = createTimeoutService();
+
+    await service.reconcileTimedOutAttempts(
+  fixture.application.id,
+);
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: { id: fixture.application.id },
+      });
+
+    const payment = await prisma.payment.findUniqueOrThrow({
+      where: { id: fixture.payment.id },
+    });
+
+    expect(application.status).toBe('PENDING_PAYMENT');
+    expect(payment.status).toBe('AWAITING_CASH');
+  });
+
+  it('requires reconciliation for a late success after definitive timeout', async () => {
+    const fixture = await createProcessingOnlinePayment();
+
+    await ageAttempt(
+      fixture.application.id,
+      fixture.attempt.id,
+      3 * MINUTE_MS,
+    );
+
+    const service = createTimeoutService();
+
+    await service.reconcileTimedOutAttempts(fixture.application.id);
+
+    const event = await createOnlineProviderEvent(
+      fixture.attempt.id,
+      'SUCCEEDED',
+    );
+
+    await providerEventsService.processSignedEvent(event);
+
+    const attempt =
+      await prisma.paymentAttempt.findUniqueOrThrow({
+        where: { id: fixture.attempt.id },
+      });
+
+    expect(attempt.status)
+      .toBe('LATE_SUCCESS_REFUND_REQUIRED');
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: fixture.student.id,
+          clubId: fixture.club.id,
+        },
+      }),
+    ).toBe(0);
+  });
+});
   describe('H.2.E - Club membership finances', () => {
   function createFinancesService() {
     return new ClubFinancesService(
@@ -7048,7 +7745,512 @@ describe('Sprint 6.G - Direct appointments and provisional nominations', () => {
       dto,
     };
   }
+describe('Sprint 7 - Cross-club board restrictions', () => {
 
+  async function createCoveredMembership(
+    clubId: string,
+    studentId: string,
+  ) {
+    return prisma.membership.create({
+      data: {
+        clubId,
+        studentId,
+
+        activatedAt: new Date(
+          Date.now() - DAY_MS,
+        ),
+
+        expiresAt: new Date(
+          Date.now() + 300 * DAY_MS,
+        ),
+      },
+    });
+  }
+
+  it('prevents a board member from receiving an overlapping appointment in another club', async () => {
+    const fixture = await createBoardFixture();
+
+    const secondClub = await createClub();
+
+    await createCoveredMembership(
+      fixture.club.id,
+      fixture.student.id,
+    );
+
+    await createCoveredMembership(
+      secondClub.id,
+      fixture.student.id,
+    );
+
+    const first =
+      await fixture.boardService.create(
+        fixture.club.id,
+        fixture.dto,
+        fixture.deanship.id,
+      );
+
+    expect(first.outcome).toBe('DIRECT_APPOINTMENT');
+
+    await expect(
+      fixture.boardService.create(
+        secondClub.id,
+        {
+          ...fixture.dto,
+          position: 'Vice President',
+        },
+        fixture.deanship.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: {
+        code: 'BOARD_APPOINTMENT_OVERLAP',
+      },
+    });
+
+    expect(
+      await prisma.boardAppointment.count({
+        where: {
+          studentId: fixture.student.id,
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('prevents nominating an existing board member for another club during an overlapping term', async () => {
+    const fixture = await createBoardFixture();
+
+    const secondClub = await createClub();
+
+    await createCoveredMembership(
+      fixture.club.id,
+      fixture.student.id,
+    );
+
+    await fixture.boardService.create(
+      fixture.club.id,
+      fixture.dto,
+      fixture.deanship.id,
+    );
+
+    await expect(
+      fixture.boardService.create(
+        secondClub.id,
+        fixture.dto,
+        fixture.deanship.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: {
+        code: 'BOARD_APPOINTMENT_OVERLAP',
+      },
+    });
+
+    expect(
+      await prisma.boardNomination.count({
+        where: {
+          clubId: secondClub.id,
+          studentId: fixture.student.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('prevents overlapping pending nominations across different clubs', async () => {
+    const fixture = await createBoardFixture();
+
+    const secondClub = await createClub();
+
+    const first =
+      await fixture.boardService.create(
+        fixture.club.id,
+        fixture.dto,
+        fixture.deanship.id,
+      );
+
+    expect(first.outcome).toBe('NOMINATION_CREATED');
+
+    await expect(
+      fixture.boardService.create(
+        secondClub.id,
+        fixture.dto,
+        fixture.deanship.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: {
+        code: 'BOARD_NOMINATION_OVERLAP',
+      },
+    });
+
+    expect(
+      await prisma.boardNomination.count({
+        where: {
+          studentId: fixture.student.id,
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('prevents a direct appointment while an overlapping nomination exists in another club', async () => {
+    const fixture = await createBoardFixture();
+
+    const secondClub = await createClub();
+
+    await fixture.boardService.create(
+      fixture.club.id,
+      fixture.dto,
+      fixture.deanship.id,
+    );
+
+    await createCoveredMembership(
+      secondClub.id,
+      fixture.student.id,
+    );
+
+    await expect(
+      fixture.boardService.create(
+        secondClub.id,
+        fixture.dto,
+        fixture.deanship.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: {
+        code: 'BOARD_NOMINATION_OVERLAP',
+      },
+    });
+
+    expect(
+      await prisma.boardAppointment.count({
+        where: {
+          studentId: fixture.student.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('serializes simultaneous nominations for the same student across different clubs', async () => {
+    const fixture = await createBoardFixture();
+
+    const secondClub = await createClub();
+
+    const results = await Promise.allSettled([
+      fixture.boardService.create(
+        fixture.club.id,
+        fixture.dto,
+        fixture.deanship.id,
+      ),
+
+      fixture.boardService.create(
+        secondClub.id,
+        fixture.dto,
+        fixture.deanship.id,
+      ),
+    ]);
+
+    expect(
+      results.filter(
+        result => result.status === 'fulfilled',
+      ),
+    ).toHaveLength(1);
+
+    expect(
+      results.filter(
+        result => result.status === 'rejected',
+      ),
+    ).toHaveLength(1);
+
+    const rejected = results.find(
+      result => result.status === 'rejected',
+    );
+
+    expect(rejected).toMatchObject({
+      status: 'rejected',
+
+      reason: {
+        status: 409,
+
+        response: {
+          code: 'BOARD_NOMINATION_OVERLAP',
+        },
+      },
+    });
+
+    expect(
+      await prisma.boardNomination.count({
+        where: {
+          studentId: fixture.student.id,
+        },
+      }),
+    ).toBe(1);
+  });
+
+ it('allows board appointments in different clubs when their terms do not overlap', async () => {
+  const fixture = await createBoardFixture();
+
+  const secondClub = await createClub();
+
+  await createCoveredMembership(
+    fixture.club.id,
+    fixture.student.id,
+  );
+
+  await createCoveredMembership(
+    secondClub.id,
+    fixture.student.id,
+  );
+
+  const today = getLocalBoardDate(new Date());
+
+  // First appointment: today through day 7.
+  const first =
+    await fixture.boardService.create(
+      fixture.club.id,
+
+      {
+        ...fixture.dto,
+
+        endDate: addBoardCalendarDays(
+          today,
+          7,
+        ).toISOString().slice(0, 10),
+      },
+
+      fixture.deanship.id,
+    );
+
+  expect(first.outcome).toBe('DIRECT_APPOINTMENT');
+
+  // Second appointment: day 8 through day 90.
+  // No overlap and within the 14-day start restriction.
+  const second =
+    await fixture.boardService.create(
+      secondClub.id,
+
+      {
+        ...fixture.dto,
+
+        startDate: addBoardCalendarDays(
+          today,
+          8,
+        ).toISOString().slice(0, 10),
+
+        endDate: addBoardCalendarDays(
+          today,
+          90,
+        ).toISOString().slice(0, 10),
+      },
+
+      fixture.deanship.id,
+    );
+
+  expect(second.outcome).toBe('DIRECT_APPOINTMENT');
+
+  expect(
+    await prisma.boardAppointment.count({
+      where: {
+        studentId: fixture.student.id,
+      },
+    }),
+  ).toBe(2);
+});
+
+  it('allows a board member to purchase ordinary membership in another club', async () => {
+    const fixture = await createBoardFixture();
+
+    const secondClub = await createClub();
+
+    await createCoveredMembership(
+      fixture.club.id,
+      fixture.student.id,
+    );
+
+    await fixture.boardService.create(
+      fixture.club.id,
+      fixture.dto,
+      fixture.deanship.id,
+    );
+
+    const { application } =
+      await applicationsService.createOrdinaryApplication(
+        fixture.account.id,
+        secondClub.id,
+      );
+
+    expect(application.kind).toBe('ORDINARY');
+
+    const online =
+      await onlinePaymentsService.initiateOnlinePayment(
+        fixture.account.id,
+        application.id,
+      );
+
+    const event = await createOnlineProviderEvent(
+      online.attempt.id,
+      'SUCCEEDED',
+    );
+
+    await providerEventsService.processSignedEvent(event);
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: fixture.student.id,
+
+          activatedAt: {
+            lte: new Date(),
+          },
+
+          expiresAt: {
+            gt: new Date(),
+          },
+        },
+      }),
+    ).toBe(2);
+
+    expect(
+      await prisma.boardAppointment.count({
+        where: {
+          studentId: fixture.student.id,
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('rejects conflicting initial board nominations during club creation and rolls back the club', async () => {
+    const fixture = await createBoardFixture();
+
+    await createCoveredMembership(
+      fixture.club.id,
+      fixture.student.id,
+    );
+
+    await fixture.boardService.create(
+      fixture.club.id,
+      fixture.dto,
+      fixture.deanship.id,
+    );
+
+    const name =
+      `Conflicting board club ${uniqueSuffix()}`;
+
+    await expect(
+      clubsService.create(
+        {
+          name,
+
+          description:
+            'Cross-club board conflict integration test',
+
+          classification: 'GENERAL',
+
+          contactEmail:
+            `conflict-${uniqueSuffix()}@example.com`,
+
+          boardMembers: [
+            fixture.dto,
+          ],
+
+          administrators: [],
+
+          membership: {
+            registrationMode: 'ALWAYS_OPEN',
+            firstTimeFee: '30.00',
+            renewalFee: '20.00',
+            currency: 'ILS',
+          },
+        },
+
+        fixture.deanship.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: {
+        code: 'BOARD_APPOINTMENT_OVERLAP',
+      },
+    });
+
+    expect(
+      await prisma.club.count({
+        where: { name },
+      }),
+    ).toBe(0);
+
+    expect(
+      await prisma.boardAppointment.count({
+        where: {
+          studentId: fixture.student.id,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await prisma.boardNomination.count({
+        where: {
+          studentId: fixture.student.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('does not allow students to cancel board nomination cash applications', async () => {
+    const fixture = await createBoardFixture();
+
+    const result =
+      await fixture.boardService.create(
+        fixture.club.id,
+        fixture.dto,
+        fixture.deanship.id,
+      );
+
+    if (result.outcome !== 'NOMINATION_CREATED') {
+      throw new Error('Expected a board nomination.');
+    }
+
+    const cash =
+      await paymentsService.selectCashPayment(
+        fixture.account.id,
+        result.application.id,
+      );
+
+    await expect(
+      applicationsService.cancelCashApplication(
+        fixture.account.id,
+        result.application.id,
+      ),
+    ).rejects.toBeInstanceOf(ConflictException);
+
+    const application =
+      await prisma.membershipApplication.findUniqueOrThrow({
+        where: {
+          id: result.application.id,
+        },
+      });
+
+    const nomination =
+      await prisma.boardNomination.findUniqueOrThrow({
+        where: {
+          id: result.nomination.id,
+        },
+      });
+
+    const payment =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: cash.payment.id,
+        },
+      });
+
+    expect(application.status).toBe('PENDING_PAYMENT');
+    expect(nomination.status).toBe('PENDING_PAYMENT');
+    expect(payment.status).toBe('AWAITING_CASH');
+  });
+});
   // TEST 1
   it('creates a direct appointment when membership covers the entire board term', async () => {
     const fixture =

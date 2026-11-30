@@ -171,3 +171,23 @@ export function getStudentBoardNominations(
     },
   )
 }
+export function cancelCashApplication(
+  accessToken: string,
+  applicationId: string,
+): Promise<{
+  applicationId: string
+  status: 'CANCELED'
+  endReason: 'WITHDRAWN'
+}> {
+  return membershipRequest<{
+    applicationId: string
+    status: 'CANCELED'
+    endReason: 'WITHDRAWN'
+  }>(
+    `/api/membership-applications/${encodeURIComponent(applicationId)}/cancel`,
+    accessToken,
+    {
+      method: 'POST',
+    },
+  )
+}

@@ -68,7 +68,19 @@ export class MembershipApplicationsController {
       applicationId,
     );
   }
+@Post('membership-applications/:id/cancel')
+cancelCashApplication(
+  @Param('id', ParseUUIDPipe)
+  applicationId: string,
 
+  @Req()
+  request: AuthenticatedRequest,
+) {
+  return this.applicationsService.cancelCashApplication(
+    request.user.id,
+    applicationId,
+  );
+}
   @Get('students/me/memberships')
   getMyMemberships(
     @Req()

@@ -22,22 +22,33 @@ describe('ClubAdminAssignmentsService', () => {
   const boardAppointmentId = '88888888-8888-4888-8888-888888888888';
 
   const prisma = {
-    club: { findUnique: jest.fn() },
-    account: {
-  findUnique: jest.fn(),
+  club: {
+    findUnique: jest.fn(),
+  },
 
-  findUniqueOrThrow: jest.fn(),
-},
-    boardAppointment: { findUnique: jest.fn() },
-    clubAdminAssignment: {
-      create: jest.fn(),
-      findFirst: jest.fn(),
-      findMany: jest.fn(),
-      updateMany: jest.fn(),
-    },
-    $queryRaw: jest.fn(),
-    $transaction: jest.fn(),
-  };
+  account: {
+    findUnique: jest.fn(),
+    findUniqueOrThrow: jest.fn(),
+  },
+
+  membership: {
+    findFirst: jest.fn(),
+  },
+
+  boardAppointment: {
+    findUnique: jest.fn(),
+  },
+
+  clubAdminAssignment: {
+    create: jest.fn(),
+    findFirst: jest.fn(),
+    findMany: jest.fn(),
+    updateMany: jest.fn(),
+  },
+
+  $queryRaw: jest.fn(),
+  $transaction: jest.fn(),
+};
 
   let service: ClubAdminAssignmentsService;
   const dto = {
@@ -58,7 +69,17 @@ describe('ClubAdminAssignmentsService', () => {
       },
     },
   });
-
+const activeBoardMembership = (
+  membershipClubId: string = clubId,
+) => ({
+  student: {
+    memberships: [
+      {
+        clubId: membershipClubId,
+      },
+    ],
+  },
+});
   beforeEach(() => {
     jest.resetAllMocks();
     service = new ClubAdminAssignmentsService(prisma as any);
@@ -70,7 +91,9 @@ describe('ClubAdminAssignmentsService', () => {
     prisma.club.findUnique.mockResolvedValue({ id: clubId, status: 'ACTIVE' });
     prisma.boardAppointment.findUnique.mockImplementation(async () => currentAppointment());
     prisma.clubAdminAssignment.findMany.mockResolvedValue([]);
-
+    prisma.membership.findFirst.mockResolvedValue({
+      id: 'active-membership-1',
+    });
     prisma.account.findUnique.mockImplementation(
       async ({ where }: { where: { id: string } }) => {
         if (where.id === studentAccountId) {
@@ -197,29 +220,64 @@ describe('ClubAdminAssignmentsService', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('rejects an already occupied administrator position', async () => {
-      prisma.clubAdminAssignment.findMany.mockResolvedValue([{
-        clubId, accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', position: ClubAdminPosition.PRESIDENT,
-      }]);
-      await expect(service.assignAdmin(clubId, dto, deanshipAccountId)).rejects.toThrow(ConflictException);
-    });
+it('rejects an already occupied administrator position', async () => {
+  prisma.clubAdminAssignment.findMany.mockResolvedValue([
+    {
+      clubId,
+      accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      position: ClubAdminPosition.PRESIDENT,
 
-    it('rejects a student who already administers a club', async () => {
-      prisma.clubAdminAssignment.findMany.mockResolvedValue([{
-        clubId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-        accountId: studentAccountId,
-        position: ClubAdminPosition.SECOND_ADMIN,
-      }]);
-      await expect(service.assignAdmin(clubId, dto, deanshipAccountId)).rejects.toThrow(ConflictException);
-    });
+      boardAppointment: activeBoardMembership(),
+    },
+  ]);
 
-    it('rejects a third administrator in the same club', async () => {
-      prisma.clubAdminAssignment.findMany.mockResolvedValue([
-        { clubId, accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', position: ClubAdminPosition.SECOND_ADMIN },
-        { clubId, accountId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', position: ClubAdminPosition.SECOND_ADMIN },
-      ]);
-      await expect(service.assignAdmin(clubId, dto, deanshipAccountId)).rejects.toThrow(ConflictException);
-    });
+  await expect(
+    service.assignAdmin(clubId, dto, deanshipAccountId),
+  ).rejects.toThrow(ConflictException);
+});
+
+it('rejects a student who already administers a club', async () => {
+  const otherClubId =
+    'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+
+  prisma.clubAdminAssignment.findMany.mockResolvedValue([
+    {
+      clubId: otherClubId,
+      accountId: studentAccountId,
+      position: ClubAdminPosition.SECOND_ADMIN,
+
+      boardAppointment:
+        activeBoardMembership(otherClubId),
+    },
+  ]);
+
+  await expect(
+    service.assignAdmin(clubId, dto, deanshipAccountId),
+  ).rejects.toThrow(ConflictException);
+});
+
+it('rejects a third administrator in the same club', async () => {
+  prisma.clubAdminAssignment.findMany.mockResolvedValue([
+    {
+      clubId,
+      accountId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      position: ClubAdminPosition.SECOND_ADMIN,
+
+      boardAppointment: activeBoardMembership(),
+    },
+    {
+      clubId,
+      accountId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      position: ClubAdminPosition.SECOND_ADMIN,
+
+      boardAppointment: activeBoardMembership(),
+    },
+  ]);
+
+  await expect(
+    service.assignAdmin(clubId, dto, deanshipAccountId),
+  ).rejects.toThrow(ConflictException);
+});
   });
 
   describe('revokeAdmin', () => {
@@ -298,7 +356,15 @@ describe('getMyAdminAssignments', () => {
       },
     ];
 
-    prisma.clubAdminAssignment.findMany.mockResolvedValue(assignments);
+    prisma.clubAdminAssignment.findMany.mockResolvedValue(
+  assignments.map(assignment => ({
+    ...assignment,
+
+    boardAppointment: activeBoardMembership(
+      assignment.clubId,
+    ),
+  })),
+);
 
     const result = await service.getMyAdminAssignments(studentAccountId);
 

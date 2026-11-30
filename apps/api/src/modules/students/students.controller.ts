@@ -34,7 +34,15 @@ export class StudentsController {
       request.user.id,
     );
   }
-
+@Get(':id/memberships')
+@Roles(AccountRole.DEANSHIP)
+getStudentMemberships(
+  @Param('id', ParseUUIDPipe) studentId: string,
+) {
+  return this.studentsService.getStudentMemberships(
+    studentId,
+  );
+}
   // Sprint 4.2.2: Deanship searches existing
 // ClubHub accounts for board appointments.
 @Get('board-candidates')

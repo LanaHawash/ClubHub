@@ -212,65 +212,61 @@ describe('Sprint 6.C - Membership applications integration', () => {
   }
 
   async function createClubAdministrator(
-  clubId: string,
-  position: 'PRESIDENT' | 'SECOND_ADMIN' = 'PRESIDENT',
-) {
-  const { account, student } = await createStudent();
+    clubId: string,
+    position: 'PRESIDENT' | 'SECOND_ADMIN' = 'PRESIDENT',
+    existingStudent?: Awaited<ReturnType<typeof createStudent>>,
+  ) {
+    const { account, student } = existingStudent ?? await createStudent();
 
-  const deanship = await prisma.account.create({
-    data: {
-      email: `deanship-${uniqueSuffix()}@example.com`,
-      passwordHash: 'integration-test-only',
-      role: 'DEANSHIP',
-      status: 'ACTIVE',
-    },
-  });
+    const deanship = await prisma.account.create({
+      data: {
+        email: `deanship-${uniqueSuffix()}@example.com`,
+        passwordHash: 'integration-test-only',
+        role: 'DEANSHIP',
+        status: 'ACTIVE',
+      },
+    });
 
-  const today = new Date();
+    const today = new Date();
+    const startDate = new Date(today.getTime() - DAY_MS);
+    const endDate = new Date(today.getTime() + 180 * DAY_MS);
 
-  const startDate = new Date(
-    today.getTime() - DAY_MS,
-  );
+    // Reuse existing paid coverage when a student has already joined.
+    const membership = await prisma.membership.findFirst({
+      where: {
+        clubId,
+        studentId: student.id,
+        activatedAt: { lte: today },
+        expiresAt: { gt: today },
+      },
+    }) ?? await prisma.membership.create({
+      data: {
+        clubId,
+        studentId: student.id,
+        activatedAt: startDate,
+        expiresAt: new Date(startDate.getTime() + 365 * DAY_MS),
+      },
+    });
 
-  const endDate = new Date(
-    today.getTime() + 180 * DAY_MS,
-  );
+    const appointment = await prisma.boardAppointment.create({
+      data: {
+        clubId,
+        studentId: student.id,
+        position: position === 'PRESIDENT' ? 'President' : 'Vice President',
+        startDate,
+        endDate,
+      },
+    });
 
-  const appointment = await prisma.boardAppointment.create({
-    data: {
+    const adminService = new ClubAdminAssignmentsService(prisma);
+    const assignment = await adminService.assignAdmin(
       clubId,
-      studentId: student.id,
+      { boardAppointmentId: appointment.id, position },
+      deanship.id,
+    );
 
-      position:
-        position === 'PRESIDENT'
-          ? 'President'
-          : 'Vice President',
-
-      startDate,
-      endDate,
-    },
-  });
-
-  const adminService =
-    new ClubAdminAssignmentsService(prisma);
-
-  const assignment = await adminService.assignAdmin(
-    clubId,
-    {
-      boardAppointmentId: appointment.id,
-      position,
-    },
-    deanship.id,
-  );
-
-  return {
-    account,
-    student,
-    appointment,
-    assignment,
-    deanship,
-  };
-}
+    return { account, student, appointment, assignment, deanship, membership };
+  }
 async function createAwaitingCashApplication(
   registrationMode:
     | 'ALWAYS_OPEN'
@@ -583,7 +579,7 @@ async function simulateOnlinePaymentDeadline(
 
     expect(result.income.online).toBe('0.00');
 
-    expect(result.current.activeMembers).toBe(0);
+    expect(result.current.activeMembers).toBe(1);
 
     expect(result.history).toEqual([]);
 
@@ -616,7 +612,7 @@ async function simulateOnlinePaymentDeadline(
 
     expect(result.income.confirmedPayments).toBe(0);
 
-    expect(result.current.activeMembers).toBe(0);
+    expect(result.current.activeMembers).toBe(1);
 
     expect(
       result.current.pendingApplicationCount,
@@ -689,7 +685,7 @@ async function simulateOnlinePaymentDeadline(
       result.income.cashByAuthority.deanship,
     ).toBe('0.00');
 
-    expect(result.current.activeMembers).toBe(1);
+    expect(result.current.activeMembers).toBe(2);
 
     expect(result.current.pendingCash.count).toBe(0);
 
@@ -752,7 +748,7 @@ async function simulateOnlinePaymentDeadline(
 
     expect(result.history).toHaveLength(1);
 
-    expect(result.current.activeMembers).toBe(1);
+    expect(result.current.activeMembers).toBe(2);
   });
 
   // TEST 5
@@ -791,7 +787,7 @@ async function simulateOnlinePaymentDeadline(
 
     expect(result.income.confirmedPayments).toBe(1);
 
-    expect(result.current.activeMembers).toBe(1);
+    expect(result.current.activeMembers).toBe(2);
 
     expect(result.history[0]).toMatchObject({
       paymentId: fixture.payment.id,
@@ -834,7 +830,7 @@ async function simulateOnlinePaymentDeadline(
 
     expect(result.current.pendingCash.count).toBe(0);
 
-    expect(result.current.activeMembers).toBe(0);
+    expect(result.current.activeMembers).toBe(1);
 
     expect(result.history).toEqual([]);
   });
@@ -871,7 +867,7 @@ async function simulateOnlinePaymentDeadline(
 
     expect(result.income.confirmedPayments).toBe(0);
 
-    expect(result.current.activeMembers).toBe(0);
+    expect(result.current.activeMembers).toBe(1);
 
     expect(result.history).toEqual([]);
   });
@@ -918,9 +914,9 @@ async function simulateOnlinePaymentDeadline(
 
     expect(previous.history).toEqual([]);
 
-    expect(current.current.activeMembers).toBe(1);
+    expect(current.current.activeMembers).toBe(2);
 
-    expect(previous.current.activeMembers).toBe(1);
+    expect(previous.current.activeMembers).toBe(2);
 
     expect(previous.reportingPeriod.year).toBe(
       year - 1,
@@ -1170,30 +1166,35 @@ describe('H.2.D - Club member directory', () => {
   }
 
   // TEST 1
-  it('returns an empty directory for a club without memberships', async () => {
-    const club = await createClub();
+it('returns the administrator when the club has no other members', async () => {
+  const club = await createClub();
 
-    const administrator =
-      await createClubAdministrator(club.id);
+  const administrator =
+    await createClubAdministrator(club.id);
 
-    const service = createMembersService();
+  const service = createMembersService();
 
-    const result = await service.getClubMembers(
-      club.id,
-      administrator.account.id,
-    );
+  const result = await service.getClubMembers(
+    club.id,
+    administrator.account.id,
+  );
 
-    expect(result.clubId).toBe(club.id);
+  expect(result.clubId).toBe(club.id);
 
-    expect(result.members).toEqual([]);
+  expect(result.members).toHaveLength(1);
 
-    expect(result.stats).toEqual({
-      totalMembers: 0,
-      activeMembers: 0,
-      upcomingMembers: 0,
-      expiredMembers: 0,
-    });
+  expect(result.members[0]).toMatchObject({
+    studentId: administrator.student.id,
+    status: 'ACTIVE',
   });
+
+  expect(result.stats).toEqual({
+    totalMembers: 1,
+    activeMembers: 1,
+    upcomingMembers: 0,
+    expiredMembers: 0,
+  });
+});
 
   // TEST 2
   it('returns active members with their academic and membership information', async () => {
@@ -1220,14 +1221,18 @@ describe('H.2.D - Club member directory', () => {
       administrator.account.id,
     );
 
-    expect(result.stats).toEqual({
-      totalMembers: 1,
-      activeMembers: 1,
-      upcomingMembers: 0,
-      expiredMembers: 0,
-    });
+expect(result.stats).toEqual({
+  totalMembers: 2,
+  activeMembers: 2,
+  upcomingMembers: 0,
+  expiredMembers: 0,
+});
+const member = result.members.find(
+  item => item.studentId === student.id,
+);
 
-    expect(result.members[0]).toMatchObject({
+expect(member).toBeDefined();
+    expect(member!).toMatchObject({
       studentId: student.id,
 
       universityId: student.universityId,
@@ -1259,7 +1264,7 @@ describe('H.2.D - Club member directory', () => {
     });
 
     expect(
-      result.members[0].membershipHistory,
+      member!.membershipHistory,
     ).toHaveLength(1);
   });
 
@@ -1284,11 +1289,15 @@ describe('H.2.D - Club member directory', () => {
       administrator.account.id,
     );
 
-    expect(result.stats.totalMembers).toBe(0);
+expect(result.stats.totalMembers).toBe(1);
 
-    expect(result.stats.activeMembers).toBe(0);
+expect(result.stats.activeMembers).toBe(1);
 
-    expect(result.members).toEqual([]);
+expect(result.members).toHaveLength(1);
+
+expect(result.members[0].studentId).toBe(
+  administrator.student.id,
+);
   });
 
   // TEST 4
@@ -1331,16 +1340,20 @@ describe('H.2.D - Club member directory', () => {
       administrator.account.id,
     );
 
-    expect(result.stats).toEqual({
-      totalMembers: 1,
-      activeMembers: 1,
-      upcomingMembers: 0,
-      expiredMembers: 0,
-    });
+expect(result.stats).toEqual({
+  totalMembers: 2,
+  activeMembers: 2,
+  upcomingMembers: 0,
+  expiredMembers: 0,
+});
 
-    expect(result.members).toHaveLength(1);
+expect(result.members).toHaveLength(2);
 
-    const member = result.members[0];
+const member = result.members.find(
+  item => item.studentId === student.id,
+)!;
+
+expect(member).toBeDefined();
 
     expect(member.status).toBe('ACTIVE');
 
@@ -1406,12 +1419,12 @@ describe('H.2.D - Club member directory', () => {
       administrator.account.id,
     );
 
-    expect(result.stats).toEqual({
-      totalMembers: 3,
-      activeMembers: 1,
-      upcomingMembers: 1,
-      expiredMembers: 1,
-    });
+  expect(result.stats).toEqual({
+  totalMembers: 4,
+  activeMembers: 2,
+  upcomingMembers: 1,
+  expiredMembers: 1,
+});
 
     expect(result.members).toEqual(
       expect.arrayContaining([
@@ -1471,17 +1484,19 @@ describe('H.2.D - Club member directory', () => {
       administrator.account.id,
     );
 
-    expect(result.members[0].status).toBe(
-      'UPCOMING',
-    );
+const member = result.members.find(
+  item => item.studentId === student.id,
+);
 
-    expect(
-      result.members[0].membership.id,
-    ).toBe(nearest.id);
+expect(member).toBeDefined();
 
-    expect(result.stats.upcomingMembers).toBe(1);
+expect(member!.status).toBe('UPCOMING');
 
-    expect(result.stats.activeMembers).toBe(0);
+expect(member!.membership.id).toBe(nearest.id);
+
+expect(result.stats.upcomingMembers).toBe(1);
+
+expect(result.stats.activeMembers).toBe(1);
   });
 
   // TEST 7
@@ -1527,25 +1542,38 @@ describe('H.2.D - Club member directory', () => {
       administrator.account.id,
     );
 
-    expect(result.members).toHaveLength(1);
+expect(result.members).toHaveLength(2);
 
-    expect(
-      result.members[0].studentId,
-    ).toBe(student.id);
+expect(
+  result.members.map(member => member.studentId),
+).toEqual(
+  expect.arrayContaining([
+    administrator.student.id,
+    student.id,
+  ]),
+);
 
-    expect(
-      result.members[0].membershipHistory,
-    ).toHaveLength(1);
+expect(
+  result.members.map(member => member.studentId),
+).not.toContain(otherStudent.student.id);
 
-    expect(
-      result.members[0].membershipHistory[0].id,
-    ).toBe(ownMembership.id);
+const member = result.members.find(
+  item => item.studentId === student.id,
+)!;
 
-    expect(
-      result.members[0].membershipHistory.map(
-        membership => membership.id,
-      ),
-    ).not.toContain(otherMembership.id);
+expect(member).toBeDefined();
+
+expect(member.membershipHistory).toHaveLength(1);
+
+expect(member.membershipHistory[0].id).toBe(
+  ownMembership.id,
+);
+
+expect(
+  member.membershipHistory.map(
+    membership => membership.id,
+  ),
+).not.toContain(otherMembership.id);
   });
 
   // TEST 8
@@ -4359,20 +4387,21 @@ describe('Sprint 6.E - Payment hardening', () => {
   it('prevents an authorized administrator from confirming their own cash payment', async () => {
     const club = await createClub();
 
-    const administrator =
-      await createClubAdministrator(club.id);
-
-    const { application } =
-      await applicationsService.createOrdinaryApplication(
-        administrator.account.id,
-        club.id,
-      );
-
-    const { payment } =
-      await paymentsService.selectCashPayment(
-        administrator.account.id,
-        application.id,
-      );
+    // Simulate a stale pending payment that predates active membership.
+    const candidate = await createStudent();
+    const { application } = await applicationsService.createOrdinaryApplication(
+      candidate.account.id,
+      club.id,
+    );
+    const { payment } = await paymentsService.selectCashPayment(
+      candidate.account.id,
+      application.id,
+    );
+    const administrator = await createClubAdministrator(
+      club.id,
+      'PRESIDENT',
+      candidate,
+    );
 
     await expect(
       paymentsService.confirmCashPayment(
@@ -4410,51 +4439,41 @@ describe('Sprint 6.E - Payment hardening', () => {
   });
 
   // TEST 2
-  it('allows another administrator to confirm an administrator membership payment', async () => {
+  it('allows another administrator to repeat confirmation of a payment made before the member became an administrator', async () => {
     const club = await createClub();
+    const candidate = await createStudent();
+    const secondAdmin = await createClubAdministrator(club.id, 'SECOND_ADMIN');
 
-    const president =
-      await createClubAdministrator(
-        club.id,
-        'PRESIDENT',
-      );
+    const { application } = await applicationsService.createOrdinaryApplication(
+      candidate.account.id,
+      club.id,
+    );
+    const { payment } = await paymentsService.selectCashPayment(
+      candidate.account.id,
+      application.id,
+    );
+    const first = await paymentsService.confirmCashPayment(
+      secondAdmin.account.id,
+      club.id,
+      payment.id,
+    );
+    const president = await createClubAdministrator(club.id, 'PRESIDENT', candidate);
 
-    const secondAdmin =
-      await createClubAdministrator(
-        club.id,
-        'SECOND_ADMIN',
-      );
-
-    const { application } =
-      await applicationsService.createOrdinaryApplication(
-        president.account.id,
-        club.id,
-      );
-
-    const { payment } =
-      await paymentsService.selectCashPayment(
-        president.account.id,
-        application.id,
-      );
-
-    const result =
-      await paymentsService.confirmCashPayment(
-        secondAdmin.account.id,
-        club.id,
-        payment.id,
-      );
-
-    expect(result.payment.status).toBe(
-      'CONFIRMED',
+    const result = await paymentsService.confirmCashPayment(
+      secondAdmin.account.id,
+      club.id,
+      payment.id,
     );
 
-    expect(
-      result.payment.confirmedByAccountId,
-    ).toBe(secondAdmin.account.id);
+    expect(result.alreadyConfirmed).toBe(true);
+    expect(result.payment.status).toBe('CONFIRMED');
+    expect(result.payment.confirmedByAccountId).toBe(secondAdmin.account.id);
+    expect(result.membership.studentId).toBe(president.student.id);
+    expect(result.membership.id).toBe(first.membership.id);
 
-    expect(result.membership.studentId).toBe(
-      president.student.id,
-    );
+    await expect(
+      applicationsService.createOrdinaryApplication(president.account.id, club.id),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   // TEST 3
@@ -8107,6 +8126,7 @@ it('reports pending board nomination cash separately from ordinary cash', async 
   const administrator =
     await createClubAdministrator(
       fixture.club.id,
+      'SECOND_ADMIN',
     );
 
   const service =
@@ -8154,6 +8174,7 @@ it('attributes Deanship-confirmed nomination payments to the correct club income
   const administrator =
     await createClubAdministrator(
       fixture.club.id,
+      'SECOND_ADMIN',
     );
 
   const service =
@@ -8186,7 +8207,7 @@ it('attributes Deanship-confirmed nomination payments to the correct club income
     result.income.cashByAuthority.clubAdministrator,
   ).toBe('0.00');
 
-  expect(result.current.activeMembers).toBe(1);
+  expect(result.current.activeMembers).toBe(2);
 
   expect(result.current.pendingCash.count).toBe(0);
 
@@ -8542,6 +8563,7 @@ it('attributes Deanship-confirmed nomination payments to the correct club income
     const administrator =
       await createClubAdministrator(
         fixture.club.id,
+      'SECOND_ADMIN',
       );
 
     await expect(
@@ -8563,6 +8585,7 @@ it('attributes Deanship-confirmed nomination payments to the correct club income
     const administrator =
       await createClubAdministrator(
         fixture.club.id,
+      'SECOND_ADMIN',
       );
 
     await expect(

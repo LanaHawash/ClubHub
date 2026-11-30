@@ -70,7 +70,89 @@ export class StudentsService {
       },
     });
   }
+async getStudentMemberships(studentId: string) {
+  const student =
+    await this.prisma.universityStudent.findUnique({
+      where: {
+        id: studentId,
+      },
 
+      select: {
+        id: true,
+        universityId: true,
+        fullName: true,
+
+        account: {
+          select: {
+            profilePhotoUrl: true,
+          },
+        },
+      },
+    });
+
+  if (!student) {
+    throw new NotFoundException(
+      'Student not found',
+    );
+  }
+
+  const now = new Date();
+
+  const memberships =
+    await this.prisma.membership.findMany({
+      where: {
+        studentId,
+      },
+
+      orderBy: [
+        { activatedAt: 'desc' },
+        { id: 'desc' },
+      ],
+
+      select: {
+        id: true,
+        clubId: true,
+        membershipNumber: true,
+        activatedAt: true,
+        expiresAt: true,
+
+        club: {
+          select: {
+            id: true,
+            name: true,
+            classification: true,
+            status: true,
+          },
+        },
+      },
+    });
+
+  return {
+    checkedAt: now,
+
+    student: {
+      id: student.id,
+      universityId: student.universityId,
+      fullName: student.fullName,
+
+      profilePhotoUrl:
+        student.account?.profilePhotoUrl ?? null,
+    },
+
+    memberships: memberships.map(
+      membership => ({
+        ...membership,
+
+        status:
+          membership.expiresAt <= now
+            ? 'EXPIRED' as const
+            : membership.activatedAt > now
+              ? 'UPCOMING' as const
+              : 'ACTIVE' as const,
+      }),
+    ),
+  };
+}
   async getStudentById(studentId: string) {
     const student = await this.prisma.universityStudent.findUnique({
       where: {

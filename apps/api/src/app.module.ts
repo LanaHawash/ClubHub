@@ -24,7 +24,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
     PrismaModule,
     UniversityModule,
     AuthModule,
-    StudentsModule,
+    
     LabelsModule,
     SupervisorsModule,
     ThrottlerModule.forRoot([
@@ -34,8 +34,9 @@ import { PaymentsModule } from './modules/payments/payments.module';
       },
     ]),
     ClubsModule,
-    MembershipApplicationsModule,
-    PaymentsModule,
+MembershipApplicationsModule,
+StudentsModule,
+PaymentsModule,
     EventsModule,
   ],
 

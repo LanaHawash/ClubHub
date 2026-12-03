@@ -123,24 +123,26 @@ enum MembershipFeeVersionPurpose {
 }
 
 model Faculty {
-  id          String              @id @default(uuid()) @db.Uuid
-  name        String              @unique @db.VarChar(150)
-  majors      Major[]
-  clubs       Club[]
-  supervisors SupervisorProfile[]
-  createdAt   DateTime            @default(now()) @db.Timestamptz(6)
-  updatedAt   DateTime            @updatedAt @db.Timestamptz(6)
+  id             String                 @id @default(uuid()) @db.Uuid
+  name           String                 @unique @db.VarChar(150)
+  majors         Major[]
+  clubs          Club[]
+  supervisors    SupervisorProfile[]
+  eligibleEvents EventEligibleFaculty[]
+  createdAt      DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime               @updatedAt @db.Timestamptz(6)
 }
 
 model Major {
-  id                 String              @id @default(uuid()) @db.Uuid
-  name               String              @db.VarChar(150)
-  facultyId          String              @db.Uuid
-  faculty            Faculty             @relation(fields: [facultyId], references: [id], onDelete: Restrict)
+  id                 String               @id @default(uuid()) @db.Uuid
+  name               String               @db.VarChar(150)
+  facultyId          String               @db.Uuid
+  faculty            Faculty              @relation(fields: [facultyId], references: [id], onDelete: Restrict)
   universityStudents UniversityStudent[]
   eligibleClubs      ClubEligibleMajor[]
-  createdAt          DateTime            @default(now()) @db.Timestamptz(6)
-  updatedAt          DateTime            @updatedAt @db.Timestamptz(6)
+  eligibleEvents     EventEligibleMajor[]
+  createdAt          DateTime             @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime             @updatedAt @db.Timestamptz(6)
 
   @@unique([facultyId, name])
 }
@@ -172,6 +174,10 @@ model Account {
   universityStudent            UniversityStudent?         @relation(fields: [universityStudentId], references: [id], onDelete: Restrict)
   profilePhotoUrl              String?                    @db.Text
   eventRegistrations           EventRegistration[]
+  createdEvents                Event[]                    @relation("EventCreatedBy")
+  eventInvitationsSent         EventClub[]                @relation("EventInvitedBy")
+  eventInvitationsAnswered     EventClub[]                @relation("EventRespondedBy")
+  eventReviews                 EventApproval[]            @relation("EventReviewedBy")
   refreshSessions              RefreshSession[]
   passwordResets               PasswordResetToken[]
   supervisorProfile            SupervisorProfile?
@@ -219,6 +225,7 @@ model Club {
   eligibleMajors         ClubEligibleMajor[]
   labels                 ClubLabel[]
   events                 Event[]
+  eventCollaborations    EventClub[]
   membershipSettings     ClubMembershipSettings?
   membershipFeeVersions  ClubMembershipFeeVersion[]
   registrationWindows    ClubRegistrationWindow[]
@@ -271,12 +278,41 @@ enum EventCategory {
   SOCIAL
   VOLUNTEERING
   OTHER
+  COMPETITION
+  TALK
+  PERFORMANCE
 }
 
 enum EventStatus {
   DRAFT
   PUBLISHED
   CANCELLED
+  AWAITING_COLLABORATORS
+  PENDING_APPROVAL
+  REJECTED
+}
+
+enum EventDeliveryMode {
+  IN_PERSON
+  ONLINE
+}
+
+enum EventCollaborationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+enum EventReviewerType {
+  SUPERVISOR
+  DEANSHIP
+}
+
+enum EventApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUPERSEDED
 }
 
 enum EventEligibility {
@@ -301,8 +337,13 @@ enum EventPaymentStatus {
 model Event {
   id String @id @default(uuid()) @db.Uuid
 
+  // Primary organizer
   clubId String @db.Uuid
   club   Club   @relation(fields: [clubId], references: [id], onDelete: Restrict)
+
+  // Authenticated creator; nullable for historical events
+  createdByAccountId String?  @db.Uuid
+  createdByAccount   Account? @relation("EventCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
 
   title       String @db.VarChar(255)
   description String @db.Text
@@ -310,31 +351,59 @@ model Event {
   category EventCategory
   status   EventStatus   @default(DRAFT)
 
-  startDate DateTime  @db.Date
+  // Existing calendar fields retained for compatibility
+  startDate DateTime? @db.Date
   endDate   DateTime? @db.Date
 
   startTime String? @db.VarChar(5)
   endTime   String? @db.VarChar(5)
 
-  location String? @db.VarChar(255)
-  imageUrl String? @db.Text
+  // Exact scheduling for new events
+  startsAt DateTime? @db.Timestamptz(6)
+  endsAt   DateTime? @db.Timestamptz(6)
 
-  sourceUrl            String?          @db.Text
+  // Delivery and presentation
+  deliveryMode EventDeliveryMode?
+  location     String?            @db.VarChar(255)
+  meetingLink  String?            @db.Text
+  imageUrl     String?            @db.Text
+  sourceUrl    String?            @db.Text
+
   // Registration settings
-  registrationOpen     Boolean          @default(false)
-  registrationDeadline DateTime?        @db.Date
-  eligibility          EventEligibility @default(ALL_STUDENTS)
+  registrationOpen       Boolean          @default(false)
+  registrationDeadline   DateTime?        @db.Date
+  registrationDeadlineAt DateTime?        @db.Timestamptz(6)
+  eligibility            EventEligibility @default(ALL_STUDENTS)
 
-  // NULL means unlimited capacity
+  // NULL means unlimited capacity when registration is enabled
   capacity Int?
 
-  // Pricing in the event's currency
+  // Event pricing
   isFree       Boolean @default(true)
   memberFee    Decimal @default(0) @db.Decimal(10, 2)
   nonMemberFee Decimal @default(0) @db.Decimal(10, 2)
   currency     String  @default("ILS") @db.VarChar(3)
 
-  // Student registrations
+  // Future attendance and certificate configuration
+  issuesCertificate Boolean @default(false)
+
+  // Proposal version and approval lifecycle
+  revision      Int       @default(1)
+  approvalRound Int       @default(0)
+  submittedAt   DateTime? @db.Timestamptz(6)
+  publishedAt   DateTime? @db.Timestamptz(6)
+
+  // Historical event provenance
+  legacyHistorical Boolean @default(false)
+  legacyReviewNote String? @db.Text
+
+  // Event relationships
+  collaborators     EventClub[]
+  approvals         EventApproval[]
+  eligibleFaculties EventEligibleFaculty[]
+  eligibleMajors    EventEligibleMajor[]
+
+  // Existing student registrations
   registrations EventRegistration[]
 
   createdAt DateTime @default(now()) @db.Timestamptz(6)
@@ -342,6 +411,103 @@ model Event {
 
   @@index([clubId, startDate])
   @@index([status, startDate])
+  @@index([status, startsAt])
+  @@index([clubId, status])
+}
+
+model EventClub {
+  id String @id @default(uuid()) @db.Uuid
+
+  eventId String @db.Uuid
+  clubId  String @db.Uuid
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  club  Club  @relation(fields: [clubId], references: [id], onDelete: Restrict)
+
+  status EventCollaborationStatus @default(PENDING)
+
+  invitedByAccountId String  @db.Uuid
+  invitedByAccount   Account @relation("EventInvitedBy", fields: [invitedByAccountId], references: [id], onDelete: Restrict)
+
+  respondedByAccountId String?  @db.Uuid
+  respondedByAccount   Account? @relation("EventRespondedBy", fields: [respondedByAccountId], references: [id], onDelete: Restrict)
+
+  respondedAt      DateTime? @db.Timestamptz(6)
+  acceptedRevision Int?
+  responseNote     String?   @db.Text
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([eventId, clubId])
+  @@index([clubId, status])
+}
+
+model EventApproval {
+  id String @id @default(uuid()) @db.Uuid
+
+  eventId String @db.Uuid
+  event   Event  @relation(fields: [eventId], references: [id], onDelete: Restrict)
+
+  round    Int
+  revision Int
+
+  reviewerKey  String
+  reviewerType EventReviewerType
+
+  supervisorId String?            @db.Uuid
+  supervisor   SupervisorProfile? @relation(fields: [supervisorId], references: [id], onDelete: Restrict)
+
+  reviewerAccountId String?  @db.Uuid
+  reviewerAccount   Account? @relation("EventReviewedBy", fields: [reviewerAccountId], references: [id], onDelete: Restrict)
+
+  coveredClubIds   String[] @db.Uuid
+  proposalSnapshot Json
+
+  status EventApprovalStatus @default(PENDING)
+
+  note         String?   @db.Text
+  decidedAt    DateTime? @db.Timestamptz(6)
+  supersededAt DateTime? @db.Timestamptz(6)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([eventId, round, reviewerKey])
+  @@index([reviewerAccountId, status])
+  @@index([eventId, round])
+}
+
+model EventEligibleFaculty {
+  id String @id @default(uuid()) @db.Uuid
+
+  eventId   String @db.Uuid
+  facultyId String @db.Uuid
+
+  event   Event   @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  faculty Faculty @relation(fields: [facultyId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([eventId, facultyId])
+  @@index([facultyId])
+}
+
+model EventEligibleMajor {
+  id String @id @default(uuid()) @db.Uuid
+
+  eventId String @db.Uuid
+  majorId String @db.Uuid
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  major Major @relation(fields: [majorId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([eventId, majorId])
+  @@index([majorId])
 }
 
 model EventRegistration {
@@ -422,7 +588,8 @@ model SupervisorProfile {
   facultyId String  @db.Uuid
   faculty   Faculty @relation(fields: [facultyId], references: [id], onDelete: Restrict)
 
-  clubs Club[]
+  clubs          Club[]
+  eventApprovals EventApproval[]
 
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)

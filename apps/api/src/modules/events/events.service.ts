@@ -4,7 +4,53 @@ import { PrismaService } from '../../shared/prisma/prisma.service';
 @Injectable()
 export class EventsService {
   constructor(private readonly prisma: PrismaService) {}
+private readonly publicEventSelect = {
+  id: true,
+  title: true,
+  description: true,
+  category: true,
+  status: true,
+  clubId: true,
 
+  startDate: true,
+  endDate: true,
+  startTime: true,
+  endTime: true,
+
+  startsAt: true,
+  endsAt: true,
+
+  location: true,
+  deliveryMode: true,
+  imageUrl: true,
+  sourceUrl: true,
+
+  registrationOpen: true,
+  registrationDeadline: true,
+  registrationDeadlineAt: true,
+  eligibility: true,
+  capacity: true,
+
+  isFree: true,
+  memberFee: true,
+  nonMemberFee: true,
+  currency: true,
+
+  issuesCertificate: true,
+  publishedAt: true,
+
+  createdAt: true,
+  updatedAt: true,
+
+  club: {
+    select: {
+      id: true,
+      name: true,
+      logoUrl: true,
+      classification: true,
+    },
+  },
+} as const;
   private archivedClubVisibility(today: Date) {
     return {
       OR: [
@@ -63,16 +109,7 @@ export class EventsService {
 
         ...this.archivedClubVisibility(todayUtc),
       },
-      include: {
-        club: {
-          select: {
-            id: true,
-            name: true,
-            logoUrl: true,
-            classification: true,
-          },
-        },
-      },
+      select: this.publicEventSelect,
       orderBy: {
         startDate: 'desc',
       },
@@ -90,16 +127,7 @@ export class EventsService {
 
         ...this.archivedClubVisibility(todayUtc),
       },
-      include: {
-        club: {
-          select: {
-            id: true,
-            name: true,
-            logoUrl: true,
-            classification: true,
-          },
-        },
-      },
+      select: this.publicEventSelect,
     });
 
     if (!event) {

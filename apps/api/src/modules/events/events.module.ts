@@ -24,6 +24,10 @@ import {
   EventImagesController,
 } from './event-images.controller';
 
+import {
+  EventEligibilityService,
+} from './event-eligibility.service';
+
 @Module({
 imports: [
   AuthModule,
@@ -40,6 +44,7 @@ controllers: [
   providers: [
     EventsService,
     EventManagementService,
+    EventEligibilityService,
   ],
 })
 export class EventsModule {}

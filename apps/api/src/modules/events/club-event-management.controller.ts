@@ -35,8 +35,11 @@ import {
 import {
   EventManagementQueryDto,
 } from './dto/event-management-query.dto';
+import {
+  EventInvitationQueryDto,
+} from './dto/event-invitation-query.dto';
 
-@Controller('clubs/:clubId/events/manage')
+@Controller('clubs/:clubId')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(AccountRole.STUDENT)
 export class ClubEventManagementController {
@@ -45,8 +48,8 @@ export class ClubEventManagementController {
       EventManagementService,
   ) {}
 
-  @Get()
-  findManagedEvents(
+@Get('events/manage')
+findManagedEvents(
     @Param('clubId', ParseUUIDPipe)
     clubId: string,
 
@@ -64,4 +67,23 @@ export class ClubEventManagementController {
       query,
     );
   }
+  @Get('event-invitations')
+findClubInvitations(
+  @Param('clubId', ParseUUIDPipe)
+  clubId: string,
+
+  @Query()
+  query: EventInvitationQueryDto,
+
+  @Req()
+  request: AuthenticatedRequest,
+) {
+  return this.eventManagementService.findClubInvitations(
+    clubId,
+
+    request.user.id,
+
+    query,
+  );
+}
 }

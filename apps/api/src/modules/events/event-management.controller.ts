@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   ParseUUIDPipe,
+  Patch,
   Post,
   Put,
   Query,
@@ -49,6 +50,12 @@ import {
 import {
   EventManagementService,
 } from './event-management.service';
+
+import {
+  InviteEventClubDto,
+  EventRevisionDto,
+  DeclineEventInvitationDto,
+} from './dto/event-collaboration.dto';
 
 @Controller('events')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -127,4 +134,128 @@ export class EventManagementController {
       dto.expectedRevision,
     );
   }
+@Post(':id/clubs')
+inviteClub(
+  @Param('id', ParseUUIDPipe)
+  eventId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+
+  @Body()
+  dto: InviteEventClubDto,
+) {
+  return this.eventManagementService.inviteClub(
+    eventId,
+
+    request.user.id,
+
+    dto,
+  );
+}
+
+@Delete(':id/clubs/:clubId')
+removeCollaboratingClub(
+  @Param('id', ParseUUIDPipe)
+  eventId: string,
+
+  @Param('clubId', ParseUUIDPipe)
+  clubId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+
+  @Query()
+  dto: DeleteEventDto,
+) {
+  return this.eventManagementService.removeCollaboratingClub(
+    eventId,
+
+    clubId,
+
+    request.user.id,
+
+    dto.expectedRevision,
+  );
+}
+@Patch(':id/clubs/:clubId/accept')
+acceptInvitation(
+  @Param('id', ParseUUIDPipe)
+  eventId: string,
+
+  @Param('clubId', ParseUUIDPipe)
+  clubId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+
+  @Body()
+  dto: EventRevisionDto,
+) {
+  return this.eventManagementService.respondToInvitation(
+    eventId,
+
+    clubId,
+
+    request.user.id,
+
+    dto.expectedRevision,
+
+    'ACCEPTED',
+  );
+}
+
+@Patch(':id/clubs/:clubId/decline')
+declineInvitation(
+  @Param('id', ParseUUIDPipe)
+  eventId: string,
+
+  @Param('clubId', ParseUUIDPipe)
+  clubId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+
+  @Body()
+  dto: DeclineEventInvitationDto,
+) {
+  return this.eventManagementService.respondToInvitation(
+    eventId,
+
+    clubId,
+
+    request.user.id,
+
+    dto.expectedRevision,
+
+    'DECLINED',
+
+    dto.note,
+  );
+}
+
+@Get(':id/clubs')
+findEventClubs(
+  @Param('id', ParseUUIDPipe)
+  eventId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+) {
+  return this.eventManagementService
+    .findManagedEvent(
+      eventId,
+
+      request.user.id,
+    )
+    .then(event => ({
+      organizer: event.club,
+
+      collaborators:
+        event.collaborators,
+
+      revision:
+        event.revision,
+    }));
+}
 }

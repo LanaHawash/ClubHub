@@ -3,12 +3,20 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  ForbiddenException,
 } from '@nestjs/common';
-
+import {
+  EventInvitationQueryDto,
+} from './dto/event-invitation-query.dto';
 import {
   EventStatus,
+  EventCollaborationStatus,
   Prisma,
 } from '../../generated/prisma/client';
+
+import {
+  InviteEventClubDto,
+} from './dto/event-collaboration.dto';
 
 import { PrismaService } from '../../shared/prisma/prisma.service';
 
@@ -94,9 +102,32 @@ export class EventManagementService {
       ClubAdminAssignmentsService,
   ) {}
 
-  private formatManagementEvent(
+private formatManagementEvent(
   event: ManagementEventRecord,
+
+  viewingClubId: string = event.clubId,
 ) {
+  const isOrganizer =
+    viewingClubId === event.clubId;
+
+  const ownInvitation =
+    event.collaborators.find(
+      item => item.clubId === viewingClubId,
+    );
+
+  const canRespond =
+    !isOrganizer &&
+
+    !event.legacyHistorical &&
+
+    (
+      event.status === EventStatus.DRAFT ||
+
+      event.status === EventStatus.REJECTED
+    ) &&
+
+    ownInvitation?.status ===
+      EventCollaborationStatus.PENDING;
   const {
     _count,
     eligibleFaculties,
@@ -165,23 +196,67 @@ _count.approvals === 0 &&
         (item) => item.major,
       ),
 
-    collaborators: collaborators.map(
-      (item) => ({
-        clubId: item.clubId,
-        club: item.club,
-        status: item.status,
-        acceptedRevision: item.acceptedRevision,
-      }),
-    ),
+collaborators: collaborators.map(
+  (item) => ({
+    id: item.id,
+
+    clubId: item.clubId,
+
+    club: item.club,
+
+    status: item.status,
+
+    acceptedRevision: item.acceptedRevision,
+
+invitedByAccountId:
+  isOrganizer
+    ? item.invitedByAccountId
+    : null,
+
+respondedByAccountId:
+  isOrganizer ||
+  item.clubId === viewingClubId
+    ? item.respondedByAccountId
+    : null,
+
+respondedAt:
+  isOrganizer ||
+  item.clubId === viewingClubId
+    ? item.respondedAt
+    : null,
+
+responseNote:
+  isOrganizer ||
+  item.clubId === viewingClubId
+    ? item.responseNote
+    : null,
+
+    consentCurrent:
+      item.status ===
+        EventCollaborationStatus.ACCEPTED &&
+
+      item.acceptedRevision ===
+        event.revision,
+  }),
+),
 submissionErrors,
-    permissions: {
-      canEdit: isEditable,
+managementRole:
+  isOrganizer
+    ? 'ORGANIZER'
+    : 'COLLABORATOR',
 
-      canDelete,
+invitationStatus:
+  ownInvitation?.status ?? null,
+permissions: {
+  canEdit:
+    isOrganizer && isEditable,
 
-      canSubmit: false,
+  canDelete:
+    isOrganizer && canDelete,
 
-      canRespond: false,
+  canSubmit: false,
+
+  canRespond,
 
       canUpdateMeetingLink: false,
 
@@ -228,12 +303,10 @@ submissionErrors,
     }
   }
 
-  private async lockManagedEvent(
+private async lockEvent(
   tx: Prisma.TransactionClient,
 
   eventId: string,
-
-  accountId: string,
 ) {
   const locked = await tx.$queryRaw<
     { id: string }[]
@@ -264,9 +337,27 @@ submissionErrors,
     );
   }
 
+  return event;
+}
+
+private async lockManagedEvent(
+  tx: Prisma.TransactionClient,
+
+  eventId: string,
+
+  accountId: string,
+) {
+  const event = await this.lockEvent(
+    tx,
+
+    eventId,
+  );
+
   await this.clubAdminAssignments.assertCanManageClub(
     event.clubId,
+
     accountId,
+
     tx,
   );
 
@@ -375,7 +466,84 @@ private hasContentChanged(
     majorsChanged
   );
 }
+private assertCanChangeCollaborators(
+  event: ManagementEventRecord,
+): void {
+  if (
+    event.legacyHistorical ||
 
+    (
+      event.status !== EventStatus.DRAFT &&
+
+      event.status !== EventStatus.REJECTED
+    )
+  ) {
+    throw new ConflictException({
+      code: 'EVENT_NOT_EDITABLE',
+
+      message:
+        'Collaborating clubs cannot be changed in the current event state.',
+    });
+  }
+}
+private async invalidateCollaborationConsent(
+  tx: Prisma.TransactionClient,
+
+  eventId: string,
+): Promise<void> {
+  await tx.eventClub.updateMany({
+    where: {
+      eventId,
+
+      status: EventCollaborationStatus.ACCEPTED,
+    },
+
+    data: {
+      status: EventCollaborationStatus.PENDING,
+
+      acceptedRevision: null,
+
+      respondedByAccountId: null,
+
+      respondedAt: null,
+
+      responseNote: null,
+    },
+  });
+}
+private async reviseAfterCollaborationChange(
+  tx: Prisma.TransactionClient,
+
+  eventId: string,
+) {
+  await this.invalidateCollaborationConsent(
+    tx,
+
+    eventId,
+  );
+
+  const updated = await tx.event.update({
+    where: {
+      id: eventId,
+    },
+
+    data: {
+      revision: {
+        increment: 1,
+      },
+
+      status: EventStatus.DRAFT,
+
+      submittedAt: null,
+    },
+
+    include: managementEventInclude,
+  });
+
+  return this.formatManagementEvent(
+    updated,
+  );
+}
   async createDraft(
     accountId: string,
 
@@ -454,10 +622,22 @@ private hasContentChanged(
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
 
-    const where: Prisma.EventWhereInput = {
+const where: Prisma.EventWhereInput = {
+  OR: [
+    {
       clubId,
+    },
 
-      ...(query.status
+    {
+      collaborators: {
+        some: {
+          clubId,
+        },
+      },
+    },
+  ],
+
+  ...(query.status
         ? {
             status: query.status,
           }
@@ -490,7 +670,11 @@ private hasContentChanged(
     return {
       items: events.map(
         (event) =>
-          this.formatManagementEvent(event),
+          this.formatManagementEvent(
+  event,
+
+  clubId,
+),
       ),
 
       total,
@@ -499,41 +683,22 @@ private hasContentChanged(
     };
   });
 }
+
 async findManagedEvent(
   eventId: string,
 
   accountId: string,
 ) {
   return this.prisma.$transaction(async (tx) => {
-    const ownership = await tx.event.findUnique({
-      where: {
-        id: eventId,
-      },
+    const event =
+      await tx.event.findUnique({
+        where: {
+          id: eventId,
+        },
 
-      select: {
-        clubId: true,
-      },
-    });
-
-    if (!ownership) {
-      throw new NotFoundException(
-        'Event not found.',
-      );
-    }
-
-    await this.clubAdminAssignments.assertCanManageClub(
-      ownership.clubId,
-      accountId,
-      tx,
-    );
-
-    const event = await tx.event.findUnique({
-      where: {
-        id: eventId,
-      },
-
-      include: managementEventInclude,
-    });
+        include:
+          managementEventInclude,
+      });
 
     if (!event) {
       throw new NotFoundException(
@@ -541,7 +706,41 @@ async findManagedEvent(
       );
     }
 
-    return this.formatManagementEvent(event);
+    const allowedClubIds = [
+      event.clubId,
+
+      ...event.collaborators.map(
+        item => item.clubId,
+      ),
+    ];
+
+    for (const clubId of allowedClubIds) {
+      try {
+        await this.clubAdminAssignments.assertCanManageClub(
+          clubId,
+
+          accountId,
+
+          tx,
+        );
+
+        return this.formatManagementEvent(
+          event,
+
+          clubId,
+        );
+      } catch (error) {
+        if (
+          !(error instanceof ForbiddenException)
+        ) {
+          throw error;
+        }
+      }
+    }
+
+    throw new ForbiddenException(
+      'You do not have management access to this event.',
+    );
   });
 }
 
@@ -600,13 +799,19 @@ async saveEvent(
       dto.eligibleMajorIds,
     );
 
-    if (!changed) {
-      return this.formatManagementEvent(
-        event,
-      );
-    }
+if (!changed) {
+  return this.formatManagementEvent(
+    event,
+  );
+}
 
-    const updated = await tx.event.update({
+await this.invalidateCollaborationConsent(
+  tx,
+
+  eventId,
+);
+
+const updated = await tx.event.update({
       where: {
         id: eventId,
       },
@@ -719,6 +924,430 @@ async deleteDraft(
         id: eventId,
       },
     });
+  });
+}
+
+async inviteClub(
+  eventId: string,
+
+  accountId: string,
+
+  dto: InviteEventClubDto,
+) {
+  return this.prisma.$transaction(async (tx) => {
+    const event = await this.lockManagedEvent(
+      tx,
+
+      eventId,
+
+      accountId,
+    );
+
+    this.assertExpectedRevision(
+      event,
+
+      dto.expectedRevision,
+    );
+
+    this.assertCanChangeCollaborators(
+      event,
+    );
+
+    if (dto.clubId === event.clubId) {
+      throw new BadRequestException(
+        'The organizer cannot invite itself as a collaborating club.',
+      );
+    }
+
+    const targetClub = await tx.club.findUnique({
+      where: {
+        id: dto.clubId,
+      },
+
+      select: {
+        id: true,
+
+        status: true,
+      },
+    });
+
+    if (!targetClub) {
+      throw new NotFoundException(
+        'Collaborating club not found.',
+      );
+    }
+
+    if (targetClub.status !== 'ACTIVE') {
+      throw new BadRequestException(
+        'Only active clubs can be invited to collaborate.',
+      );
+    }
+
+    const existing = await tx.eventClub.findUnique({
+      where: {
+        eventId_clubId: {
+          eventId,
+
+          clubId: dto.clubId,
+        },
+      },
+    });
+
+    if (existing) {
+      if (
+        existing.status !==
+        EventCollaborationStatus.DECLINED
+      ) {
+        throw new ConflictException({
+          code: 'COLLABORATION_ALREADY_EXISTS',
+
+          message:
+            'This club already has a collaboration invitation.',
+        });
+      }
+
+      // Explicitly reinvite a previously declined club.
+      await tx.eventClub.update({
+        where: {
+          id: existing.id,
+        },
+
+        data: {
+          status:
+            EventCollaborationStatus.PENDING,
+
+          invitedByAccountId: accountId,
+
+          respondedByAccountId: null,
+
+          respondedAt: null,
+
+          acceptedRevision: null,
+
+          responseNote: null,
+        },
+      });
+    } else {
+      await tx.eventClub.create({
+        data: {
+          eventId,
+
+          clubId: dto.clubId,
+
+          invitedByAccountId: accountId,
+
+          status:
+            EventCollaborationStatus.PENDING,
+        },
+      });
+    }
+
+    return this.reviseAfterCollaborationChange(
+      tx,
+
+      eventId,
+    );
+  });
+}
+async removeCollaboratingClub(
+  eventId: string,
+
+  clubId: string,
+
+  accountId: string,
+
+  expectedRevision: number,
+) {
+  return this.prisma.$transaction(async (tx) => {
+    const event = await this.lockManagedEvent(
+      tx,
+
+      eventId,
+
+      accountId,
+    );
+
+    this.assertExpectedRevision(
+      event,
+
+      expectedRevision,
+    );
+
+    this.assertCanChangeCollaborators(
+      event,
+    );
+
+    if (clubId === event.clubId) {
+      throw new BadRequestException(
+        'The primary organizer cannot be removed.',
+      );
+    }
+
+    const invitation =
+      await tx.eventClub.findUnique({
+        where: {
+          eventId_clubId: {
+            eventId,
+
+            clubId,
+          },
+        },
+      });
+
+    if (!invitation) {
+      throw new NotFoundException(
+        'Collaboration invitation not found.',
+      );
+    }
+
+    await tx.eventClub.delete({
+      where: {
+        id: invitation.id,
+      },
+    });
+
+    return this.reviseAfterCollaborationChange(
+      tx,
+
+      eventId,
+    );
+  });
+}
+async respondToInvitation(
+  eventId: string,
+
+  clubId: string,
+
+  accountId: string,
+
+  expectedRevision: number,
+
+  decision: 'ACCEPTED' | 'DECLINED',
+
+  note?: string | null,
+) {
+  return this.prisma.$transaction(async (tx) => {
+    const event = await this.lockEvent(
+      tx,
+
+      eventId,
+    );
+
+    await this.clubAdminAssignments.assertCanManageClub(
+      clubId,
+
+      accountId,
+
+      tx,
+    );
+
+    const invitation =
+      await tx.eventClub.findUnique({
+        where: {
+          eventId_clubId: {
+            eventId,
+
+            clubId,
+          },
+        },
+      });
+
+    if (!invitation) {
+      throw new NotFoundException(
+        'Collaboration invitation not found.',
+      );
+    }
+
+    this.assertExpectedRevision(
+      event,
+
+      expectedRevision,
+    );
+
+    this.assertCanChangeCollaborators(
+      event,
+    );
+
+    const normalizedNote =
+      decision === 'DECLINED'
+        ? note?.trim() || null
+        : null;
+
+    // Repeating the same decision must not
+    // overwrite the original actor or timestamp.
+
+    if (
+      invitation.status === decision &&
+
+      (
+        decision === 'DECLINED' ||
+
+        invitation.acceptedRevision ===
+          event.revision
+      )
+    ) {
+      return this.formatManagementEvent(
+        event,
+
+        clubId,
+      );
+    }
+
+    if (
+      invitation.status !==
+      EventCollaborationStatus.PENDING
+    ) {
+      throw new ConflictException({
+        code: 'ALREADY_DECIDED',
+
+        message:
+          'This invitation has already been answered.',
+      });
+    }
+
+    await tx.eventClub.update({
+      where: {
+        id: invitation.id,
+      },
+
+      data: {
+        status: decision,
+
+        respondedByAccountId:
+          accountId,
+
+        respondedAt: new Date(),
+
+        acceptedRevision:
+          decision === 'ACCEPTED'
+            ? event.revision
+            : null,
+
+        responseNote:
+          normalizedNote,
+      },
+    });
+
+    const updated =
+      await tx.event.findUniqueOrThrow({
+        where: {
+          id: eventId,
+        },
+
+        include:
+          managementEventInclude,
+      });
+
+    return this.formatManagementEvent(
+      updated,
+
+      clubId,
+    );
+  });
+}
+async findClubInvitations(
+  clubId: string,
+
+  accountId: string,
+
+  query: EventInvitationQueryDto,
+) {
+  return this.prisma.$transaction(async (tx) => {
+    await this.clubAdminAssignments.assertCanManageClub(
+      clubId,
+
+      accountId,
+
+      tx,
+    );
+
+    const page = query.page ?? 1;
+
+    const limit = query.limit ?? 20;
+
+    const where: Prisma.EventClubWhereInput = {
+      clubId,
+
+      ...(query.status
+        ? {
+            status: query.status,
+          }
+        : {}),
+    };
+
+    const total =
+      await tx.eventClub.count({
+        where,
+      });
+
+    const invitations =
+      await tx.eventClub.findMany({
+        where,
+
+        include: {
+          event: {
+            include:
+              managementEventInclude,
+          },
+        },
+
+        orderBy: [
+          {
+            updatedAt: 'desc',
+          },
+
+          {
+            id: 'asc',
+          },
+        ],
+
+        skip:
+          (page - 1) * limit,
+
+        take: limit,
+      });
+
+    return {
+      items: invitations.map(
+        invitation => ({
+          id: invitation.id,
+
+          clubId:
+            invitation.clubId,
+
+          status:
+            invitation.status,
+
+          acceptedRevision:
+            invitation.acceptedRevision,
+
+          respondedAt:
+            invitation.respondedAt,
+
+          responseNote:
+            invitation.responseNote,
+
+          createdAt:
+            invitation.createdAt,
+
+          updatedAt:
+            invitation.updatedAt,
+
+          event:
+            this.formatManagementEvent(
+              invitation.event,
+
+              clubId,
+            ),
+        }),
+      ),
+
+      total,
+
+      page,
+
+      limit,
+    };
   });
 }
 }

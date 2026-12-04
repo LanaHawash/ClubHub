@@ -11,6 +11,7 @@ import {
 import {
   EventStatus,
   EventCollaborationStatus,
+  EventApprovalStatus,
   Prisma,
 } from '../../generated/prisma/client';
 
@@ -34,7 +35,21 @@ import { SaveEventDto } from './dto/save-event.dto';
 
 import {
   getEventSubmissionErrors,
+  assertEventReadyForSubmission,
 } from './event-submission-validation';
+
+import {
+  resolveRequiredEventReviewers,
+  eventReviewersMatch,
+} from './event-reviewers';
+
+import {
+  createEventProposalSnapshot,
+} from './event-proposal-snapshot';
+import {
+  createEventApprovalRound,
+  supersedeEventApprovalRound,
+} from './event-approval-round';
 
 const managementEventInclude = {
   club: {
@@ -80,6 +95,52 @@ const managementEventInclude = {
     },
   },
 
+  approvals: {
+  orderBy: [
+    {
+      round: 'desc',
+    },
+
+    {
+      reviewerKey: 'asc',
+    },
+  ],
+
+  select: {
+    id: true,
+
+    round: true,
+
+    revision: true,
+
+    reviewerKey: true,
+
+    reviewerType: true,
+
+    supervisorId: true,
+
+    reviewerAccountId: true,
+
+    coveredClubIds: true,
+
+    status: true,
+
+    note: true,
+
+    decidedAt: true,
+
+    supersededAt: true,
+
+    supervisor: {
+      select: {
+        id: true,
+
+        fullName: true,
+      },
+    },
+  },
+},
+
   _count: {
     select: {
       approvals: true,
@@ -101,6 +162,39 @@ export class EventManagementService {
     private readonly clubAdminAssignments:
       ClubAdminAssignmentsService,
   ) {}
+private isEditableProposal(
+  event: ManagementEventRecord,
+): boolean {
+  return (
+    !event.legacyHistorical &&
+
+    (
+      event.status === EventStatus.DRAFT ||
+
+      event.status === EventStatus.REJECTED ||
+
+      event.status === EventStatus.PENDING_APPROVAL ||
+
+      event.status ===
+        EventStatus.AWAITING_COLLABORATORS
+    )
+  );
+}
+
+private hasSubmissionIntent(
+  event: ManagementEventRecord,
+): boolean {
+  return (
+    event.submittedAt !== null &&
+
+    (
+      event.status === EventStatus.PENDING_APPROVAL ||
+
+      event.status ===
+        EventStatus.AWAITING_COLLABORATORS
+    )
+  );
+}
 
 private formatManagementEvent(
   event: ManagementEventRecord,
@@ -115,29 +209,33 @@ private formatManagementEvent(
       item => item.clubId === viewingClubId,
     );
 
-  const canRespond =
-    !isOrganizer &&
+const canRespond =
+  !isOrganizer &&
 
-    !event.legacyHistorical &&
+  !event.legacyHistorical &&
 
-    (
-      event.status === EventStatus.DRAFT ||
+  (
+    event.status === EventStatus.DRAFT ||
 
-      event.status === EventStatus.REJECTED
-    ) &&
+    event.status === EventStatus.REJECTED ||
 
-    ownInvitation?.status ===
-      EventCollaborationStatus.PENDING;
-  const {
-    _count,
-    eligibleFaculties,
-    eligibleMajors,
-    collaborators,
-    ...content
-  } = event;
+    event.status ===
+      EventStatus.AWAITING_COLLABORATORS
+  ) &&
+
+  ownInvitation?.status ===
+    EventCollaborationStatus.PENDING;
+const {
+  _count,
+  eligibleFaculties,
+  eligibleMajors,
+  collaborators,
+  approvals,
+  ...content
+} = event;
 
 const isEditable =
-  !event.legacyHistorical &&
+  this.isEditableProposal(event);
 
   (
     event.status === EventStatus.DRAFT ||
@@ -168,6 +266,31 @@ _count.approvals === 0 &&
         (item) => item.majorId,
       ),
   });
+const currentApprovals =
+  approvals.filter(
+    approval =>
+      approval.round ===
+        event.approvalRound &&
+
+      approval.revision ===
+        event.revision &&
+
+      (
+        event.status === EventStatus.REJECTED ||
+
+        approval.supersededAt === null
+      ),
+  );
+
+const collaborationConsentComplete =
+  collaborators.every(
+    item =>
+      item.status ===
+        EventCollaborationStatus.ACCEPTED &&
+
+      item.acceptedRevision ===
+        event.revision,
+  );
 
   return {
     ...content,
@@ -247,6 +370,45 @@ managementRole:
 
 invitationStatus:
   ownInvitation?.status ?? null,
+
+  approvalSummary: {
+  round: event.approvalRound,
+
+  required:
+    currentApprovals.length,
+
+  approved:
+    currentApprovals.filter(
+      item => item.status === 'APPROVED',
+    ).length,
+
+  pending:
+    currentApprovals.filter(
+      item => item.status === 'PENDING',
+    ).length,
+
+  rejected:
+    currentApprovals.filter(
+      item => item.status === 'REJECTED',
+    ).length,
+},
+
+currentApprovals:
+  currentApprovals.map(
+    approval => ({
+      ...approval,
+
+      note:
+        isOrganizer
+          ? approval.note
+          : null,
+
+      reviewerAccountId:
+        isOrganizer
+          ? approval.reviewerAccountId
+          : null,
+    }),
+  ),
 permissions: {
   canEdit:
     isOrganizer && isEditable,
@@ -254,7 +416,23 @@ permissions: {
   canDelete:
     isOrganizer && canDelete,
 
-  canSubmit: false,
+canSubmit:
+  isOrganizer &&
+
+  !event.legacyHistorical &&
+
+  (
+    event.status === EventStatus.DRAFT ||
+
+    event.status === EventStatus.REJECTED ||
+
+    event.status ===
+      EventStatus.AWAITING_COLLABORATORS
+  ) &&
+
+  submissionErrors.length === 0 &&
+
+  collaborationConsentComplete,
 
   canRespond,
 
@@ -466,18 +644,11 @@ private hasContentChanged(
     majorsChanged
   );
 }
+
 private assertCanChangeCollaborators(
   event: ManagementEventRecord,
 ): void {
-  if (
-    event.legacyHistorical ||
-
-    (
-      event.status !== EventStatus.DRAFT &&
-
-      event.status !== EventStatus.REJECTED
-    )
-  ) {
+  if (!this.isEditableProposal(event)) {
     throw new ConflictException({
       code: 'EVENT_NOT_EDITABLE',
 
@@ -486,6 +657,7 @@ private assertCanChangeCollaborators(
     });
   }
 }
+
 private async invalidateCollaborationConsent(
   tx: Prisma.TransactionClient,
 
@@ -511,39 +683,262 @@ private async invalidateCollaborationConsent(
     },
   });
 }
+
 private async reviseAfterCollaborationChange(
   tx: Prisma.TransactionClient,
 
-  eventId: string,
+  event: ManagementEventRecord,
 ) {
+  const retainSubmissionIntent =
+    this.hasSubmissionIntent(event);
+
+  if (
+    retainSubmissionIntent &&
+
+    event.approvalRound > 0
+  ) {
+    await supersedeEventApprovalRound(
+      tx,
+
+      event.id,
+
+      event.approvalRound,
+    );
+  }
+
   await this.invalidateCollaborationConsent(
     tx,
 
-    eventId,
+    event.id,
   );
 
-  const updated = await tx.event.update({
+  const updated =
+    await tx.event.update({
+      where: {
+        id: event.id,
+      },
+
+      data: {
+        revision: {
+          increment: 1,
+        },
+
+        status:
+          retainSubmissionIntent
+            ? EventStatus.AWAITING_COLLABORATORS
+            : EventStatus.DRAFT,
+
+        submittedAt:
+          retainSubmissionIntent
+            ? event.submittedAt
+            : null,
+      },
+
+      include:
+        managementEventInclude,
+    });
+
+  const resumed =
+    await this.resumeSubmittedProposal(
+      tx,
+
+      updated,
+    );
+
+  return this.formatManagementEvent(
+    resumed,
+  );
+}
+
+private assertCurrentCollaborationConsent(
+  event: ManagementEventRecord,
+): void {
+  const declined =
+    event.collaborators.filter(
+      item =>
+        item.status ===
+          EventCollaborationStatus.DECLINED,
+    );
+
+  if (declined.length > 0) {
+    throw new ConflictException({
+      code: 'COLLABORATION_DECLINED',
+
+      message:
+        'Declined collaborations must be removed or reinvited before submission.',
+
+      clubIds:
+        declined.map(item => item.clubId),
+    });
+  }
+
+  const missingConsent =
+    event.collaborators.filter(
+      item =>
+        item.status !==
+          EventCollaborationStatus.ACCEPTED ||
+
+        item.acceptedRevision !==
+          event.revision,
+    );
+
+  if (missingConsent.length > 0) {
+    throw new ConflictException({
+      code: 'COLLABORATION_PENDING',
+
+      message:
+        'All collaborating clubs must accept the current proposal before submission.',
+
+      clubIds:
+        missingConsent.map(
+          item => item.clubId,
+        ),
+    });
+  }
+}
+private async openApprovalRound(
+  tx: Prisma.TransactionClient,
+
+  event: ManagementEventRecord,
+) {
+  this.assertCurrentCollaborationConsent(
+    event,
+  );
+
+  const participatingClubIds = [
+    event.clubId,
+
+    ...event.collaborators.map(
+      item => item.clubId,
+    ),
+  ];
+
+  const reviewers =
+    await resolveRequiredEventReviewers(
+      tx,
+
+      participatingClubIds,
+    );
+
+  // Validate after acquiring club locks
+  // so waiting for a lock cannot bypass
+  // the registration deadline.
+
+  const now = new Date();
+
+  assertEventReadyForSubmission(
+    {
+      ...event,
+
+      eligibleFacultyIds:
+        event.eligibleFaculties.map(
+          item => item.facultyId,
+        ),
+
+      eligibleMajorIds:
+        event.eligibleMajors.map(
+          item => item.majorId,
+        ),
+    },
+
+    now,
+  );
+
+  const nextRound =
+    event.approvalRound + 1;
+
+  const snapshot =
+    createEventProposalSnapshot(
+      event,
+    );
+
+await createEventApprovalRound(
+  tx,
+
+  event.id,
+
+  event.revision,
+
+  nextRound,
+
+  reviewers,
+
+  snapshot,
+);
+
+  return tx.event.update({
     where: {
-      id: eventId,
+      id: event.id,
     },
 
     data: {
-      revision: {
-        increment: 1,
-      },
+      status:
+        EventStatus.PENDING_APPROVAL,
 
-      status: EventStatus.DRAFT,
+      approvalRound:
+        nextRound,
 
-      submittedAt: null,
+      submittedAt:
+        event.submittedAt ?? now,
     },
 
-    include: managementEventInclude,
+    include:
+      managementEventInclude,
   });
-
-  return this.formatManagementEvent(
-    updated,
-  );
 }
+private async resumeSubmittedProposal(
+  tx: Prisma.TransactionClient,
+
+  event: ManagementEventRecord,
+) {
+  if (
+    event.status !==
+      EventStatus.AWAITING_COLLABORATORS ||
+
+    event.submittedAt === null
+  ) {
+    return event;
+  }
+
+  const consentComplete =
+    event.collaborators.every(
+      item =>
+        item.status ===
+          EventCollaborationStatus.ACCEPTED &&
+
+        item.acceptedRevision ===
+          event.revision,
+    );
+
+  if (!consentComplete) {
+    return event;
+  }
+
+  try {
+    return await this.openApprovalRound(
+      tx,
+
+      event,
+    );
+  } catch (error) {
+    if (
+      error instanceof BadRequestException ||
+
+      error instanceof ConflictException
+    ) {
+      // Retain submission intent and the
+      // successful collaboration responses.
+      //
+      // The organizer must resolve the blocker
+      // before staff approval can resume.
+
+      return event;
+    }
+
+    throw error;
+  }
+}
+
   async createDraft(
     accountId: string,
 
@@ -763,15 +1158,7 @@ async saveEvent(
       dto.expectedRevision,
     );
 
-    if (
-      event.legacyHistorical ||
-
-      (
-        event.status !== EventStatus.DRAFT &&
-
-        event.status !== EventStatus.REJECTED
-      )
-    ) {
+if (!this.isEditableProposal(event)) {
       throw new ConflictException({
         code: 'EVENT_NOT_EDITABLE',
 
@@ -805,6 +1192,23 @@ if (!changed) {
   );
 }
 
+const retainSubmissionIntent =
+  this.hasSubmissionIntent(event);
+
+if (
+  retainSubmissionIntent &&
+
+  event.approvalRound > 0
+) {
+  await supersedeEventApprovalRound(
+    tx,
+
+    eventId,
+
+    event.approvalRound,
+  );
+}
+
 await this.invalidateCollaborationConsent(
   tx,
 
@@ -823,9 +1227,15 @@ const updated = await tx.event.update({
           increment: 1,
         },
 
-        status: EventStatus.DRAFT,
+ status:
+  retainSubmissionIntent
+    ? EventStatus.AWAITING_COLLABORATORS
+    : EventStatus.DRAFT,
 
-        submittedAt: null,
+submittedAt:
+  retainSubmissionIntent
+    ? event.submittedAt
+    : null,
 
         eligibleFaculties: {
           deleteMany: {},
@@ -853,9 +1263,16 @@ const updated = await tx.event.update({
       include: managementEventInclude,
     });
 
-    return this.formatManagementEvent(
-      updated,
-    );
+const resumed =
+  await this.resumeSubmittedProposal(
+    tx,
+
+    updated,
+  );
+
+return this.formatManagementEvent(
+  resumed,
+);
   });
 }
 async deleteDraft(
@@ -1042,11 +1459,11 @@ async inviteClub(
       });
     }
 
-    return this.reviseAfterCollaborationChange(
-      tx,
+return this.reviseAfterCollaborationChange(
+  tx,
 
-      eventId,
-    );
+  event,
+);
   });
 }
 async removeCollaboratingClub(
@@ -1109,7 +1526,7 @@ async removeCollaboratingClub(
     return this.reviseAfterCollaborationChange(
       tx,
 
-      eventId,
+      event,
     );
   });
 }
@@ -1164,9 +1581,7 @@ async respondToInvitation(
       expectedRevision,
     );
 
-    this.assertCanChangeCollaborators(
-      event,
-    );
+
 
     const normalizedNote =
       decision === 'DECLINED'
@@ -1192,6 +1607,25 @@ async respondToInvitation(
         clubId,
       );
     }
+    if (
+  event.legacyHistorical ||
+
+  (
+    event.status !== EventStatus.DRAFT &&
+
+    event.status !== EventStatus.REJECTED &&
+
+    event.status !==
+      EventStatus.AWAITING_COLLABORATORS
+  )
+) {
+  throw new ConflictException({
+    code: 'INVITATION_NOT_RESPONDABLE',
+
+    message:
+      'This collaboration invitation cannot currently be answered.',
+  });
+}
 
     if (
       invitation.status !==
@@ -1238,11 +1672,18 @@ async respondToInvitation(
           managementEventInclude,
       });
 
-    return this.formatManagementEvent(
-      updated,
+const resumed =
+  await this.resumeSubmittedProposal(
+    tx,
 
-      clubId,
-    );
+    updated,
+  );
+
+return this.formatManagementEvent(
+  resumed,
+
+  clubId,
+);
   });
 }
 async findClubInvitations(
@@ -1348,6 +1789,193 @@ async findClubInvitations(
 
       limit,
     };
+  });
+}
+
+private async refreshPendingApprovalRound(
+  tx: Prisma.TransactionClient,
+
+  event: ManagementEventRecord,
+) {
+  try {
+    this.assertCurrentCollaborationConsent(
+      event,
+    );
+
+    const reviewers =
+      await resolveRequiredEventReviewers(
+        tx,
+
+        [
+          event.clubId,
+
+          ...event.collaborators.map(
+            item => item.clubId,
+          ),
+        ],
+      );
+
+    const current =
+      event.approvals.filter(
+        item =>
+          item.round ===
+            event.approvalRound &&
+
+          item.revision ===
+            event.revision &&
+
+          item.supersededAt === null,
+      );
+
+    if (
+      eventReviewersMatch(
+        reviewers,
+
+        current,
+      )
+    ) {
+      return this.formatManagementEvent(
+        event,
+      );
+    }
+
+    await supersedeEventApprovalRound(
+      tx,
+
+      event.id,
+
+      event.approvalRound,
+    );
+
+    const updated =
+      await tx.event.update({
+        where: {
+          id: event.id,
+        },
+
+        data: {
+          status:
+            EventStatus.AWAITING_COLLABORATORS,
+        },
+
+        include:
+          managementEventInclude,
+      });
+
+    const resumed =
+      await this.resumeSubmittedProposal(
+        tx,
+
+        updated,
+      );
+
+    return this.formatManagementEvent(
+      resumed,
+    );
+  } catch (error) {
+    if (
+      !(error instanceof ConflictException) &&
+
+      !(error instanceof BadRequestException)
+    ) {
+      throw error;
+    }
+
+    await supersedeEventApprovalRound(
+      tx,
+
+      event.id,
+
+      event.approvalRound,
+    );
+
+    const blocked =
+      await tx.event.update({
+        where: {
+          id: event.id,
+        },
+
+        data: {
+          status:
+            EventStatus.AWAITING_COLLABORATORS,
+        },
+
+        include:
+          managementEventInclude,
+      });
+
+    return this.formatManagementEvent(
+      blocked,
+    );
+  }
+}
+
+async submitEvent(
+  eventId: string,
+
+  accountId: string,
+
+  expectedRevision: number,
+) {
+  return this.prisma.$transaction(async (tx) => {
+    const event =
+      await this.lockManagedEvent(
+        tx,
+
+        eventId,
+
+        accountId,
+      );
+
+    this.assertExpectedRevision(
+      event,
+
+      expectedRevision,
+    );
+
+    if (
+  !event.legacyHistorical &&
+
+  event.status ===
+    EventStatus.PENDING_APPROVAL
+) {
+  return this.refreshPendingApprovalRound(
+    tx,
+
+    event,
+  );
+}
+
+    if (
+      event.legacyHistorical ||
+
+      (
+event.status !== EventStatus.DRAFT &&
+
+event.status !== EventStatus.REJECTED &&
+
+event.status !==
+  EventStatus.AWAITING_COLLABORATORS
+      )
+    ) {
+      throw new ConflictException({
+        code: 'EVENT_NOT_SUBMITTABLE',
+
+        message:
+          'This event cannot be submitted in its current state.',
+      });
+    }
+
+    const updated =
+      await this.openApprovalRound(
+        tx,
+
+        event,
+      );
+
+    return this.formatManagementEvent(
+      updated,
+    );
   });
 }
 }

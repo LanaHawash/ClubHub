@@ -28,6 +28,22 @@ import {
   EventEligibilityService,
 } from './event-eligibility.service';
 
+import {
+  EventApprovalService,
+} from './event-approval.service';
+
+import {
+  EventApprovalController,
+} from './event-approval.controller';
+
+import {
+  EventApprovalReadService,
+} from './event-approval-read.service';
+
+import {
+  EventApprovalReadController,
+} from './event-approval-read.controller';
+
 @Module({
 imports: [
   AuthModule,
@@ -39,12 +55,16 @@ controllers: [
   EventManagementController,
   ClubEventManagementController,
   EventImagesController,
+  EventApprovalController,
+  EventApprovalReadController,
 ],
 
   providers: [
     EventsService,
     EventManagementService,
     EventEligibilityService,
+    EventApprovalService,
+    EventApprovalReadService,
   ],
 })
 export class EventsModule {}

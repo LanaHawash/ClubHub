@@ -258,4 +258,23 @@ findEventClubs(
         event.revision,
     }));
 }
+@Patch(':id/submit')
+submitEvent(
+  @Param('id', ParseUUIDPipe)
+  eventId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+
+  @Body()
+  dto: EventRevisionDto,
+) {
+  return this.eventManagementService.submitEvent(
+    eventId,
+
+    request.user.id,
+
+    dto.expectedRevision,
+  );
+}
 }

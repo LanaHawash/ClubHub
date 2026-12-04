@@ -5649,5 +5649,2105 @@ describe('Approval workflow hardening', () => {
     ).toBe(2);
   });
 });
+describe('Sprint 8E - Public event visibility', () => {
+  async function publishedFixture() {
+    const f = await submittedFixture();
+
+    await f.approvals.decide(
+      f.event.id,
+
+      f.reviewer.account.id,
+
+      f.decisionDto,
+
+      'APPROVED',
+    );
+
+    await f.approvals.decide(
+      f.event.id,
+
+      f.admin.deanship.id,
+
+      f.decisionDto,
+
+      'APPROVED',
+    );
+
+    return f;
+  }
+
+  it('returns derived registration state and canonical prices for published events', async () => {
+    const f =
+      await publishedFixture();
+
+    const result =
+      await publicService.findOne(
+        f.event.id,
+      );
+
+    expect(result)
+      .toMatchObject({
+        id: f.event.id,
+
+        status: 'PUBLISHED',
+
+        period: 'upcoming',
+
+        registrationState: 'OPEN',
+
+        memberFee: '10.00',
+
+        nonMemberFee: '20.00',
+
+        seatsLeft: null,
+      });
+  });
+
+  it('excludes private workflow information from public responses', async () => {
+    const f =
+      await publishedFixture();
+
+    const result =
+      await publicService.findOne(
+        f.event.id,
+      );
+
+    for (const property of [
+      'meetingLink',
+
+      'revision',
+
+      'approvalRound',
+
+      'approvals',
+
+      'createdByAccountId',
+
+      'legacyReviewNote',
+
+      'legacyHistorical',
+    ]) {
+      expect(result)
+        .not.toHaveProperty(
+          property,
+        );
+    }
+  });
+
+  it('hides upcoming events when the organizer archives', async () => {
+    const f =
+      await publishedFixture();
+
+    await prisma.club.update({
+      where: {
+        id: f.club.id,
+      },
+
+      data: {
+        status: 'ARCHIVED',
+      },
+    });
+
+    await expect(
+      publicService.findOne(
+        f.event.id,
+      ),
+    ).rejects.toThrow(
+      NotFoundException,
+    );
+
+    const result =
+      await publicService.findAll({
+        clubId: f.club.id,
+      });
+
+    expect(result)
+      .toEqual([]);
+  });
+
+  it('retains historical published events after organizer archival', async () => {
+    const f =
+      await publishedFixture();
+
+    const historical =
+      new Date(
+        Date.now() - 2 * DAY_MS,
+      );
+
+    await prisma.event.update({
+      where: {
+        id: f.event.id,
+      },
+
+      data: {
+        startsAt: historical,
+
+        startDate: historical,
+
+        endsAt: historical,
+
+        endDate: historical,
+      },
+    });
+
+    await prisma.club.update({
+      where: {
+        id: f.club.id,
+      },
+
+      data: {
+        status: 'ARCHIVED',
+      },
+    });
+
+    const result =
+      await publicService.findOne(
+        f.event.id,
+      );
+
+    expect(result.period)
+      .toBe('past');
+
+    expect(result.registrationState)
+      .toBe('CLOSED');
+  });
+
+  it('returns accepted collaborating clubs and hides upcoming events when a collaborator archives', async () => {
+    const f = await fixture();
+
+    const target =
+      await createClub();
+
+    const targetAdmin =
+      await createAdmin(target.id);
+
+    const reviewer =
+      await createSupervisor([
+        f.club.id,
+
+        target.id,
+      ]);
+
+    await service.inviteClub(
+      f.event.id,
+
+      f.admin.account.id,
+
+      {
+        clubId: target.id,
+
+        expectedRevision: 1,
+      },
+    );
+
+    await service.respondToInvitation(
+      f.event.id,
+
+      target.id,
+
+      targetAdmin.account.id,
+
+      2,
+
+      'ACCEPTED',
+    );
+
+    await service.submitEvent(
+      f.event.id,
+
+      f.admin.account.id,
+
+      2,
+    );
+
+    const approvals =
+      new EventApprovalService(
+        prisma,
+      );
+
+    const dto = {
+      expectedRevision: 2,
+
+      expectedRound: 1,
+    };
+
+    await approvals.decide(
+      f.event.id,
+
+      reviewer.account.id,
+
+      dto,
+
+      'APPROVED',
+    );
+
+    await approvals.decide(
+      f.event.id,
+
+      f.admin.deanship.id,
+
+      dto,
+
+      'APPROVED',
+    );
+
+    const result =
+      await publicService.findOne(
+        f.event.id,
+      );
+
+    expect(result.collaborators)
+      .toEqual([
+        expect.objectContaining({
+          id: target.id,
+
+          name: target.name,
+        }),
+      ]);
+
+    expect(result.collaborators[0])
+      .not.toHaveProperty(
+        'acceptedRevision',
+      );
+
+    const clubEvents =
+      await publicService.findAll({
+        clubId: target.id,
+      });
+
+    expect(
+      clubEvents.map(item => item.id),
+    ).toContain(f.event.id);
+
+    await prisma.club.update({
+      where: {
+        id: target.id,
+      },
+
+      data: {
+        status: 'ARCHIVED',
+      },
+    });
+
+    await expect(
+      publicService.findOne(
+        f.event.id,
+      ),
+    ).rejects.toThrow(
+      NotFoundException,
+    );
+  });
+
+  it('supports public category and club filtering', async () => {
+    const f =
+      await publishedFixture();
+
+    const result =
+      await publicService.findAll({
+        clubId: f.club.id,
+
+        category: 'WORKSHOP',
+
+        period: 'upcoming',
+      });
+
+    expect(result)
+      .toHaveLength(1);
+
+    expect(result[0].id)
+      .toBe(f.event.id);
+
+    const unmatched =
+      await publicService.findAll({
+        clubId: f.club.id,
+
+        category: 'SOCIAL',
+      });
+
+    expect(unmatched)
+      .toEqual([]);
+  });
+
+  it('rejects invalid calendar date filters', async () => {
+    await expect(
+      publicService.findAll({
+        from: '2026-02-30',
+      }),
+    ).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it('rejects reversed public date ranges', async () => {
+    await expect(
+      publicService.findAll({
+        from: '2027-01-01',
+
+        to: '2026-01-01',
+      }),
+    ).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+  it('requires public pagination parameters together', async () => {
+    await expect(
+      publicService.findAll({
+        page: 1,
+      }),
+    ).rejects.toThrow(
+      BadRequestException,
+    );
+  });
+
+describe('Personalized eligibility API logic', () => {
+  function eligibilityService() {
+    return new EventEligibilityService(
+      prisma,
+    );
+  }
+
+  it('returns the personalized member price and open registration state', async () => {
+    const f =
+      await publishedFixture();
+
+    const quote =
+      await eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          f.admin.account.id,
+        );
+
+    expect(quote)
+      .toMatchObject({
+        eventId: f.event.id,
+
+        eligible: true,
+
+        isMember: true,
+
+        tier: 'MEMBER',
+
+        amount: '10.00',
+
+        currency: 'ILS',
+
+        registrationState: 'OPEN',
+
+        canRegister: false,
+      });
+  });
+
+  it('returns closed registration without changing academic or membership eligibility', async () => {
+    const f =
+      await publishedFixture();
+
+    await prisma.event.update({
+      where: {
+        id: f.event.id,
+      },
+
+      data: {
+        registrationDeadlineAt:
+          new Date(
+            Date.now() - 60000,
+          ),
+      },
+    });
+
+    const quote =
+      await eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          f.admin.account.id,
+        );
+
+    expect(quote)
+      .toMatchObject({
+        eligible: true,
+
+        isMember: true,
+
+        amount: '10.00',
+
+        registrationState: 'CLOSED',
+
+        canRegister: false,
+      });
+  });
+
+  it('returns NOT_REQUIRED for an informational event', async () => {
+    const f = await fixture();
+
+    const reviewer =
+      await createSupervisor([
+        f.club.id,
+      ]);
+
+    await service.saveEvent(
+      f.event.id,
+
+      f.admin.account.id,
+
+      {
+        ...saveDto(f.dto, 1),
+
+        registrationOpen: false,
+
+        registrationDeadlineAt: null,
+
+        capacity: null,
+
+        eligibility: 'ALL_STUDENTS',
+
+        eligibleFacultyIds: [],
+
+        eligibleMajorIds: [],
+
+        isFree: true,
+
+        memberFee: '0.00',
+
+        nonMemberFee: '0.00',
+
+        issuesCertificate: false,
+      },
+    );
+
+    await service.submitEvent(
+      f.event.id,
+
+      f.admin.account.id,
+
+      2,
+    );
+
+    const approvals =
+      new EventApprovalService(
+        prisma,
+      );
+
+    const dto = {
+      expectedRevision: 2,
+
+      expectedRound: 1,
+    };
+
+    await approvals.decide(
+      f.event.id,
+
+      reviewer.account.id,
+
+      dto,
+
+      'APPROVED',
+    );
+
+    await approvals.decide(
+      f.event.id,
+
+      f.admin.deanship.id,
+
+      dto,
+
+      'APPROVED',
+    );
+
+    const student =
+      await createStudent();
+
+    const quote =
+      await eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          student.account.id,
+        );
+
+    expect(quote)
+      .toMatchObject({
+        eligible: true,
+
+        amount: '0.00',
+
+        registrationState:
+          'NOT_REQUIRED',
+
+        canRegister: false,
+      });
+  });
+
+  it('does not expose quotes for upcoming events hidden by organizer archival', async () => {
+    const f =
+      await publishedFixture();
+
+    await prisma.club.update({
+      where: {
+        id: f.club.id,
+      },
+
+      data: {
+        status: 'ARCHIVED',
+      },
+    });
+
+    await expect(
+      eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          f.admin.account.id,
+        ),
+    ).rejects.toThrow(
+      NotFoundException,
+    );
+  });
+
+  it('keeps historical event eligibility readable after organizer archival', async () => {
+    const f =
+      await publishedFixture();
+
+    const historicalStart =
+      new Date(
+        Date.now() - 2 * DAY_MS,
+      );
+
+    await prisma.event.update({
+      where: {
+        id: f.event.id,
+      },
+
+      data: {
+        startsAt:
+          historicalStart,
+
+        startDate:
+          historicalStart,
+      },
+    });
+
+    await prisma.club.update({
+      where: {
+        id: f.club.id,
+      },
+
+      data: {
+        status: 'ARCHIVED',
+      },
+    });
+
+    const quote =
+      await eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          f.admin.account.id,
+        );
+
+    expect(quote.eventId)
+      .toBe(f.event.id);
+
+    expect(quote.registrationState)
+      .toBe('CLOSED');
+
+    expect(quote.canRegister)
+      .toBe(false);
+  });
+
+  it('does not disclose an eligibility quote for a pending approval event', async () => {
+    const f =
+      await submittedFixture();
+
+    await expect(
+      eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          f.admin.account.id,
+        ),
+    ).rejects.toThrow(
+      NotFoundException,
+    );
+  });
+
+  it('returns both restriction reasons when a student fails academic and membership requirements', async () => {
+    const f =
+      await publishedFixture();
+
+    const student =
+      await createStudent();
+
+    await prisma.event.update({
+      where: {
+        id: f.event.id,
+      },
+
+      data: {
+        eligibility:
+          'CLUB_MEMBERS',
+
+        nonMemberFee:
+          '0.00',
+      },
+    });
+
+    await prisma.eventEligibleFaculty.create({
+      data: {
+        eventId: f.event.id,
+
+        facultyId:
+          f.admin.faculty.id,
+      },
+    });
+
+    const quote =
+      await eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          student.account.id,
+        );
+
+    expect(quote.eligible)
+      .toBe(false);
+
+    expect(quote.reasons)
+      .toHaveLength(2);
+
+    expect(quote.reasons)
+      .toEqual(
+        expect.arrayContaining([
+          'ACADEMIC_RESTRICTION',
+
+          'MEMBERSHIP_REQUIRED',
+        ]),
+      );
+
+    expect(quote.amount)
+      .toBeNull();
+
+    expect(quote.tier)
+      .toBeNull();
+
+    expect(quote.registrationState)
+      .toBe('OPEN');
+  });
+
+  it('does not grant a student price quote to a staff account', async () => {
+    const f =
+      await publishedFixture();
+
+    const quote =
+      await eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          f.reviewer.account.id,
+        );
+
+    expect(quote)
+      .toMatchObject({
+        eligible: false,
+
+        reasons: [
+          'INACTIVE_ACCOUNT',
+        ],
+
+        amount: null,
+
+        tier: null,
+
+        canRegister: false,
+      });
+  });
+
+  it('does not expose private event or membership information through the eligibility response', async () => {
+    const f =
+      await publishedFixture();
+
+    const quote =
+      await eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          f.admin.account.id,
+        );
+
+    expect(
+      Object.keys(quote).sort(),
+    ).toEqual(
+      [
+        'eventId',
+
+        'eligible',
+
+        'reasons',
+
+        'isMember',
+
+        'tier',
+
+        'amount',
+
+        'currency',
+
+        'registrationState',
+
+        'canRegister',
+      ].sort(),
+    );
+  });
+
+  it('does not create registrations or modify the event when calculating eligibility', async () => {
+    const f =
+      await publishedFixture();
+
+    const before =
+      await prisma.event.findUniqueOrThrow({
+        where: {
+          id: f.event.id,
+        },
+      });
+
+    await Promise.all([
+      eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          f.admin.account.id,
+        ),
+
+      eligibilityService()
+        .getStudentEligibility(
+          f.event.id,
+
+          f.admin.account.id,
+        ),
+    ]);
+
+    const after =
+      await prisma.event.findUniqueOrThrow({
+        where: {
+          id: f.event.id,
+        },
+      });
+
+    expect(after)
+      .toEqual(before);
+
+    expect(
+      await prisma.eventRegistration.count({
+        where: {
+          eventId: f.event.id,
+        },
+      }),
+    ).toBe(0);
+  });
+});
+
+it('hides an ongoing published event after organizer archival and restores it after reactivation', async () => {
+  const f = await publishedFixture();
+
+  const now = Date.now();
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      startsAt: new Date(
+        now - 60 * 60 * 1000,
+      ),
+
+      endsAt: new Date(
+        now + 60 * 60 * 1000,
+      ),
+    },
+  });
+
+  const ongoing =
+    await publicService.findOne(
+      f.event.id,
+    );
+
+  expect(ongoing.period)
+    .toBe('past');
+
+  await prisma.club.update({
+    where: {
+      id: f.club.id,
+    },
+
+    data: {
+      status: 'ARCHIVED',
+    },
+  });
+
+  await expect(
+    publicService.findOne(
+      f.event.id,
+    ),
+  ).rejects.toThrow(
+    NotFoundException,
+  );
+
+  const hidden =
+    await publicService.findAll({
+      clubId: f.club.id,
+    });
+
+  expect(hidden)
+    .toEqual([]);
+
+  const eligibility =
+    new EventEligibilityService(
+      prisma,
+    );
+
+  await expect(
+    eligibility.getStudentEligibility(
+      f.event.id,
+
+      f.admin.account.id,
+    ),
+  ).rejects.toThrow(
+    NotFoundException,
+  );
+
+  await prisma.club.update({
+    where: {
+      id: f.club.id,
+    },
+
+    data: {
+      status: 'ACTIVE',
+    },
+  });
+
+  const restored =
+    await publicService.findOne(
+      f.event.id,
+    );
+
+  expect(restored.id)
+    .toBe(f.event.id);
+});
+
+it('restores historical visibility when an archived club event reaches its end', async () => {
+  const f = await publishedFixture();
+
+  const now = Date.now();
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      startsAt: new Date(
+        now - 2 * 60 * 60 * 1000,
+      ),
+
+      endsAt: new Date(
+        now + 60 * 60 * 1000,
+      ),
+    },
+  });
+
+  await prisma.club.update({
+    where: {
+      id: f.club.id,
+    },
+
+    data: {
+      status: 'ARCHIVED',
+    },
+  });
+
+  await expect(
+    publicService.findOne(
+      f.event.id,
+    ),
+  ).rejects.toThrow(
+    NotFoundException,
+  );
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      endsAt: new Date(
+        now - 60 * 60 * 1000,
+      ),
+    },
+  });
+
+  const historical =
+    await publicService.findOne(
+      f.event.id,
+    );
+
+  expect(historical)
+    .toMatchObject({
+      id: f.event.id,
+
+      status: 'PUBLISHED',
+
+      period: 'past',
+
+      registrationState: 'CLOSED',
+    });
+});
+});
+describe('Sprint 8E - Published meeting-link updates', () => {
+  async function publishedOnlineFixture() {
+    const f = await fixture();
+
+    const reviewer =
+      await createSupervisor([
+        f.club.id,
+      ]);
+
+    await service.saveEvent(
+      f.event.id,
+
+      f.admin.account.id,
+
+      {
+        ...saveDto(f.dto, 1),
+
+        deliveryMode: 'ONLINE',
+
+        location: 'Google Meet',
+
+        meetingLink: null,
+      },
+    );
+
+    await service.submitEvent(
+      f.event.id,
+
+      f.admin.account.id,
+
+      2,
+    );
+
+    const approvals =
+      new EventApprovalService(
+        prisma,
+      );
+
+    const decisionDto = {
+      expectedRevision: 2,
+
+      expectedRound: 1,
+    };
+
+    await approvals.decide(
+      f.event.id,
+
+      reviewer.account.id,
+
+      decisionDto,
+
+      'APPROVED',
+    );
+
+    await approvals.decide(
+      f.event.id,
+
+      f.admin.deanship.id,
+
+      decisionDto,
+
+      'APPROVED',
+    );
+
+    const published =
+      await service.findManagedEvent(
+        f.event.id,
+
+        f.admin.account.id,
+      );
+
+    return {
+      ...f,
+
+      reviewer,
+
+      published,
+
+      linkDto: {
+        expectedRevision:
+          published.revision,
+
+        expectedUpdatedAt:
+          published.updatedAt.toISOString(),
+
+        meetingLink:
+          'https://meet.google.com/test-meeting',
+      },
+    };
+  }
+
+  it('allows the organizer to add a meeting link to a published online event', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    expect(
+      f.published.permissions
+        .canUpdateMeetingLink,
+    ).toBe(true);
+
+    const updated =
+      await service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        f.linkDto,
+      );
+
+    expect(updated)
+      .toMatchObject({
+        status: 'PUBLISHED',
+
+        meetingLink:
+          f.linkDto.meetingLink,
+
+        revision: 2,
+
+        approvalRound: 1,
+      });
+
+    expect(updated.publishedAt)
+      .toEqual(
+        f.published.publishedAt,
+      );
+
+    expect(
+      updated.updatedAt.getTime(),
+    ).toBeGreaterThan(
+      f.published.updatedAt.getTime(),
+    );
+  });
+
+  it('preserves approval records and snapshots after updating the meeting link', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    const before =
+      await prisma.eventApproval.findMany({
+        where: {
+          eventId: f.event.id,
+        },
+
+        orderBy: {
+          id: 'asc',
+        },
+      });
+
+    await service.updateMeetingLink(
+      f.event.id,
+
+      f.admin.account.id,
+
+      f.linkDto,
+    );
+
+    const after =
+      await prisma.eventApproval.findMany({
+        where: {
+          eventId: f.event.id,
+        },
+
+        orderBy: {
+          id: 'asc',
+        },
+      });
+
+    expect(after)
+      .toEqual(before);
+
+    expect(after)
+      .toHaveLength(2);
+
+    expect(
+      after.every(
+        item =>
+          item.status === 'APPROVED',
+      ),
+    ).toBe(true);
+  });
+
+  it('allows replacing and clearing a meeting link', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    const added =
+      await service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        f.linkDto,
+      );
+
+    const replaced =
+      await service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        {
+          expectedRevision: 2,
+
+          expectedUpdatedAt:
+            added.updatedAt.toISOString(),
+
+          meetingLink:
+            'https://example.com/new-meeting',
+        },
+      );
+
+    expect(replaced.meetingLink)
+      .toBe(
+        'https://example.com/new-meeting',
+      );
+
+    const cleared =
+      await service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        {
+          expectedRevision: 2,
+
+          expectedUpdatedAt:
+            replaced.updatedAt.toISOString(),
+
+          meetingLink: null,
+        },
+      );
+
+    expect(cleared.meetingLink)
+      .toBeNull();
+
+    expect(cleared.revision)
+      .toBe(2);
+
+    expect(cleared.approvalRound)
+      .toBe(1);
+  });
+
+  it('preserves the timestamp when the meeting link is unchanged', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    const first =
+      await service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        f.linkDto,
+      );
+
+    const repeated =
+      await service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        {
+          ...f.linkDto,
+
+          expectedUpdatedAt:
+            first.updatedAt.toISOString(),
+        },
+      );
+
+    expect(repeated.updatedAt)
+      .toEqual(first.updatedAt);
+
+    expect(repeated.meetingLink)
+      .toEqual(first.meetingLink);
+  });
+
+  it('rejects unsafe meeting-link URL schemes and embedded credentials', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    const invalidLinks = [
+      'http://example.com/meeting',
+
+      'javascript:alert(1)',
+
+      'data:text/html,example',
+
+      'https://user:password@example.com',
+
+      'not-a-url',
+    ];
+
+    for (const meetingLink of invalidLinks) {
+      await expect(
+        service.updateMeetingLink(
+          f.event.id,
+
+          f.admin.account.id,
+
+          {
+            ...f.linkDto,
+
+            meetingLink,
+          },
+        ),
+      ).rejects.toThrow(
+        BadRequestException,
+      );
+    }
+
+    const stored =
+      await prisma.event.findUniqueOrThrow({
+        where: {
+          id: f.event.id,
+        },
+      });
+
+    expect(stored.meetingLink)
+      .toBeNull();
+
+    expect(stored.updatedAt)
+      .toEqual(
+        f.published.updatedAt,
+      );
+  });
+
+  it('rejects meeting-link updates for published in-person events', async () => {
+    const f = await submittedFixture();
+
+    await f.approvals.decide(
+      f.event.id,
+
+      f.reviewer.account.id,
+
+      f.decisionDto,
+
+      'APPROVED',
+    );
+
+    await f.approvals.decide(
+      f.event.id,
+
+      f.admin.deanship.id,
+
+      f.decisionDto,
+
+      'APPROVED',
+    );
+
+    const published =
+      await service.findManagedEvent(
+        f.event.id,
+
+        f.admin.account.id,
+      );
+
+    expect(
+      published.permissions
+        .canUpdateMeetingLink,
+    ).toBe(false);
+
+    await expect(
+      service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        {
+          expectedRevision:
+            published.revision,
+
+          expectedUpdatedAt:
+            published.updatedAt.toISOString(),
+
+          meetingLink:
+            'https://example.com/meeting',
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: expect.objectContaining({
+        code: 'MEETING_LINK_NOT_EDITABLE',
+      }),
+    });
+  });
+
+  it('rejects the dedicated meeting-link operation for unpublished proposals', async () => {
+    const f = await fixture();
+
+    const draft =
+      await service.saveEvent(
+        f.event.id,
+
+        f.admin.account.id,
+
+        {
+          ...saveDto(f.dto, 1),
+
+          deliveryMode: 'ONLINE',
+
+          location: 'Google Meet',
+        },
+      );
+
+    await expect(
+      service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        {
+          expectedRevision:
+            draft.revision,
+
+          expectedUpdatedAt:
+            draft.updatedAt.toISOString(),
+
+          meetingLink:
+            'https://example.com/meeting',
+        },
+      ),
+    ).rejects.toThrow(
+      ConflictException,
+    );
+  });
+
+  it('prevents unauthorized accounts from changing published meeting links', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    const student =
+      await createStudent();
+
+    const otherClub =
+      await createClub();
+
+    const otherAdmin =
+      await createAdmin(
+        otherClub.id,
+      );
+
+    for (const accountId of [
+      student.account.id,
+
+      otherAdmin.account.id,
+
+      f.reviewer.account.id,
+
+      f.admin.deanship.id,
+    ]) {
+      await expect(
+        service.updateMeetingLink(
+          f.event.id,
+
+          accountId,
+
+          f.linkDto,
+        ),
+      ).rejects.toThrow(
+        ForbiddenException,
+      );
+    }
+  });
+
+  it('rejects meeting-link changes after an event has ended', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    const ended =
+      await prisma.event.update({
+        where: {
+          id: f.event.id,
+        },
+
+        data: {
+          startsAt:
+            new Date(
+              Date.now() - 2 * DAY_MS,
+            ),
+
+          endsAt:
+            new Date(
+              Date.now() - DAY_MS,
+            ),
+        },
+      });
+
+    await expect(
+      service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        {
+          ...f.linkDto,
+
+          expectedUpdatedAt:
+            ended.updatedAt.toISOString(),
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: expect.objectContaining({
+        code: 'MEETING_LINK_NOT_EDITABLE',
+      }),
+    });
+  });
+
+  it('rejects outdated meeting-link update timestamps', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    await service.updateMeetingLink(
+      f.event.id,
+
+      f.admin.account.id,
+
+      f.linkDto,
+    );
+
+    await expect(
+      service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        {
+          ...f.linkDto,
+
+          meetingLink:
+            'https://example.com/stale-update',
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: expect.objectContaining({
+        code: 'STALE_EVENT_UPDATE',
+      }),
+    });
+
+    const stored =
+      await prisma.event.findUniqueOrThrow({
+        where: {
+          id: f.event.id,
+        },
+      });
+
+    expect(stored.meetingLink)
+      .toBe(
+        f.linkDto.meetingLink,
+      );
+  });
+
+  it('rejects an outdated event revision', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    await expect(
+      service.updateMeetingLink(
+        f.event.id,
+
+        f.admin.account.id,
+
+        {
+          ...f.linkDto,
+
+          expectedRevision: 1,
+        },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: expect.objectContaining({
+        code: 'STALE_EVENT_REVISION',
+      }),
+    });
+  });
+
+  it('prevents concurrent administrators from overwriting each other meeting-link updates', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    const secondAdmin =
+      await createAdmin(
+        f.club.id,
+
+        'SECOND_ADMIN',
+      );
+
+    const results =
+      await Promise.allSettled([
+        service.updateMeetingLink(
+          f.event.id,
+
+          f.admin.account.id,
+
+          {
+            ...f.linkDto,
+
+            meetingLink:
+              'https://example.com/meeting-one',
+          },
+        ),
+
+        service.updateMeetingLink(
+          f.event.id,
+
+          secondAdmin.account.id,
+
+          {
+            ...f.linkDto,
+
+            meetingLink:
+              'https://example.com/meeting-two',
+          },
+        ),
+      ]);
+
+    const successful =
+      results.filter(
+        item =>
+          item.status === 'fulfilled',
+      );
+
+    const rejected =
+      results.filter(
+        item =>
+          item.status === 'rejected',
+      );
+
+    expect(successful)
+      .toHaveLength(1);
+
+    expect(rejected)
+      .toHaveLength(1);
+
+    expect(rejected[0].reason)
+      .toMatchObject({
+        status: 409,
+
+        response: expect.objectContaining({
+          code: 'STALE_EVENT_UPDATE',
+        }),
+      });
+
+    const stored =
+      await prisma.event.findUniqueOrThrow({
+        where: {
+          id: f.event.id,
+        },
+      });
+
+    expect(stored.meetingLink)
+      .toBe(
+        successful[0].value.meetingLink,
+      );
+
+    expect(stored.revision)
+      .toBe(2);
+  });
+
+  it('never exposes an updated meeting link through public events or eligibility quotes', async () => {
+    const f =
+      await publishedOnlineFixture();
+
+    await service.updateMeetingLink(
+      f.event.id,
+
+      f.admin.account.id,
+
+      f.linkDto,
+    );
+
+    const detail =
+      await publicService.findOne(
+        f.event.id,
+      );
+
+    expect(detail)
+      .not.toHaveProperty(
+        'meetingLink',
+      );
+
+    const list =
+      await publicService.findAll({
+        clubId: f.club.id,
+      });
+
+    expect(list)
+      .toHaveLength(1);
+
+    expect(list[0])
+      .not.toHaveProperty(
+        'meetingLink',
+      );
+
+    const eligibility =
+      new EventEligibilityService(
+        prisma,
+      );
+
+    const quote =
+      await eligibility.getStudentEligibility(
+        f.event.id,
+
+        f.admin.account.id,
+      );
+
+    expect(quote)
+      .not.toHaveProperty(
+        'meetingLink',
+      );
+
+    expect(
+      JSON.stringify(quote),
+    ).not.toContain(
+      f.linkDto.meetingLink,
+    );
+  });
+});
+
+describe('Sprint 8E - Management permissions and blockers', () => {
+  it('reports a missing supervisor as a submission blocker', async () => {
+    const f = await fixture();
+
+    const result =
+      await service.findManagedEvent(
+        f.event.id,
+        f.admin.account.id,
+      );
+
+    expect(result.blockers)
+      .toContain(
+        `SUPERVISOR_REQUIRED:${f.club.id}`,
+      );
+
+    expect(
+      result.permissions.canSubmit,
+    ).toBe(false);
+
+    expect(
+      result.permissions.canEdit,
+    ).toBe(true);
+  });
+
+  it('enables submission after the supervisor configuration is corrected', async () => {
+    const f = await fixture();
+
+    await createSupervisor([
+      f.club.id,
+    ]);
+
+    const result =
+      await service.findManagedEvent(
+        f.event.id,
+        f.admin.account.id,
+      );
+
+    expect(result.blockers)
+      .toEqual([]);
+
+    expect(
+      result.permissions.canSubmit,
+    ).toBe(true);
+  });
+
+  it('reports outstanding collaboration consent', async () => {
+    const f = await fixture();
+
+    const target = await createClub();
+
+    await createSupervisor([
+      f.club.id,
+      target.id,
+    ]);
+
+    const invited =
+      await service.inviteClub(
+        f.event.id,
+        f.admin.account.id,
+        {
+          clubId: target.id,
+          expectedRevision: 1,
+        },
+      );
+
+    expect(invited.blockers)
+      .toContain(
+        `COLLABORATION_PENDING:${target.id}`,
+      );
+
+    expect(
+      invited.permissions.canSubmit,
+    ).toBe(false);
+  });
+
+  it('allows an assigned supervisor to inspect and review a pending proposal', async () => {
+    const f = await submittedFixture();
+
+    const result =
+      await service.findManagedEvent(
+        f.event.id,
+        f.reviewer.account.id,
+      );
+
+    expect(result.managementRole)
+      .toBe('SUPERVISOR');
+
+    expect(result.permissions)
+      .toMatchObject({
+        canEdit: false,
+
+        canDelete: false,
+
+        canSubmit: false,
+
+        canRespond: false,
+
+        canUpdateMeetingLink: false,
+
+        canApprove: true,
+
+        canReject: true,
+      });
+  });
+
+  it('allows Deanship to inspect a pending proposal without organizer mutation permissions', async () => {
+    const f = await submittedFixture();
+
+    const result =
+      await service.findManagedEvent(
+        f.event.id,
+        f.admin.deanship.id,
+      );
+
+    expect(result.managementRole)
+      .toBe('DEANSHIP');
+
+    expect(result.permissions)
+      .toMatchObject({
+        canEdit: false,
+
+        canDelete: false,
+
+        canSubmit: false,
+
+        canRespond: false,
+
+        canUpdateMeetingLink: false,
+
+        canApprove: true,
+
+        canReject: true,
+      });
+  });
+
+  it('prevents unrelated supervisors from accessing management details', async () => {
+    const f = await submittedFixture();
+
+    const unrelatedClub =
+      await createClub();
+
+    const unrelated =
+      await createSupervisor([
+        unrelatedClub.id,
+      ]);
+
+    await expect(
+      service.findManagedEvent(
+        f.event.id,
+        unrelated.account.id,
+      ),
+    ).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('removes decision permissions after the supervisor has approved', async () => {
+    const f = await submittedFixture();
+
+    await f.approvals.decide(
+      f.event.id,
+      f.reviewer.account.id,
+      f.decisionDto,
+      'APPROVED',
+    );
+
+    const result =
+      await service.findManagedEvent(
+        f.event.id,
+        f.reviewer.account.id,
+      );
+
+    expect(
+      result.permissions.canApprove,
+    ).toBe(false);
+
+    expect(
+      result.permissions.canReject,
+    ).toBe(false);
+
+    expect(result.status)
+      .toBe('PENDING_APPROVAL');
+  });
+
+  it('reports changed reviewer assignments and enables organizer recovery', async () => {
+    const f = await submittedFixture();
+
+    const replacement =
+      await createSupervisor([
+        f.club.id,
+      ]);
+
+    const organizer =
+      await service.findManagedEvent(
+        f.event.id,
+        f.admin.account.id,
+      );
+
+    expect(organizer.blockers)
+      .toContain(
+        'REVIEWER_ASSIGNMENTS_CHANGED',
+      );
+
+    expect(
+      organizer.permissions.canSubmit,
+    ).toBe(true);
+
+    const supervisor =
+      await service.findManagedEvent(
+        f.event.id,
+        replacement.account.id,
+      );
+
+    expect(
+      supervisor.permissions.canApprove,
+    ).toBe(false);
+
+    await expect(
+      service.findManagedEvent(
+        f.event.id,
+        f.reviewer.account.id,
+      ),
+    ).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('does not give staff organizer mutation privileges', async () => {
+    const f = await submittedFixture();
+
+    for (const accountId of [
+      f.reviewer.account.id,
+
+      f.admin.deanship.id,
+    ]) {
+      await expect(
+        service.saveEvent(
+          f.event.id,
+          accountId,
+          {
+            ...saveDto(f.dto, 1),
+
+            title: 'Unauthorized staff edit',
+          },
+        ),
+      ).rejects.toThrow(
+        ForbiddenException,
+      );
+    }
+  });
+
+  it('returns reviewer display names without exposing supervisor account objects', async () => {
+    const f = await submittedFixture();
+
+    const result =
+      await service.findManagedEvent(
+        f.event.id,
+        f.admin.account.id,
+      );
+
+    expect(result.currentApprovals)
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            reviewerType: 'SUPERVISOR',
+
+            reviewerDisplayName:
+              f.reviewer.supervisor.fullName,
+          }),
+
+          expect.objectContaining({
+            reviewerType: 'DEANSHIP',
+
+            reviewerDisplayName:
+              'Deanship of Student Affairs',
+          }),
+        ]),
+      );
+
+    expect(result.club.supervisor)
+      .not.toHaveProperty('account');
+
+    expect(
+      JSON.stringify(result),
+    ).not.toContain('passwordHash');
+  });
+
+  it('does not expose meeting links to pending or declined collaborators', async () => {
+    const f = await fixture();
+
+    const target = await createClub();
+
+    const targetAdmin =
+      await createAdmin(target.id);
+
+    await service.saveEvent(
+      f.event.id,
+      f.admin.account.id,
+      {
+        ...saveDto(f.dto, 1),
+
+        deliveryMode: 'ONLINE',
+
+        location: 'Google Meet',
+
+        meetingLink:
+          'https://example.com/private-meeting',
+      },
+    );
+
+    await service.inviteClub(
+      f.event.id,
+      f.admin.account.id,
+      {
+        clubId: target.id,
+
+        expectedRevision: 2,
+      },
+    );
+
+    const pending =
+      await service.findManagedEvent(
+        f.event.id,
+        targetAdmin.account.id,
+      );
+
+    expect(pending.meetingLink)
+      .toBeNull();
+
+    expect(
+      pending.permissions.canRespond,
+    ).toBe(true);
+
+    await service.respondToInvitation(
+      f.event.id,
+      target.id,
+      targetAdmin.account.id,
+      3,
+      'DECLINED',
+    );
+
+    const declined =
+      await service.findManagedEvent(
+        f.event.id,
+        targetAdmin.account.id,
+      );
+
+    expect(declined.meetingLink)
+      .toBeNull();
+
+    expect(
+      declined.permissions.canRespond,
+    ).toBe(false);
+  });
+
+  it('allows accepted collaborators to view meeting links without editing privileges', async () => {
+    const f = await fixture();
+
+    const target = await createClub();
+
+    const targetAdmin =
+      await createAdmin(target.id);
+
+    await service.saveEvent(
+      f.event.id,
+      f.admin.account.id,
+      {
+        ...saveDto(f.dto, 1),
+
+        deliveryMode: 'ONLINE',
+
+        location: 'Google Meet',
+
+        meetingLink:
+          'https://example.com/shared-meeting',
+      },
+    );
+
+    await service.inviteClub(
+      f.event.id,
+      f.admin.account.id,
+      {
+        clubId: target.id,
+
+        expectedRevision: 2,
+      },
+    );
+
+    await service.respondToInvitation(
+      f.event.id,
+      target.id,
+      targetAdmin.account.id,
+      3,
+      'ACCEPTED',
+    );
+
+    const accepted =
+      await service.findManagedEvent(
+        f.event.id,
+        targetAdmin.account.id,
+      );
+
+    expect(accepted.meetingLink)
+      .toBe(
+        'https://example.com/shared-meeting',
+      );
+
+    expect(accepted.permissions)
+      .toMatchObject({
+        canEdit: false,
+
+        canSubmit: false,
+
+        canUpdateMeetingLink: false,
+
+        canApprove: false,
+
+        canReject: false,
+      });
+  });
+});
 });
 });

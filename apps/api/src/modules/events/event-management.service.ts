@@ -51,15 +51,52 @@ import {
   supersedeEventApprovalRound,
 } from './event-approval-round';
 
-const managementEventInclude = {
-  club: {
+import {
+  UpdateEventMeetingLinkDto,
+} from './dto/update-event-meeting-link.dto';
+
+import {
+  hasEventEnded,
+} from './event-public-state';
+
+import {
+  parseEventInstant,
+} from './event-time';
+
+const managementClubSelect = {
+  id: true,
+
+  name: true,
+
+  logoUrl: true,
+
+  classification: true,
+
+  status: true,
+
+  supervisor: {
     select: {
       id: true,
-      name: true,
-      logoUrl: true,
-      classification: true,
+
+      fullName: true,
+
+      account: {
+        select: {
+          id: true,
+
+          role: true,
+
+          status: true,
+        },
+      },
     },
   },
+} satisfies Prisma.ClubSelect;
+
+const managementEventInclude = {
+club: {
+  select: managementClubSelect,
+},
 
   eligibleFaculties: {
     include: {
@@ -86,11 +123,7 @@ const managementEventInclude = {
   collaborators: {
     include: {
       club: {
-        select: {
-          id: true,
-          name: true,
-          logoUrl: true,
-        },
+        select: managementClubSelect,
       },
     },
   },
@@ -195,22 +228,242 @@ private hasSubmissionIntent(
     )
   );
 }
+private canUpdatePublishedMeetingLink(
+  event: ManagementEventRecord,
+
+  now: Date = new Date(),
+): boolean {
+  return (
+    !event.legacyHistorical &&
+
+    event.status ===
+      EventStatus.PUBLISHED &&
+
+    event.deliveryMode === 'ONLINE' &&
+
+    event.startsAt !== null &&
+
+    !hasEventEnded(
+      event,
+      now,
+    )
+  );
+}
+private getManagementBlockers(
+  event: ManagementEventRecord,
+
+  submissionErrors: string[],
+): string[] {
+  if (
+    event.status === EventStatus.PUBLISHED ||
+
+    event.status === EventStatus.CANCELLED ||
+
+    event.legacyHistorical
+  ) {
+    return [];
+  }
+
+  const blockers = new Set<string>();
+
+  if (submissionErrors.length > 0) {
+    blockers.add(
+      'EVENT_VALIDATION_FAILED',
+    );
+  }
+
+  for (const invitation of event.collaborators) {
+    if (invitation.status === 'DECLINED') {
+      blockers.add(
+        `COLLABORATION_DECLINED:${invitation.clubId}`,
+      );
+
+      continue;
+    }
+
+    if (
+      invitation.status !== 'ACCEPTED' ||
+
+      invitation.acceptedRevision !==
+        event.revision
+    ) {
+      blockers.add(
+        `COLLABORATION_PENDING:${invitation.clubId}`,
+      );
+    }
+  }
+
+  const clubs = [
+    event.club,
+
+    ...event.collaborators.map(
+      item => item.club,
+    ),
+  ];
+
+  for (const club of clubs) {
+    if (club.status !== 'ACTIVE') {
+      blockers.add(
+        `CLUB_ARCHIVED:${club.id}`,
+      );
+    }
+
+    if (
+      !club.supervisor ||
+
+      club.supervisor.account.role !==
+        'SUPERVISOR' ||
+
+      club.supervisor.account.status !==
+        'ACTIVE'
+    ) {
+      blockers.add(
+        `SUPERVISOR_REQUIRED:${club.id}`,
+      );
+    }
+  }
+if (
+  event.status ===
+    EventStatus.PENDING_APPROVAL &&
+
+  blockers.size === 0
+) {
+  const grouped = new Map<
+    string,
+    {
+      reviewerKey: string;
+
+      reviewerType: 'SUPERVISOR';
+
+      supervisorId: string;
+
+      reviewerAccountId: string;
+
+      coveredClubIds: string[];
+    }
+  >();
+
+  for (const club of clubs) {
+    const supervisor =
+      club.supervisor!;
+
+    const existing =
+      grouped.get(supervisor.id);
+
+    if (existing) {
+      existing.coveredClubIds.push(
+        club.id,
+      );
+    } else {
+      grouped.set(
+        supervisor.id,
+
+        {
+          reviewerKey:
+            `SUPERVISOR:${supervisor.id}`,
+
+          reviewerType:
+            'SUPERVISOR',
+
+          supervisorId:
+            supervisor.id,
+
+          reviewerAccountId:
+            supervisor.account.id,
+
+          coveredClubIds: [
+            club.id,
+          ],
+        },
+      );
+    }
+  }
+
+  const current =
+    event.approvals.filter(
+      approval =>
+        approval.round ===
+          event.approvalRound &&
+
+        approval.revision ===
+          event.revision &&
+
+        approval.supersededAt === null,
+    );
+
+  const matches =
+    eventReviewersMatch(
+      [
+        ...grouped.values(),
+
+        {
+          reviewerKey: 'DEANSHIP',
+
+          reviewerType: 'DEANSHIP',
+
+          supervisorId: null,
+
+          reviewerAccountId: null,
+
+          coveredClubIds:
+            clubs.map(club => club.id),
+        },
+      ],
+
+      current,
+    );
+
+  if (!matches) {
+    blockers.add(
+      'REVIEWER_ASSIGNMENTS_CHANGED',
+    );
+  }
+}
+
+  return [...blockers];
+}
 
 private formatManagementEvent(
   event: ManagementEventRecord,
 
   viewingClubId: string = event.clubId,
+
+  staffViewer?: {
+    accountId: string;
+
+    role: 'SUPERVISOR' | 'DEANSHIP';
+  },
 ) {
-  const isOrganizer =
-    viewingClubId === event.clubId;
+const isStaff =
+  staffViewer !== undefined;
+
+const isOrganizer =
+  !isStaff &&
+
+  viewingClubId === event.clubId;
+
+const canViewFullReviewInformation =
+  isOrganizer || isStaff;
 
   const ownInvitation =
     event.collaborators.find(
       item => item.clubId === viewingClubId,
     );
+const canViewMeetingLink =
+  isOrganizer ||
 
+  isStaff ||
+
+  (
+    ownInvitation?.status === 'ACCEPTED' &&
+
+    ownInvitation.acceptedRevision ===
+      event.revision
+  );
 const canRespond =
   !isOrganizer &&
+
+!isStaff &&
 
   !event.legacyHistorical &&
 
@@ -266,6 +519,50 @@ _count.approvals === 0 &&
         (item) => item.majorId,
       ),
   });
+
+  const blockers =
+  this.getManagementBlockers(
+    event,
+
+    submissionErrors,
+  );
+
+const ownStaffApproval =
+  staffViewer
+    ? event.approvals.find(
+        item =>
+          item.round ===
+            event.approvalRound &&
+
+          item.revision ===
+            event.revision &&
+
+          item.supersededAt === null &&
+
+          item.status === 'PENDING' &&
+
+          (
+            staffViewer.role === 'DEANSHIP'
+              ? item.reviewerType === 'DEANSHIP'
+              : item.reviewerType === 'SUPERVISOR' &&
+                item.reviewerAccountId ===
+                  staffViewer.accountId
+          ),
+      )
+    : undefined;
+
+const canMakeStaffDecision =
+  isStaff &&
+
+  !event.legacyHistorical &&
+
+  event.status ===
+    EventStatus.PENDING_APPROVAL &&
+
+  ownStaffApproval !== undefined &&
+
+  blockers.length === 0;
+
 const currentApprovals =
   approvals.filter(
     approval =>
@@ -294,6 +591,46 @@ const collaborationConsentComplete =
 
   return {
     ...content,
+    meetingLink:
+  canViewMeetingLink
+    ? event.meetingLink
+    : null,
+
+createdByAccountId:
+  isOrganizer
+    ? event.createdByAccountId
+    : null,
+
+legacyReviewNote:
+  canViewFullReviewInformation
+    ? event.legacyReviewNote
+    : null,
+    
+    club: {
+  id: event.club.id,
+
+  name: event.club.name,
+
+  logoUrl: event.club.logoUrl,
+
+  classification:
+    event.club.classification,
+
+  status: event.club.status,
+
+  supervisor:
+    event.club.supervisor
+      ? {
+          id:
+            event.club.supervisor.id,
+
+          fullName:
+            event.club.supervisor.fullName,
+        }
+      : null,
+},
+
+blockers,
 
     memberFee: event.memberFee.toFixed(2),
 
@@ -325,7 +662,26 @@ collaborators: collaborators.map(
 
     clubId: item.clubId,
 
-    club: item.club,
+    club: {
+  id: item.club.id,
+
+  name: item.club.name,
+
+  logoUrl: item.club.logoUrl,
+
+  status: item.club.status,
+
+  supervisor:
+    item.club.supervisor
+      ? {
+          id:
+            item.club.supervisor.id,
+
+          fullName:
+            item.club.supervisor.fullName,
+        }
+      : null,
+},
 
     status: item.status,
 
@@ -364,12 +720,16 @@ responseNote:
 ),
 submissionErrors,
 managementRole:
-  isOrganizer
-    ? 'ORGANIZER'
-    : 'COLLABORATOR',
+  staffViewer
+    ? staffViewer.role
+    : isOrganizer
+      ? 'ORGANIZER'
+      : 'COLLABORATOR',
 
 invitationStatus:
-  ownInvitation?.status ?? null,
+  isStaff
+    ? null
+    : ownInvitation?.status ?? null,
 
   approvalSummary: {
   round: event.approvalRound,
@@ -398,17 +758,31 @@ currentApprovals:
     approval => ({
       ...approval,
 
+      reviewerDisplayName:
+        approval.reviewerType === 'DEANSHIP'
+          ? 'Deanship of Student Affairs'
+          : approval.supervisor?.fullName ??
+            'Supervisor',
+
       note:
-        isOrganizer
+        canViewFullReviewInformation
           ? approval.note
           : null,
 
       reviewerAccountId:
-        isOrganizer
+        isOrganizer ||
+
+        (
+          staffViewer !== undefined &&
+
+          approval.reviewerAccountId ===
+            staffViewer.accountId
+        )
           ? approval.reviewerAccountId
           : null,
     }),
   ),
+
 permissions: {
   canEdit:
     isOrganizer && isEditable,
@@ -419,28 +793,41 @@ permissions: {
 canSubmit:
   isOrganizer &&
 
-  !event.legacyHistorical &&
-
-  (
-    event.status === EventStatus.DRAFT ||
-
-    event.status === EventStatus.REJECTED ||
-
-    event.status ===
-      EventStatus.AWAITING_COLLABORATORS
-  ) &&
+  this.isEditableProposal(event) &&
 
   submissionErrors.length === 0 &&
 
-  collaborationConsentComplete,
+  collaborationConsentComplete &&
+
+  blockers.every(
+    blocker =>
+      blocker ===
+        'REVIEWER_ASSIGNMENTS_CHANGED',
+  ) &&
+
+  (
+    event.status !==
+      EventStatus.PENDING_APPROVAL ||
+
+    blockers.includes(
+      'REVIEWER_ASSIGNMENTS_CHANGED',
+    )
+  ),
 
   canRespond,
 
-      canUpdateMeetingLink: false,
+      canUpdateMeetingLink:
+  isOrganizer &&
 
-      canApprove: false,
+  this.canUpdatePublishedMeetingLink(
+    event,
+  ),
 
-      canReject: false,
+canApprove:
+  canMakeStaffDecision,
+
+canReject:
+  canMakeStaffDecision,
     },
   };
 }
@@ -1100,7 +1487,94 @@ async findManagedEvent(
         'Event not found.',
       );
     }
+const account =
+  await tx.account.findUnique({
+    where: {
+      id: accountId,
+    },
 
+    select: {
+      id: true,
+
+      role: true,
+
+      status: true,
+    },
+  });
+
+if (
+  !account ||
+
+  account.status !== 'ACTIVE'
+) {
+  throw new ForbiddenException(
+    'An active account is required.',
+  );
+}
+
+if (account.role === 'DEANSHIP') {
+  return this.formatManagementEvent(
+    event,
+
+    event.clubId,
+
+    {
+      accountId: account.id,
+
+      role: 'DEANSHIP',
+    },
+  );
+}
+
+if (account.role === 'SUPERVISOR') {
+  const supervisesOrganizer =
+    event.club.status === 'ACTIVE' &&
+
+    event.club.supervisor?.account.id ===
+      account.id;
+
+  const supervisesCollaborator =
+    event.collaborators.some(
+      invitation =>
+        invitation.status === 'ACCEPTED' &&
+
+        invitation.acceptedRevision ===
+          event.revision &&
+
+        invitation.club.status === 'ACTIVE' &&
+
+        invitation.club.supervisor?.account.id ===
+          account.id,
+    );
+
+  if (
+    !supervisesOrganizer &&
+
+    !supervisesCollaborator
+  ) {
+    throw new ForbiddenException(
+      'You do not supervise a participating club in this event.',
+    );
+  }
+
+  return this.formatManagementEvent(
+    event,
+
+    event.clubId,
+
+    {
+      accountId: account.id,
+
+      role: 'SUPERVISOR',
+    },
+  );
+}
+
+if (account.role !== 'STUDENT') {
+  throw new ForbiddenException(
+    'Event management access is forbidden.',
+  );
+}
     const allowedClubIds = [
       event.clubId,
 
@@ -1972,6 +2446,151 @@ event.status !==
 
         event,
       );
+
+    return this.formatManagementEvent(
+      updated,
+    );
+  });
+}
+
+async updateMeetingLink(
+  eventId: string,
+
+  accountId: string,
+
+  dto: UpdateEventMeetingLinkDto,
+) {
+  return this.prisma.$transaction(async tx => {
+    const event =
+      await this.lockManagedEvent(
+        tx,
+
+        eventId,
+
+        accountId,
+      );
+
+    this.assertExpectedRevision(
+      event,
+
+      dto.expectedRevision,
+    );
+
+    const expectedUpdatedAt =
+      parseEventInstant(
+        dto.expectedUpdatedAt,
+
+        'expectedUpdatedAt',
+      );
+
+    if (
+      !expectedUpdatedAt ||
+
+      expectedUpdatedAt.getTime() !==
+        event.updatedAt.getTime()
+    ) {
+      throw new ConflictException({
+        code: 'STALE_EVENT_UPDATE',
+
+        message:
+          'This event has changed. Refresh it before updating the meeting link.',
+
+        currentUpdatedAt:
+          event.updatedAt,
+      });
+    }
+
+    if (
+      !this.canUpdatePublishedMeetingLink(
+        event,
+      )
+    ) {
+      throw new ConflictException({
+        code: 'MEETING_LINK_NOT_EDITABLE',
+
+        message:
+          'Meeting links can only be updated for published online events before they end.',
+      });
+    }
+
+    if (
+      dto.meetingLink !== null &&
+
+      typeof dto.meetingLink !== 'string'
+    ) {
+      throw new BadRequestException(
+        'A meeting link or null is required.',
+      );
+    }
+
+    const meetingLink =
+      dto.meetingLink?.trim() || null;
+
+    if (meetingLink !== null) {
+      if (meetingLink.length > 2048) {
+        throw new BadRequestException(
+          'The meeting link is too long.',
+        );
+      }
+
+      let parsedUrl: URL;
+
+      try {
+        parsedUrl =
+          new URL(meetingLink);
+      } catch {
+        throw new BadRequestException(
+          'The meeting link must be a valid HTTPS URL.',
+        );
+      }
+
+      if (
+        parsedUrl.protocol !== 'https:' ||
+
+        parsedUrl.username ||
+
+        parsedUrl.password ||
+
+        !parsedUrl.hostname
+      ) {
+        throw new BadRequestException(
+          'The meeting link must be a valid HTTPS URL without embedded credentials.',
+        );
+      }
+    }
+
+    // Preserve the existing timestamp
+    // if nothing has actually changed.
+
+    if (
+      meetingLink === event.meetingLink
+    ) {
+      return this.formatManagementEvent(
+        event,
+      );
+    }
+
+    const updated =
+      await tx.event.update({
+        where: {
+          id: eventId,
+        },
+
+        data: {
+          meetingLink,
+
+          updatedAt: new Date(
+            Math.max(
+              Date.now(),
+
+              event.updatedAt.getTime() + 1,
+            ),
+          ),
+        },
+
+        include:
+          managementEventInclude,
+      });
 
     return this.formatManagementEvent(
       updated,

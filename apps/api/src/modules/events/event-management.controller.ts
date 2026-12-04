@@ -56,6 +56,9 @@ import {
   EventRevisionDto,
   DeclineEventInvitationDto,
 } from './dto/event-collaboration.dto';
+import {
+  UpdateEventMeetingLinkDto,
+} from './dto/update-event-meeting-link.dto';
 
 @Controller('events')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -81,6 +84,13 @@ export class EventManagementController {
   }
 
   @Get(':id/manage')
+  @Roles(
+  AccountRole.STUDENT,
+
+  AccountRole.SUPERVISOR,
+
+  AccountRole.DEANSHIP,
+)
   findManagedEvent(
     @Param('id', ParseUUIDPipe)
     eventId: string,
@@ -235,6 +245,13 @@ declineInvitation(
 }
 
 @Get(':id/clubs')
+@Roles(
+  AccountRole.STUDENT,
+
+  AccountRole.SUPERVISOR,
+
+  AccountRole.DEANSHIP,
+)
 findEventClubs(
   @Param('id', ParseUUIDPipe)
   eventId: string,
@@ -276,5 +293,25 @@ submitEvent(
 
     dto.expectedRevision,
   );
+}
+@Patch(':id/meeting-link')
+updateMeetingLink(
+  @Param('id', ParseUUIDPipe)
+  eventId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+
+  @Body()
+  dto: UpdateEventMeetingLinkDto,
+) {
+  return this.eventManagementService
+    .updateMeetingLink(
+      eventId,
+
+      request.user.id,
+
+      dto,
+    );
 }
 }

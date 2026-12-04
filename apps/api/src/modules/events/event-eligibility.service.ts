@@ -15,6 +15,11 @@ import {
   PrismaService,
 } from '../../shared/prisma/prisma.service';
 
+import {
+  publicEventVisibilityWhere,
+  getEventRegistrationState,
+} from './event-public-state';
+
 @Injectable()
 export class EventEligibilityService {
   constructor(
@@ -28,16 +33,33 @@ export class EventEligibilityService {
     return this.prisma.$transaction(async (tx) => {
       const now = new Date();
 
-      const event = await tx.event.findFirst({
-        where: {
-          id: eventId,
-          status: EventStatus.PUBLISHED,
-        },
+const event = await tx.event.findFirst({
+  where: {
+    id: eventId,
 
-        select: {
-          id: true,
-          clubId: true,
-          revision: true,
+    ...publicEventVisibilityWhere(now),
+  },
+
+select: {
+  id: true,
+  clubId: true,
+  revision: true,
+
+  status: true,
+
+  legacyHistorical: true,
+
+  startsAt: true,
+
+  endsAt: true,
+
+  startDate: true,
+
+  endDate: true,
+
+  registrationOpen: true,
+
+  registrationDeadlineAt: true,
 
           eligibility: true,
 
@@ -77,6 +99,12 @@ export class EventEligibilityService {
           'Event not found.',
         );
       }
+      const registrationState =
+  getEventRegistrationState(
+    event,
+
+    now,
+  );
 
       const account = await tx.account.findUnique({
         where: {
@@ -126,7 +154,9 @@ export class EventEligibilityService {
 
           currency: 'ILS',
 
-          canRegister: false,
+          registrationState,
+
+canRegister: false,
         };
       }
 
@@ -252,7 +282,9 @@ export class EventEligibilityService {
 
         currency: event.currency,
 
-        canRegister: false,
+       registrationState,
+
+canRegister: false,
       };
     });
   }

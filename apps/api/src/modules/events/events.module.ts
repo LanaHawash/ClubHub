@@ -44,6 +44,10 @@ import {
   EventApprovalReadController,
 } from './event-approval-read.controller';
 
+import {
+  EventEligibilityController,
+} from './event-eligibility.controller';
+
 @Module({
 imports: [
   AuthModule,
@@ -57,6 +61,7 @@ controllers: [
   EventImagesController,
   EventApprovalController,
   EventApprovalReadController,
+  EventEligibilityController,
 ],
 
   providers: [

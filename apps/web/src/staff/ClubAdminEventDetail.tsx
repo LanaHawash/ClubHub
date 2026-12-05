@@ -1,12 +1,12 @@
 import {
   useEffect,
+  useRef,
   useState,
 } from 'react'
 
 import {
   Award,
   Bell,
-  Check,
   Download,
   Link2,
   Pencil,
@@ -18,6 +18,7 @@ import {
 import {
   getManagedEvent,
   updateEventMeetingLink,
+  EventApiError,
 } from '../api/events'
 
 import type {
@@ -35,7 +36,6 @@ import {
 import {
   Bar,
   Btn,
-  Chip,
   Empty,
   PageHead,
   Panel,
@@ -46,6 +46,9 @@ import {
 } from './EventAdminUI'
 
 import ExpensesPanel from './EventExpensesPanel'
+import EventCollaborations from './EventCollaborations'
+import EventApprovalTracking from './EventApprovalTracking'
+import EventSubmissionBlockers from './EventSubmissionBlockers'
 
 type Props = {
   accessToken: string
@@ -108,7 +111,18 @@ export default function ClubAdminEventDetail({
 
   const [linkBusy, setLinkBusy] =
     useState(false)
+const linkLock = useRef(false)
 
+const [linkSuccess, setLinkSuccess] =
+  useState('')
+
+const [linkVersion, setLinkVersion] =
+  useState<{
+    revision: number
+    updatedAt: string
+  } | null>(null)
+    const [inviting, setInviting] =
+    useState(false)
   useEffect(() => {
     const controller = new AbortController()
 
@@ -246,48 +260,160 @@ export default function ClubAdminEventDetail({
     ...e.eligibleMajors.map(item => item.name),
   ]
 
-  const others = e.collaborators.filter(
-    item =>
-      item.status === 'ACCEPTED' &&
-      item.acceptedRevision === e.revision,
-  )
 
-  async function saveLink(
-    meetingLink: string | null,
+
+async function saveLink(
+  meetingLink: string | null,
+) {
+  if (
+    !e.permissions.canUpdateMeetingLink ||
+    linkLock.current
   ) {
+    return
+  }
+
+  setLinkErr(null)
+  setLinkSuccess('')
+
+  const normalized =
+    meetingLink === null
+      ? null
+      : meetingLink.trim()
+
+  if (normalized !== null) {
     if (
-      !e.permissions.canUpdateMeetingLink ||
-      linkBusy
+      normalized.length === 0 ||
+      normalized.length > 2048
     ) {
+      setLinkErr(
+        'Enter a valid meeting link.',
+      )
       return
     }
 
-    setLinkBusy(true)
-    setLinkErr(null)
-
     try {
-      const updated = await updateEventMeetingLink(
+      const url = new URL(normalized)
+
+      if (
+        url.protocol !== 'https:' ||
+        !url.hostname ||
+        url.username ||
+        url.password
+      ) {
+        throw new Error('Invalid URL')
+      }
+    } catch {
+      setLinkErr(
+        'Enter a valid HTTPS meeting link without embedded credentials.',
+      )
+      return
+    }
+  }
+
+  const expected = linkVersion ?? {
+    revision: e.revision,
+    updatedAt: e.updatedAt,
+  }
+
+  if (
+    expected.revision !== e.revision ||
+    expected.updatedAt !== e.updatedAt
+  ) {
+    setLinkErr(
+      'The event changed while you were editing the link. Review the latest information and enter your link again.',
+    )
+
+    setLink('')
+    setLinkVersion(null)
+
+    return
+  }
+
+  if (
+    normalized ===
+    (e.meetingLink ?? null)
+  ) {
+    setLinkSuccess(
+      'The meeting link is already up to date.',
+    )
+
+    setLink('')
+    setLinkVersion(null)
+
+    return
+  }
+
+  if (
+    normalized === null &&
+    !window.confirm(
+      'Remove the meeting link from this event?',
+    )
+  ) {
+    return
+  }
+
+  linkLock.current = true
+  setLinkBusy(true)
+
+  try {
+    const updated =
+      await updateEventMeetingLink(
         accessToken,
         e.id,
         {
-          expectedRevision: e.revision,
-          expectedUpdatedAt: e.updatedAt,
-          meetingLink,
+          expectedRevision:
+            expected.revision,
+
+          expectedUpdatedAt:
+            expected.updatedAt,
+
+          meetingLink: normalized,
         },
       )
 
-      setEvent(updated)
+    setEvent(updated)
+    setLink('')
+    setLinkVersion(null)
+
+    setLinkSuccess(
+      normalized === null
+        ? 'Meeting link removed.'
+        : 'Meeting link saved successfully.',
+    )
+  } catch (cause) {
+    if (
+      cause instanceof EventApiError &&
+      cause.status === 409
+    ) {
+      setLinkErr(
+        'The event was updated elsewhere. Review the latest meeting link before trying again.',
+      )
+
       setLink('')
-    } catch (cause) {
+      setLinkVersion(null)
+
+      try {
+        const latest = await getManagedEvent(
+          accessToken,
+          e.id,
+        )
+
+        setEvent(latest)
+      } catch {
+        setRetry(n => n + 1)
+      }
+    } else {
       setLinkErr(
         cause instanceof Error
           ? cause.message
           : 'Unable to update meeting link.',
       )
-    } finally {
-      setLinkBusy(false)
     }
+  } finally {
+    linkLock.current = false
+    setLinkBusy(false)
   }
+}
 
   return (
     <>
@@ -304,6 +430,27 @@ export default function ClubAdminEventDetail({
         action={
           <div className="flex flex-wrap items-center gap-2">
             <StatusChip status={st} />
+            {e.managementRole === 'ORGANIZER' &&
+  e.permissions.canEdit && (
+    <Btn
+      size="sm"
+      v="ghost"
+      onClick={() => {
+        setInviting(true)
+
+        window.requestAnimationFrame(() => {
+          document
+            .getElementById('event-collaborations')
+            ?.scrollIntoView({
+              behavior: 'smooth',
+              block: 'center',
+            })
+        })
+      }}
+    >
+      Invite club
+    </Btn>
+  )}
 
             {e.permissions.canEdit && (
               <Btn
@@ -336,42 +483,19 @@ export default function ClubAdminEventDetail({
         }
       />
 
-      {st === 'PENDING_APPROVAL' && (
-        <Panel className="mb-6 border-dashed bg-butter/30">
-          <p className="font-semibold">
-            Waiting for approval
-          </p>
+<EventApprovalTracking
+  key={e.id}
+  accessToken={accessToken}
+  event={e}
+/>
 
-          <p className="mt-1 text-sm text-ink-2">
-            Your event goes live once all required
-            supervisors and the Deanship approve it.
-            Until then students cannot see it.
-            You will be told here if it is sent back.
-          </p>
-
-          <div className="mt-4 flex flex-wrap gap-2">
-            {e.currentApprovals.map(approval => (
-              <Chip
-                key={approval.id}
-                className={
-                  approval.status === 'APPROVED'
-                    ? 'bg-mint text-[#16342a]'
-                    : 'bg-card text-ink-2'
-                }
-              >
-                {approval.status === 'APPROVED' && (
-                  <Check size={12} />
-                )}
-
-                {approval.reviewerDisplayName ||
-                  approval.supervisor?.fullName ||
-                  approval.reviewerType}
-              </Chip>
-            ))}
-          </div>
-        </Panel>
-      )}
-
+<EventSubmissionBlockers
+  key={`blockers:${e.id}`}
+  accessToken={accessToken}
+  event={e}
+  onChanged={updated => setEvent(updated)}
+  onRefresh={() => setRetry(n => n + 1)}
+/>
       {st === 'AWAITING_COLLABORATORS' && (
         <Panel className="mb-6 border-dashed bg-butter/30">
           <p className="font-semibold">
@@ -643,10 +767,18 @@ export default function ClubAdminEventDetail({
                     aria-label="Meeting link"
                     value={link}
                     disabled={linkBusy}
-                    onChange={ev => {
-                      setLink(ev.target.value)
-                      setLinkErr(null)
-                    }}
+onChange={ev => {
+  if (!linkVersion) {
+    setLinkVersion({
+      revision: e.revision,
+      updatedAt: e.updatedAt,
+    })
+  }
+
+  setLink(ev.target.value)
+  setLinkErr(null)
+  setLinkSuccess('')
+}}
                   />
 
                   <Btn
@@ -674,7 +806,14 @@ export default function ClubAdminEventDetail({
                     Remove link
                   </Btn>
                 )}
-
+{linkSuccess && (
+  <p
+    role="status"
+    className="mt-2 text-sm font-medium text-[#16342a]"
+  >
+    {linkSuccess}
+  </p>
+)}
                 {linkErr && (
                   <p
                     role="alert"
@@ -749,26 +888,19 @@ export default function ClubAdminEventDetail({
           </Panel>
         )}
 
-      {/* Sprint 8 collaboration extension.
-          Completely absent for single-club events. */}
-
-      {others.length > 0 && (
-        <Panel
-          className="mt-6"
-          title="Collaborating clubs"
-        >
-          <div className="flex flex-wrap gap-2">
-            {others.map(item => (
-              <Chip
-                key={item.id}
-                className="bg-lilac text-plum"
-              >
-                {item.club.name}
-              </Chip>
-            ))}
-          </div>
-        </Panel>
-      )}
+{(e.collaborators.length > 0 || inviting) && (
+  <div id="event-collaborations">
+    <EventCollaborations
+      key={e.id}
+      accessToken={accessToken}
+      event={e}
+      inviting={inviting}
+      onClose={() => setInviting(false)}
+      onChanged={updated => setEvent(updated)}
+      onRefresh={() => setRetry(n => n + 1)}
+    />
+  </div>
+)}
 
       {/* TODO(Sprint 9): Connect actual roster,
           membership pricing, payments and CSV export. */}

@@ -20,10 +20,12 @@ import {
 import ClubAdminEvents from './ClubAdminEvents'
 import ClubAdminEventDetail from './ClubAdminEventDetail'
 import ClubAdminEventEditor from './ClubAdminEventEditor'
-
+import ClubAdminInbox from './ClubAdminInbox'
 import type {
   ManagementEvent,
 } from '../api/events.types'
+
+
 
 type Club = {
   id: string
@@ -230,6 +232,15 @@ if (section === 'events') {
     />
   )
 }
+if (section === 'messages') {
+  return (
+    <ClubAdminInbox
+      key={`${clubId}:${accessToken}`}
+      accessToken={accessToken}
+      clubId={clubId}
+    />
+  )
+}
 if (section === 'members') {
   return (
     <ClubAdminMembers
@@ -275,14 +286,21 @@ if (section === 'payments') {
         setSection('members')
       }}
 
-      onPayments={() => {
-        setSection('payments')
-      }}
+
 
       onEvents={() => {
         setSection('events')
       }}
+onCreateEvent={() => {
+  createNewEvent()
+  setSection('events')
+}}
 
+onOpenEvent={eventId => {
+  setEventEditor(null)
+  openEventDetail(eventId)
+  setSection('events')
+}}
       onMessages={() => {
         setSection('messages')
       }}

@@ -48,6 +48,7 @@ export type EventFeedData = {
 }
 
 type EventFeedProps = {
+    filterable?: boolean
   events: EventFeedData[]
   onEventClick?: (id: string) => void
   limit?: number
@@ -84,12 +85,18 @@ export default function EventFeed({
   emptyMessage = 'Nothing scheduled here yet. Check back soon.',
   sortOrder = 'asc',
   isPast = false,
+    filterable = true,
 }: EventFeedProps) {
   const [type, setType] = useState<EventType | 'All'>('All')
   const availableTypes = types.filter((item) => item === 'All' || events.some((event) => event.type === item))
 
   const filteredEvents = events
-    .filter((event) => type === 'All' || event.type === type)
+    .filter(
+  event =>
+    !filterable ||
+    type === 'All' ||
+    event.type === type,
+)
     .slice()
     .sort((a, b) => {
   const first =
@@ -124,6 +131,7 @@ export default function EventFeed({
 
   return (
     <div>
+      {filterable && (
       <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto" role="group" aria-label="Filter events by type">
         {availableTypes.map((item) => (
           <button
@@ -139,7 +147,7 @@ export default function EventFeed({
           </button>
         ))}
       </div>
-
+)}
       {filteredEvents.length === 0 && (
         <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
           {emptyMessage}

@@ -455,6 +455,9 @@ if (page === 'admin' || page === 'staff') {
       ? session.accessToken
       : null
   }
+  key={selectedClubId}
+onClubClick={openClub}
+isSignedIn={Boolean(session)}
 
   onSignIn={() => setPage('signin')}
 

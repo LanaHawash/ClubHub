@@ -37,6 +37,19 @@ import type {
   StudentMembership,
   MembershipCardStudent,
 } from '../api/membership.types'
+import EventFeed, {
+  type EventFeedData,
+} from '../components/EventFeed'
+
+import EventModal from '../components/EventModal'
+
+import {
+  getClubPublicEvents,
+} from '../api/events'
+
+import {
+  toFeedEvent,
+} from '../utils/toFeedEvent'
 
 type ApiClub = {
   id: string
@@ -128,6 +141,9 @@ type StudentMembershipEligibility = {
 }
 
 type ClubPageProps = {
+    onClubClick: (clubId: string) => void
+
+  isSignedIn: boolean
   clubId: string
 
   onBack: () => void
@@ -279,12 +295,30 @@ export default function ClubPage({
   onSignIn,
 
   onDashboard,
+    onClubClick,
+
+  isSignedIn,
 }: ClubPageProps) {
   const [club, setClub] = useState<ApiClub | null>(null)
   const [leadership, setLeadership] = useState<Leadership | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [leadershipError, setLeadershipError] = useState(false)
+  const [upcomingEvents, setUpcomingEvents] =
+  useState<EventFeedData[]>([])
+
+const [eventsLoading, setEventsLoading] =
+  useState(true)
+
+const [eventsError, setEventsError] =
+  useState('')
+
+const [eventsRetry, setEventsRetry] =
+  useState(0)
+
+const [selectedEventId, setSelectedEventId] =
+  useState<string | null>(null)
+
 const [membershipAvailability, setMembershipAvailability] =
   useState<MembershipAvailability | null>(null)
 
@@ -308,6 +342,46 @@ const [paymentError, setPaymentError] =
 
 const [membershipRefresh, setMembershipRefresh] =
   useState(0)
+  useEffect(() => {
+  const controller = new AbortController()
+
+  setUpcomingEvents([])
+  setSelectedEventId(null)
+  setEventsLoading(true)
+  setEventsError('')
+
+  async function loadEvents() {
+    try {
+      const events = await getClubPublicEvents(
+        clubId,
+        { period: 'upcoming' },
+        controller.signal,
+      )
+
+      if (!controller.signal.aborted) {
+        setUpcomingEvents(
+          events.map(toFeedEvent),
+        )
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setEventsError(
+          cause instanceof Error
+            ? cause.message
+            : 'Unable to load upcoming events.',
+        )
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setEventsLoading(false)
+      }
+    }
+  }
+
+  void loadEvents()
+
+  return () => controller.abort()
+}, [clubId, eventsRetry, membershipRefresh])
 
 const paymentSubmissionRef =
   useRef(false)
@@ -911,11 +985,52 @@ if (
             {leadership?.supervisor && <p className="mt-4 flex items-center gap-2 text-sm text-ink-2"><ShieldCheck size={16} /> Supervised by {leadership.supervisor}</p>}
             {!leadership?.supervisor && !leadershipError && <p className="mt-4 flex items-center gap-2 text-sm text-ink-2"><ShieldCheck size={16} /> No supervisor assigned.</p>}
           </section>
-          <section>
-            <p className="font-mono text-xs uppercase tracking-[0.2em] text-rose">What's on</p>
-            <h2 className="mt-2 font-display text-5xl">Upcoming events</h2>
-            <p className="mt-6 text-ink-2">Club events will appear here.</p>
-          </section>
+{club.status === 'ACTIVE' && (
+  <section>
+    <p className="font-mono text-xs uppercase tracking-[0.2em] text-rose">
+      What's on
+    </p>
+
+    <h2 className="mt-2 font-display text-5xl">
+      Upcoming events
+    </h2>
+
+    <div className="mt-6">
+      {eventsLoading ? (
+        <p
+          role="status"
+          className="text-ink-2"
+        >
+          Loading upcoming events...
+        </p>
+      ) : eventsError ? (
+        <div role="alert">
+          <p className="text-sm text-rose">
+            Unable to load upcoming events.
+          </p>
+
+          <button
+            type="button"
+            onClick={() =>
+              setEventsRetry(value => value + 1)
+            }
+            className="mt-3 rounded-full border border-ink/20 px-4 py-2 text-sm font-semibold hover:border-ink"
+          >
+            Retry
+          </button>
+        </div>
+      ) : (
+        <EventFeed
+          events={upcomingEvents}
+          accessToken={accessToken}
+          filterable={false}
+          limit={Number.POSITIVE_INFINITY}
+          onEventClick={setSelectedEventId}
+        />
+      )}
+    </div>
+  </section>
+)}
         </div>
         <aside className="lg:sticky lg:top-24 lg:self-start">
   <div className="rounded-3xl bg-plum p-7 text-white shadow-xl">
@@ -1376,7 +1491,25 @@ if (
   </div>
 </aside>
       </div>
+<EventModal
+  event={
+    upcomingEvents.find(
+      event => event.id === selectedEventId,
+    ) ?? null
+  }
+  isPast={false}
+  isSignedIn={isSignedIn}
+  accessToken={accessToken}
+  onSignIn={onSignIn}
+  onClose={() => setSelectedEventId(null)}
+  onClubClick={targetClubId => {
+    setSelectedEventId(null)
 
+    if (targetClubId !== clubId) {
+      onClubClick(targetClubId)
+    }
+  }}
+/>
       {joinOpen &&
         membershipEligibility?.membership &&
         (

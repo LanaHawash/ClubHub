@@ -42,6 +42,7 @@ type SupervisorClub = {
 
 type Props = {
   accessToken: string
+  initialClubId?: string | null
 }
 
 type ClubTab =
@@ -75,6 +76,7 @@ const tabs: {
 
 export default function SupervisorClubsPage({
   accessToken,
+  initialClubId,
 }: Props) {
   const [clubs, setClubs] =
     useState<SupervisorClub[]>([])
@@ -88,9 +90,10 @@ export default function SupervisorClubsPage({
   const [refreshVersion, setRefreshVersion] =
     useState(0)
 
-  const [selectedClubId, setSelectedClubId] =
-    useState<string | null>(null)
-
+const [selectedClubId, setSelectedClubId] =
+  useState<string | null>(
+    initialClubId ?? null,
+  )
   const [tab, setTab] =
     useState<ClubTab>('overview')
 

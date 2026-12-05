@@ -1,0 +1,723 @@
+import { useEffect, useRef, useState } from 'react'
+import { Check, Mail, Users, X } from 'lucide-react'
+
+import {
+  acceptEventInvitation,
+  declineEventInvitation,
+  getEventInvitations,
+  EventApiError,
+} from '../api/events'
+
+import type {
+  EventInvitation,
+} from '../api/events.types'
+
+import {
+  formatEventDate,
+  formatEventTime,
+  formatEventDeadline,
+} from '../utils/eventDates'
+
+import {
+  Btn,
+  Chip,
+  Empty,
+  PageHead,
+  cx,
+  inputCls,
+} from './EventAdminUI'
+
+type Props = {
+  accessToken: string
+  clubId: string
+}
+
+const statusStyle = {
+  PENDING: 'bg-butter text-ink',
+  ACCEPTED: 'bg-mint text-[#16342a]',
+  DECLINED: 'bg-rose-soft text-[#8a1f47]',
+}
+
+const statusLabel = {
+  PENDING: 'Pending',
+  ACCEPTED: 'Accepted',
+  DECLINED: 'Declined',
+}
+
+export default function ClubAdminInbox({
+  accessToken,
+  clubId,
+}: Props) {
+  const [invitations, setInvitations] =
+    useState<EventInvitation[]>([])
+
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [retry, setRetry] = useState(0)
+
+  const [openId, setOpenId] =
+    useState<string | null>(null)
+
+  const [decliningId, setDecliningId] =
+    useState<string | null>(null)
+
+  const [note, setNote] = useState('')
+
+  const [busyId, setBusyId] =
+    useState<string | null>(null)
+
+  const lock = useRef(false)
+  const generation = useRef(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    let inProgress = false
+
+    async function load() {
+      if (
+        controller.signal.aborted ||
+        inProgress ||
+        lock.current
+      ) {
+        return
+      }
+
+      inProgress = true
+
+      const requestGeneration = generation.current
+
+      try {
+        const collected: EventInvitation[] = []
+
+        let page = 1
+        const limit = 100
+        let total = 0
+
+        do {
+          const result = await getEventInvitations(
+            accessToken,
+            clubId,
+            { page, limit },
+            controller.signal,
+          )
+
+          collected.push(...result.items)
+          total = result.total
+          page += 1
+
+          if (result.items.length === 0) break
+        } while (
+          collected.length < total &&
+          !controller.signal.aborted
+        )
+
+        if (
+          !controller.signal.aborted &&
+          requestGeneration === generation.current &&
+          !lock.current
+        ) {
+          setInvitations(
+            Array.from(
+              new Map(
+                collected.map(item => [item.id, item]),
+              ).values(),
+            ),
+          )
+
+          setError('')
+        }
+      } catch (cause) {
+        if (
+          !controller.signal.aborted &&
+          requestGeneration === generation.current
+        ) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : 'Unable to load invitations.',
+          )
+        }
+      } finally {
+        inProgress = false
+
+        if (!controller.signal.aborted) {
+          setLoading(false)
+        }
+      }
+    }
+
+    void load()
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void load()
+      }
+    }, 15000)
+
+    function onFocus() {
+      void load()
+    }
+
+    window.addEventListener('focus', onFocus)
+
+    return () => {
+      controller.abort()
+      window.clearInterval(interval)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [accessToken, clubId, retry])
+
+  const pendingCount = invitations.filter(
+    item =>
+      item.status === 'PENDING' &&
+      item.event.permissions.canRespond,
+  ).length
+
+  async function respond(
+    invitation: EventInvitation,
+    accept: boolean,
+  ) {
+    if (
+      lock.current ||
+      error ||
+      !invitation.event.permissions.canRespond ||
+      invitation.clubId !== clubId
+    ) {
+      return
+    }
+
+    lock.current = true
+    generation.current += 1
+
+    setBusyId(invitation.id)
+    setActionError('')
+
+    try {
+      const updated = accept
+        ? await acceptEventInvitation(
+            accessToken,
+            invitation.event.id,
+            clubId,
+            invitation.event.revision,
+          )
+        : await declineEventInvitation(
+            accessToken,
+            invitation.event.id,
+            clubId,
+            invitation.event.revision,
+            note.trim() || undefined,
+          )
+
+      const collaboration = updated.collaborators.find(
+        item => item.clubId === clubId,
+      )
+
+      setInvitations(previous =>
+        previous.map(item =>
+          item.id === invitation.id
+            ? {
+                ...item,
+                event: updated,
+                status:
+                  collaboration?.status ??
+                  (accept ? 'ACCEPTED' : 'DECLINED'),
+                acceptedRevision:
+                  collaboration?.acceptedRevision ?? null,
+                respondedAt:
+                  collaboration?.respondedAt ?? null,
+                responseNote:
+                  collaboration?.responseNote ?? null,
+              }
+            : item,
+        ),
+      )
+
+      setDecliningId(null)
+      setNote('')
+    } catch (cause) {
+      setActionError(
+        cause instanceof EventApiError &&
+        cause.status === 409
+          ? 'The proposal has changed. Review the latest version before responding again.'
+          : cause instanceof Error
+            ? cause.message
+            : 'Unable to respond to invitation.',
+      )
+
+      setDecliningId(null)
+      setOpenId(null)
+    } finally {
+      lock.current = false
+      setBusyId(null)
+      setRetry(n => n + 1)
+    }
+  }
+
+  return (
+    <>
+      <PageHead
+        eyebrow="Messages"
+        title="Inbox"
+        sub={
+          pendingCount > 0
+            ? `Messages and notices for your club. ${pendingCount} collaboration invitation${pendingCount === 1 ? '' : 's'} awaiting your response.`
+            : 'Messages and notices for your club.'
+        }
+      />
+
+      {/* Original Figma administrative notices section.
+          Notification delivery is not connected yet. */}
+
+      <section className="mb-8">
+        <h2 className="mb-3 font-display text-2xl">
+          From the Deanship and your supervisor
+        </h2>
+
+        <Empty
+          title="Administrative notices"
+          body="Administrative message delivery is not connected yet. Event approval decisions are available in Events."
+        />
+      </section>
+
+      {loading && (
+        <p role="status" className="mb-8 text-sm text-ink-2">
+          Loading collaboration invitations…
+        </p>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="mb-8 rounded-2xl border border-rose/30 bg-card p-5"
+        >
+          <p className="text-sm text-[#8a1f47]">
+            {error}
+          </p>
+
+          <Btn
+            size="sm"
+            v="ghost"
+            className="mt-3"
+            onClick={() => setRetry(n => n + 1)}
+          >
+            Retry
+          </Btn>
+        </div>
+      )}
+
+      {actionError && (
+        <p
+          role="alert"
+          className="mb-4 text-sm font-semibold text-[#8a1f47]"
+        >
+          {actionError}
+        </p>
+      )}
+
+      {/* Sprint 8 collaboration invitation extension. */}
+
+      {invitations.length > 0 && (
+        <section className="mb-8">
+          <h2 className="mb-3 font-display text-2xl">
+            Collaboration invitations
+          </h2>
+
+          <ul className="space-y-3">
+            {invitations.map(invitation => {
+              const e = invitation.event
+              const open = openId === invitation.id
+              const declining =
+                decliningId === invitation.id
+
+              const canRespond =
+                invitation.status === 'PENDING' &&
+                e.permissions.canRespond
+
+              const busy = busyId === invitation.id
+
+              return (
+                <li
+                  key={invitation.id}
+                  className={cx(
+                    'rounded-2xl border p-5',
+                    canRespond
+                      ? 'border-rose bg-card'
+                      : 'border-ink/10 bg-card',
+                  )}
+                >
+                  <div className="flex flex-wrap items-start gap-3">
+                    <Chip
+                      className={
+                        statusStyle[invitation.status]
+                      }
+                    >
+                      {statusLabel[invitation.status]}
+                    </Chip>
+
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className={cx(
+                          canRespond && 'font-bold',
+                        )}
+                      >
+                        {e.club.name}
+                      </p>
+
+                      <div className="mt-2 rounded-xl bg-paper p-3 text-sm leading-relaxed">
+                        <p className="font-semibold">
+                          {e.title}
+                        </p>
+
+                        <p className="mt-1 text-ink-2">
+                          {formatEventDate(e)}
+                          {' · '}
+                          {formatEventTime(e)}
+                        </p>
+
+                        <p className="text-ink-2">
+                          {e.deliveryMode === 'ONLINE'
+                            ? 'Online'
+                            : 'In person'}
+                          {e.location
+                            ? ` · ${e.location}`
+                            : ''}
+                        </p>
+                      </div>
+
+                      <p className="mt-2 text-xs text-ink-2">
+                        Proposal revision {e.revision}
+                      </p>
+                    </div>
+
+                    <Btn
+                      size="sm"
+                      v="ghost"
+                      aria-expanded={open}
+                      disabled={busyId !== null}
+                      onClick={() => {
+                        setOpenId(
+                          open ? null : invitation.id,
+                        )
+
+                        setDecliningId(null)
+                        setNote('')
+                        setActionError('')
+                      }}
+                    >
+                      {open ? 'Close' : 'Review proposal'}
+                    </Btn>
+                  </div>
+
+                  {open && (
+                    <div className="anim-rise mt-5 border-t border-ink/10 pt-5">
+                      <div className="grid gap-5 sm:grid-cols-[1fr_1.5fr]">
+                        {e.imageUrl ? (
+                          <img
+                            src={e.imageUrl}
+                            alt=""
+                            className="aspect-video w-full rounded-2xl object-cover"
+                          />
+                        ) : (
+                          <div className="grid aspect-video place-items-center rounded-2xl bg-paper-2 text-ink-2">
+                            <Users size={28} />
+                          </div>
+                        )}
+
+                        <div className="min-w-0">
+                          <h3 className="font-display text-3xl leading-tight">
+                            {e.title}
+                          </h3>
+
+                          <p className="mt-2 text-sm font-semibold">
+                            Organized by {e.club.name}
+                          </p>
+
+                          <p className="mt-3 whitespace-pre-wrap break-words rounded-2xl bg-paper p-4 text-sm leading-relaxed">
+                            {e.description ||
+                              'No description provided.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <dl className="mt-5 grid gap-4 rounded-2xl bg-paper p-4 text-sm sm:grid-cols-2">
+                        <div>
+                          <dt className="text-ink-2">
+                            Event type
+                          </dt>
+                          <dd className="font-semibold capitalize">
+                            {e.category
+                              .toLowerCase()
+                              .replaceAll('_', ' ')}
+                          </dd>
+                        </div>
+
+                        <div>
+                          <dt className="text-ink-2">
+                            Starts
+                          </dt>
+                          <dd className="font-semibold">
+                            {formatEventDate(e)}
+                            {' · '}
+                            {formatEventTime(e)}
+                          </dd>
+                        </div>
+
+                        <div>
+                          <dt className="text-ink-2">
+                            Ends
+                          </dt>
+                          <dd className="font-semibold">
+                            {formatEventDeadline(e.endsAt)}
+                          </dd>
+                        </div>
+
+                        <div>
+                          <dt className="text-ink-2">
+                            Location
+                          </dt>
+                          <dd className="font-semibold">
+                            {e.location || 'Location TBA'}
+                          </dd>
+                        </div>
+
+                        <div>
+                          <dt className="text-ink-2">
+                            Seats
+                          </dt>
+                          <dd className="font-semibold">
+                            {!e.registrationOpen
+                              ? 'Registration not required'
+                              : e.capacity ?? 'Unlimited'}
+                          </dd>
+                        </div>
+
+                        <div>
+                          <dt className="text-ink-2">
+                            Registration closes
+                          </dt>
+                          <dd className="font-semibold">
+                            {e.registrationOpen
+                              ? formatEventDeadline(
+                                  e.registrationDeadlineAt,
+                                )
+                              : 'Not applicable'}
+                          </dd>
+                        </div>
+
+                        <div>
+                          <dt className="text-ink-2">
+                            Fee
+                          </dt>
+                          <dd className="font-semibold">
+                            {e.isFree ? (
+                              'Free'
+                            ) : (
+                              <>
+                                <span className="block">
+                                  Members: {e.memberFee} ILS
+                                </span>
+
+                                {e.eligibility !==
+                                  'CLUB_MEMBERS' && (
+                                  <span className="block">
+                                    Nonmembers: {e.nonMemberFee} ILS
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </dd>
+                        </div>
+
+                        <div>
+                          <dt className="text-ink-2">
+                            Certificate
+                          </dt>
+                          <dd className="font-semibold">
+                            {e.issuesCertificate
+                              ? 'Issues a certificate'
+                              : 'No certificate'}
+                          </dd>
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <dt className="text-ink-2">
+                            Eligibility
+                          </dt>
+
+                          <dd className="font-semibold">
+                            {e.eligibility ===
+                            'CLUB_MEMBERS'
+                              ? 'Participating club members only'
+                              : 'Membership not required'}
+
+                            {[
+                              ...e.eligibleFaculties,
+                              ...e.eligibleMajors,
+                            ].length > 0 ? (
+                              <span className="mt-1 block">
+                                {[
+                                  ...e.eligibleFaculties,
+                                  ...e.eligibleMajors,
+                                ]
+                                  .map(item => item.name)
+                                  .join(' · ')}
+                              </span>
+                            ) : (
+                              <span className="mt-1 block">
+                                Any major
+                              </span>
+                            )}
+                          </dd>
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <dt className="text-ink-2">
+                            Invited clubs
+                          </dt>
+
+                          <dd className="mt-2 flex flex-wrap gap-2">
+                            {e.collaborators.map(item => (
+                              <Chip
+                                key={item.id}
+                                className="bg-lilac text-plum"
+                              >
+                                {item.club.name}
+                                {' · '}
+                                {statusLabel[item.status]}
+                              </Chip>
+                            ))}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      {invitation.responseNote && (
+                        <p className="mt-4 whitespace-pre-wrap rounded-xl bg-paper p-3 text-sm">
+                          {invitation.responseNote}
+                        </p>
+                      )}
+
+                      {canRespond && !declining && (
+                        <div className="mt-5 flex flex-wrap gap-2">
+                          <Btn
+                            size="sm"
+                            disabled={
+                              busyId !== null || !!error
+                            }
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Accept collaboration on revision ${e.revision} of "${e.title}"?`,
+                                )
+                              ) {
+                                void respond(invitation, true)
+                              }
+                            }}
+                          >
+                            <Check size={15} />
+                            {busy ? 'Responding…' : 'Accept'}
+                          </Btn>
+
+                          <Btn
+                            size="sm"
+                            v="ghost"
+                            disabled={
+                              busyId !== null || !!error
+                            }
+                            onClick={() => {
+                              setDecliningId(invitation.id)
+                              setNote('')
+                            }}
+                          >
+                            <X size={15} />
+                            Decline
+                          </Btn>
+                        </div>
+                      )}
+
+                      {canRespond && declining && (
+                        <div className="mt-5 rounded-2xl bg-paper p-4">
+                          <label className="block text-sm font-semibold">
+                            Reason for declining (optional)
+
+                            <textarea
+                              className={
+                                inputCls +
+                                ' mt-2 min-h-24'
+                              }
+                              value={note}
+                              maxLength={500}
+                              disabled={busy}
+                              onChange={ev =>
+                                setNote(ev.target.value)
+                              }
+                            />
+                          </label>
+
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Btn
+                              size="sm"
+                              v="rose"
+                              disabled={busy || !!error}
+                              onClick={() =>
+                                void respond(invitation, false)
+                              }
+                            >
+                              Confirm decline
+                            </Btn>
+
+                            <Btn
+                              size="sm"
+                              v="ghost"
+                              disabled={busy}
+                              onClick={() => {
+                                setDecliningId(null)
+                                setNote('')
+                              }}
+                            >
+                              Cancel
+                            </Btn>
+                          </div>
+                        </div>
+                      )}
+
+                      {!canRespond && (
+                        <p className="mt-4 text-sm text-ink-2">
+                          {invitation.status === 'ACCEPTED'
+                            ? 'Your club has accepted this proposal.'
+                            : invitation.status === 'DECLINED'
+                              ? 'Your club declined this invitation.'
+                              : 'This invitation cannot currently be answered.'}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* Original Figma student messages section.
+          Student messaging API will be connected separately. */}
+
+      <section>
+        <h2 className="mb-3 font-display text-2xl">
+          From students
+        </h2>
+
+        <Empty
+          title="Student messages"
+          body="Student messages will appear here when club messaging is connected."
+          action={
+            <span className="inline-grid size-12 place-items-center rounded-full bg-rose-soft">
+              <Mail size={22} />
+            </span>
+          }
+        />
+      </section>
+    </>
+  )
+}

@@ -11,6 +11,19 @@ import {
 import { Btn } from '../components/PaymentUI'
 
 import { useClubFinances } from '../hooks/useClubFinances'
+import {
+  useClubOverviewEvents,
+} from '../hooks/useClubOverviewEvents'
+
+import {
+  formatEventDate,
+  formatEventTime,
+} from '../utils/eventDates'
+
+import {
+  StatusChip,
+} from './EventAdminUI'
+
 
 import {
   formatFinanceAmount,
@@ -22,8 +35,10 @@ type Props = {
   clubName: string
 
   onMembers: () => void
-  onPayments: () => void
+
   onEvents: () => void
+  onCreateEvent: () => void
+onOpenEvent: (eventId: string) => void
   onMessages: () => void
 }
 
@@ -136,9 +151,11 @@ export default function ClubAdminOverview({
   clubName,
 
   onMembers,
-  onPayments,
+
   onEvents,
   onMessages,
+  onCreateEvent,
+  onOpenEvent,
 }: Props) {
   const {
     data,
@@ -149,20 +166,14 @@ export default function ClubAdminOverview({
     accessToken,
     clubId,
   )
-
+const eventData = useClubOverviewEvents(
+  accessToken,
+  clubId,
+)
   const current = data?.current
-
-  const ordinaryCash =
-    current?.pendingCash.ordinary
-
-  const boardCash =
-    current?.pendingCash.boardNomination
 
   const pendingApplications =
     current?.pendingApplicationCount ?? 0
-
-  const refundRequiredCount =
-    current?.refundRequiredCount ?? 0
 
   function money(
     amount: string | null | undefined,
@@ -173,12 +184,12 @@ export default function ClubAdminOverview({
     )
   }
 
-  const hasAttention =
-    pendingApplications > 0 ||
-    (ordinaryCash?.count ?? 0) > 0 ||
-    (boardCash?.count ?? 0) > 0 ||
-    refundRequiredCount > 0
-
+const hasAttention =
+  pendingApplications > 0 ||
+  eventData.awaitingApproval.length > 0 ||
+  eventData.needsChanges.length > 0 ||
+  eventData.awaitingCollaborators.length > 0 ||
+  eventData.pendingInvitations.length > 0
   return (
     <>
 
@@ -209,14 +220,13 @@ export default function ClubAdminOverview({
 
         </div>
 
-        <Btn
-          type="button"
-          disabled
-          title="Available when event management is implemented"
-        >
-          <CalendarPlus size={17} />
-          New event
-        </Btn>
+<Btn
+  type="button"
+  onClick={onCreateEvent}
+>
+  <CalendarPlus size={17} />
+  New event
+</Btn>
 
       </div>
 
@@ -246,11 +256,21 @@ export default function ClubAdminOverview({
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
 
-        <Stat
-          label="Upcoming events"
-          value="—"
-          hint="Coming later"
-        />
+<Stat
+  label="Upcoming events"
+  value={
+    eventData.loading || eventData.error
+      ? '—'
+      : eventData.upcoming.length
+  }
+  hint={
+    eventData.loading
+      ? 'Loading events…'
+      : eventData.error
+        ? 'Event information unavailable'
+        : `${eventData.awaitingApproval.length} awaiting approval`
+  }
+/>
 
         <Stat
           label="Registrations"
@@ -300,21 +320,86 @@ export default function ClubAdminOverview({
           }
         >
 
-          <Empty
-            title="Nothing scheduled"
-
-            body="Post your first event and students will see it right away once it is approved."
-
-            action={
-              <Btn
-                type="button"
-                disabled
-                title="Available in a future sprint"
-              >
-                Create event
-              </Btn>
-            }
+{eventData.loading ? (
+  <p
+    role="status"
+    className="text-sm text-ink-2"
+  >
+    Loading events…
+  </p>
+) : eventData.error ? (
+  <Empty
+    title="Unable to load events"
+    body={eventData.error}
+    action={
+      <Btn
+        size="sm"
+        onClick={eventData.refresh}
+      >
+        Retry
+      </Btn>
+    }
+  />
+) : eventData.upcoming.length === 0 ? (
+  <Empty
+    title="Nothing scheduled"
+    body="Post your first event and students will see it once it is approved."
+    action={
+      <Btn
+        type="button"
+        onClick={onCreateEvent}
+      >
+        Create event
+      </Btn>
+    }
+  />
+) : (
+  <div className="space-y-3">
+    {eventData.upcoming.slice(0, 4).map(event => (
+      <button
+        key={event.id}
+        type="button"
+        onClick={() => onOpenEvent(event.id)}
+        className="flex w-full items-center gap-3 rounded-2xl bg-paper p-3 text-left transition hover:ring-2 hover:ring-rose"
+      >
+        {event.imageUrl ? (
+          <img
+            src={event.imageUrl}
+            alt=""
+            className="size-16 shrink-0 rounded-xl object-cover"
           />
+        ) : (
+          <span className="grid size-16 shrink-0 place-items-center rounded-xl bg-lilac/40">
+            <CalendarPlus size={22} />
+          </span>
+        )}
+
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">
+            {event.title}
+          </p>
+
+          <p className="mt-1 text-xs text-ink-2">
+            {formatEventDate(event)}
+            {' · '}
+            {formatEventTime(event)}
+          </p>
+
+          <p className="mt-1 truncate text-xs text-ink-2">
+            {event.location || 'Location TBA'}
+          </p>
+        </div>
+
+        <ChevronRight
+          size={16}
+          className="shrink-0"
+        />
+      </button>
+    ))}
+  </div>
+)}
+
+
 
         </Panel>
 
@@ -344,7 +429,13 @@ export default function ClubAdminOverview({
               </span>
 
               <span className="block text-ink-2">
-                Messages coming in a future sprint.
+                {eventData.loading
+  ? 'Loading collaboration invitations…'
+  : eventData.error
+    ? 'Invitation information unavailable.'
+    : eventData.pendingInvitations.length > 0
+      ? `${eventData.pendingInvitations.length} collaboration invitation${eventData.pendingInvitations.length === 1 ? '' : 's'} awaiting your response.`
+      : 'No collaboration invitations awaiting response.'}
               </span>
 
             </div>
@@ -356,7 +447,111 @@ export default function ClubAdminOverview({
           <Panel title="Needs your attention">
 
             <ul className="space-y-2 text-sm">
+{eventData.loading && (
+  <li className="text-ink-2">
+    Loading event information…
+  </li>
+)}
 
+{eventData.error && (
+  <li className="text-ink-2">
+    Event information unavailable.
+  </li>
+)}
+
+{!eventData.loading && !eventData.error && (
+  <>
+  {eventData.awaitingApproval.map(event => (
+  <li key={`approval:${event.id}`}>
+    <button
+      type="button"
+      onClick={() => onOpenEvent(event.id)}
+      className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
+    >
+      <span
+        className="min-w-0 flex-1 truncate font-semibold"
+        title={event.title}
+      >
+        {event.title}
+      </span>
+
+      <StatusChip status={event.status} />
+    </button>
+  </li>
+))}
+    {eventData.needsChanges.map(event => (
+      <li key={`rejected:${event.id}`}>
+        <button
+          type="button"
+          onClick={() => onOpenEvent(event.id)}
+          className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
+        >
+          <span className="min-w-0">
+            <span className="block font-semibold">
+              {event.title}
+            </span>
+
+            <span className="block text-xs text-ink-2">
+              Event needs changes
+            </span>
+          </span>
+
+          <span className="shrink-0 rounded-full bg-rose-soft px-3 py-1 text-xs font-semibold">
+            Review
+          </span>
+        </button>
+      </li>
+    ))}
+
+    {eventData.awaitingCollaborators.map(event => (
+      <li key={`collaboration:${event.id}`}>
+        <button
+          type="button"
+          onClick={() => onOpenEvent(event.id)}
+          className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
+        >
+          <span className="min-w-0">
+            <span className="block font-semibold">
+              {event.title}
+            </span>
+
+            <span className="block text-xs text-ink-2">
+              Collaboration or submission requirements
+            </span>
+          </span>
+
+          <ChevronRight
+            size={16}
+            className="shrink-0"
+          />
+        </button>
+      </li>
+    ))}
+
+    {eventData.pendingInvitations.length > 0 && (
+      <li>
+        <button
+          type="button"
+          onClick={onMessages}
+          className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
+        >
+          <span className="font-semibold">
+            {eventData.pendingInvitations.length}
+            {' collaboration '}
+            {eventData.pendingInvitations.length === 1
+              ? 'invitation'
+              : 'invitations'}
+          </span>
+
+          <ChevronRight
+            size={16}
+            className="shrink-0"
+          />
+        </button>
+      </li>
+    )}
+  </>
+)}
               {loading && (
                 <li className="text-ink-2">
                   Loading membership information...
@@ -399,107 +594,18 @@ export default function ClubAdminOverview({
                     </li>
                   )}
 
-                  {ordinaryCash &&
-                    ordinaryCash.count > 0 && (
-                      <li>
+                  
 
-                        <button
-                          type="button"
-                          onClick={onPayments}
-                          className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
-                        >
+                 
 
-                          <span className="min-w-0">
 
-                            <span className="block font-semibold">
-                              {ordinaryCash.count} cash{' '}
-
-                              {ordinaryCash.count === 1
-                                ? 'payment'
-                                : 'payments'}
-                            </span>
-
-                            <span className="block text-xs text-ink-2">
-                              {money(ordinaryCash.amount)}
-                              {' '}awaiting confirmation
-                            </span>
-
-                          </span>
-
-                          <span className="shrink-0 rounded-full bg-butter px-3 py-1 text-xs font-semibold">
-                            Confirm
-                          </span>
-
-                        </button>
-
-                      </li>
-                    )}
-
-                  {boardCash &&
-                    boardCash.count > 0 && (
-                      <li>
-
-                        <button
-                          type="button"
-                          onClick={onPayments}
-                          className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
-                        >
-
-                          <span className="min-w-0">
-
-                            <span className="block font-semibold">
-                              Board nominations
-                            </span>
-
-                            <span className="block text-xs text-ink-2">
-                              {money(boardCash.amount)}
-                              {' '}awaiting payment
-                            </span>
-
-                          </span>
-
-                          <span className="shrink-0 rounded-full bg-butter px-3 py-1 text-xs font-semibold">
-                            Deanship
-                          </span>
-
-                        </button>
-
-                      </li>
-                    )}
-
-                  {refundRequiredCount > 0 && (
-                    <li>
-
-                      <button
-                        type="button"
-                        onClick={onPayments}
-                        className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
-                      >
-
-                        <span className="font-semibold">
-
-                          {refundRequiredCount} refund{' '}
-
-                          {refundRequiredCount === 1
-                            ? 'review'
-                            : 'reviews'}
-
-                        </span>
-
-                        <span className="shrink-0 rounded-full bg-rose-soft px-3 py-1 text-xs font-semibold">
-                          Review
-                        </span>
-
-                      </button>
-
-                    </li>
-                  )}
-
-                  {!hasAttention && (
-                    <li className="text-ink-2">
-                      You are all caught up.
-                    </li>
-                  )}
+{!hasAttention &&
+  !eventData.loading &&
+  !eventData.error && (
+    <li className="text-ink-2">
+      You are all caught up.
+    </li>
+  )}
 
                 </>
               )}

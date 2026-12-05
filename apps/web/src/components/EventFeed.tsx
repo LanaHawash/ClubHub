@@ -1,5 +1,14 @@
 import { useState } from 'react'
-
+import {
+  eventCategoryTone,
+  eventFeeLabel,
+  eventCapacityLabel,
+  formatEventFee,
+} from '../utils/eventPresentation'
+import EventPrice from './EventPrice'
+import type {
+  PublicEvent,
+} from '../api/events.types'
 export type EventType =
   | 'Competition'
   | 'Performance'
@@ -13,6 +22,7 @@ export type EventType =
   | 'Other'
 
 export type EventFeedData = {
+    publicEvent?: PublicEvent
   id: string
   title: string
   type: EventType
@@ -38,12 +48,14 @@ export type EventFeedData = {
 }
 
 type EventFeedProps = {
+    filterable?: boolean
   events: EventFeedData[]
   onEventClick?: (id: string) => void
   limit?: number
   emptyMessage?: string
   sortOrder?: 'asc' | 'desc'
   isPast?: boolean
+    accessToken?: string | null
 }
 
 const types: (EventType | 'All')[] = [
@@ -51,18 +63,7 @@ const types: (EventType | 'All')[] = [
   'Seminar', 'Campaign', 'Conference', 'Volunteering', 'Other',
 ]
 
-const TYPE_TONE: Record<EventType, string> = {
-  Workshop: 'bg-mint text-[#16342a]',
-  Competition: 'bg-butter text-ink',
-  Talk: 'bg-lilac text-plum',
-  Social: 'bg-rose-soft text-[#8a1f47]',
-  Performance: 'bg-ink text-paper',
-  Seminar: 'bg-lilac text-plum',
-  Campaign: 'bg-rose-soft text-[#8a1f47]',
-  Conference: 'bg-butter text-ink',
-  Volunteering: 'bg-mint text-[#16342a]',
-  Other: 'bg-paper-2 text-ink',
-}
+
 
 function dayParts(value: string) {
   // The API stores a date-only value. Parse the calendar date directly to avoid
@@ -78,23 +79,59 @@ function dayParts(value: string) {
 
 export default function EventFeed({
   events,
+  accessToken = null,
   onEventClick,
   limit = 5,
   emptyMessage = 'Nothing scheduled here yet. Check back soon.',
   sortOrder = 'asc',
   isPast = false,
+    filterable = true,
 }: EventFeedProps) {
   const [type, setType] = useState<EventType | 'All'>('All')
   const availableTypes = types.filter((item) => item === 'All' || events.some((event) => event.type === item))
 
   const filteredEvents = events
-    .filter((event) => type === 'All' || event.type === type)
+    .filter(
+  event =>
+    !filterable ||
+    type === 'All' ||
+    event.type === type,
+)
     .slice()
-    .sort((a, b) => (sortOrder === 'asc' ? 1 : -1) * a.date.localeCompare(b.date))
+    .sort((a, b) => {
+  const first =
+    a.publicEvent?.startsAt ??
+    `${a.date}T${a.startTime ?? '00:00'}`
+
+  const second =
+    b.publicEvent?.startsAt ??
+    `${b.date}T${b.startTime ?? '00:00'}`
+
+  const direction =
+    sortOrder === 'asc' ? 1 : -1
+
+  if (
+    a.publicEvent?.startsAt &&
+    b.publicEvent?.startsAt
+  ) {
+    return direction * (
+      Date.parse(first) -
+      Date.parse(second)
+    )
+  }
+
+  return direction * (
+    a.date.localeCompare(b.date) ||
+    (a.startTime ?? '').localeCompare(
+      b.startTime ?? '',
+    )
+  )
+})
     .slice(0, limit)
 
   return (
     <div>
+      {filterable && (
       <div className="no-scrollbar mb-6 flex gap-2 overflow-x-auto" role="group" aria-label="Filter events by type">
         {availableTypes.map((item) => (
           <button
@@ -110,7 +147,7 @@ export default function EventFeed({
           </button>
         ))}
       </div>
-
+)}
       {filteredEvents.length === 0 && (
         <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
           {emptyMessage}
@@ -120,16 +157,53 @@ export default function EventFeed({
       <ul className="divide-y divide-ink/15 border-y border-ink/15">
         {filteredEvents.map((event) => {
           const parts = dayParts(event.date)
-          const hasCapacity = event.capacity != null && event.capacity > 0
-          const hasPrice = event.isFree != null || event.fee != null || event.nonMemberFee != null
-          const priceLabel = event.isFree === true || event.fee === 0
-            ? 'Free'
-            : event.nonMemberFee != null
-              ? `${event.nonMemberFee} ${event.currency ?? 'ILS'}`
-              : event.fee != null ? `${event.fee} ${event.currency ?? 'ILS'}` : null
-          const percentage = hasCapacity && event.seatsLeft != null
-            ? Math.min(100, Math.max(0, ((event.capacity! - event.seatsLeft) / event.capacity!) * 100))
-            : 0
+          const hasCapacity =
+  event.capacity != null &&
+  event.capacity > 0
+
+const hasPrice =
+  event.publicEvent !== undefined ||
+  event.isFree != null ||
+  event.fee != null ||
+  event.nonMemberFee != null
+
+const priceLabel = event.publicEvent
+  ? eventFeeLabel(event.publicEvent)
+  : event.isFree === true || event.fee === 0
+    ? 'Free'
+    : event.nonMemberFee != null
+      ? formatEventFee(
+          String(event.nonMemberFee),
+        )
+      : event.fee != null
+        ? formatEventFee(String(event.fee))
+        : null
+
+const capacityLabel = event.publicEvent
+  ? eventCapacityLabel(event.publicEvent)
+  : event.registrationOpen === false
+    ? 'No registration required'
+    : hasCapacity
+      ? event.seatsLeft == null
+        ? `${event.capacity} seats`
+        : `${event.seatsLeft} of ${event.capacity} left`
+      : event.registrationOpen === true
+        ? 'Unlimited seats'
+        : 'Capacity unavailable'
+
+const percentage =
+  hasCapacity && event.seatsLeft != null
+    ? Math.min(
+        100,
+        Math.max(
+          0,
+          (
+            (event.capacity! - event.seatsLeft) /
+            event.capacity!
+          ) * 100,
+        ),
+      )
+    : 0
           const sourceLink = !onEventClick && event.sourceUrl && /^https:\/\//i.test(event.sourceUrl)
           const cardClass = 'group grid w-full grid-cols-[4.5rem_1fr] items-center gap-x-5 gap-y-3 py-6 text-left transition hover:bg-card/70 sm:grid-cols-[6rem_8rem_1fr_auto] sm:px-3'
           const content = (
@@ -140,9 +214,11 @@ export default function EventFeed({
                     {event.date.slice(0, 4)}
                   </p>
                 )}
-                <p className="font-display text-5xl leading-none sm:text-6xl">{parts?.day ?? 'â€”'}</p>
+                <p className="font-display text-5xl leading-none sm:text-6xl">{parts?.day ?? '\u2014'}</p>
                 <p className="font-mono text-[11px] uppercase tracking-widest text-ink-2">
-                  {parts ? `${parts.month} آ· ${parts.weekday}` : 'Date TBA'}
+                  {parts
+  ? `${parts.month} \u00B7 ${parts.weekday}`
+  : 'Date TBA'}
                 </p>
               </div>
 
@@ -156,31 +232,60 @@ export default function EventFeed({
 
               <div className="min-w-0">
                 <div className="mb-2 flex flex-wrap items-center gap-2">
-                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${TYPE_TONE[event.type]}`}>{event.type}</span>
+                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${eventCategoryTone(event.type)}`}>{event.type}</span>
                 </div>
                 <h3 className="font-display text-3xl leading-tight group-hover:underline group-hover:decoration-rose group-hover:underline-offset-4">
                   {event.title}
                 </h3>
-                <p className="mt-1 text-sm text-ink-2">
-                  {event.location ? `${event.location} آ· ` : ''}{event.organizerName}
-                </p>
+<p className="mt-1 text-sm text-ink-2">
+  {[
+    event.location,
+    event.startTime,
+    event.organizerName,
+  ]
+    .filter(Boolean)
+    .join(' · ')}
+</p>
                 {event.description && <p className="mt-2 line-clamp-2 text-sm text-ink-2">{event.description}</p>}
               </div>
 
               <div className="col-span-2 flex items-center justify-between gap-6 sm:col-span-1 sm:flex-col sm:items-end sm:gap-3">
                 {!isPast && hasPrice ? (
                   <>
-                    <p className="font-display text-3xl">{priceLabel}</p>
-                    <div className="w-28">
-                      <div className="h-1.5 overflow-hidden rounded-full bg-ink/10">
-                        <div className="h-full rounded-full bg-rose" style={{ width: `${percentage}%` }} />
-                      </div>
-                      <p className="mt-1 text-right text-xs text-ink-2">
-                        {hasCapacity
-                          ? event.seatsLeft == null ? 'Seat counts coming soon' : `${event.seatsLeft} of ${event.capacity} left`
-                          : 'Unlimited seats'}
-                      </p>
-                    </div>
+{event.publicEvent ? (
+  <EventPrice
+    event={event.publicEvent}
+    accessToken={accessToken}
+  />
+) : (
+  <p className="font-display text-3xl">
+    {priceLabel}
+  </p>
+)}
+<div className="w-28">
+  {hasCapacity &&
+    event.registrationOpen !== false && (
+      <div
+        className="h-1.5 overflow-hidden rounded-full bg-ink/10"
+        aria-label={
+          event.seatsLeft == null
+            ? 'Reservation statistics unavailable'
+            : 'Registration capacity'
+        }
+      >
+        <div
+          className="h-full rounded-full bg-rose"
+          style={{
+            width: `${percentage}%`,
+          }}
+        />
+      </div>
+    )}
+
+  <p className="mt-1 text-right text-xs text-ink-2">
+    {capacityLabel}
+  </p>
+</div>
                   </>
                 ) : (
                   <span className="text-xs text-ink-2">{isPast && event.sourceUrl ? 'Official report ↗' : 'Event details'}</span>

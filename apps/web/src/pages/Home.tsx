@@ -1,44 +1,38 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, Clock, MapPin, ChevronLeft,ChevronRight,Megaphone, } from 'lucide-react'
-import featuredEvent from '../assets/hack.jpg'
-import featuredEvent1 from '../assets/club.webp'
+
 import ClubCard, { scopeLabel, useClubs, useClubEligibility } from '../components/ClubCard'
 import EventCard from '../components/EventCard'
 import EventFeed from '../components/EventFeed'
 import EventModal from '../components/EventModal'
-import type { EventFeedData, EventType } from '../components/EventFeed'
+import type {
+  EventFeedData,
+} from '../components/EventFeed'
 
-type ApiEvent = {
-  id: string
-  title: string
-  description: string
-  category: string
-  startDate: string
-  endDate: string | null
-  startTime: string | null
-  location: string | null
-  imageUrl: string | null
-  sourceUrl: string | null
-  registrationOpen: boolean
-  registrationDeadline: string | null
-  isFree: boolean
-  memberFee: string
-  nonMemberFee: string
-  capacity: number | null
-  club: {
-    id: string
-    name: string
-  }
-}
-const categoryNames: Record<string, EventType> = {
-  WORKSHOP: 'Workshop',
-  SEMINAR: 'Seminar',
-  CAMPAIGN: 'Campaign',
-  CONFERENCE: 'Conference',
-  SOCIAL: 'Social',
-  VOLUNTEERING: 'Volunteering',
-  OTHER: 'Other',
-}
+import {
+  getPublicEvents,
+} from '../api/events'
+
+import {
+  toFeedEvent,
+} from '../utils/toFeedEvent'
+
+import {
+  eventSortTime,
+} from '../utils/eventDates'
+
+import {
+  Btn,
+} from '../staff/EventAdminUI'
+
+import {
+  eventFeeLabel,
+  formatEventFee,
+} from '../utils/eventPresentation'
+
+import {
+  useStudentEventQuote,
+} from '../hooks/useStudentEventQuote'
 
 type HomeProps = {
   onSignIn: () => void
@@ -47,32 +41,7 @@ type HomeProps = {
   isSignedIn: boolean
   accessToken?: string | null
 }
-const featuredEvents = [
-  {
-    id: 'hackathon',
-    title: 'Hack the Quad: 24 Hours',
-    description:
-      'Teams of four, one theme, and a day of building ideas together.',
-    dateLabel: '14 October',
-    time: '18:00',
-    day: '14',
-    month: 'October',
-    location: 'Innovation Hub',
-    image: featuredEvent,
-  },
-  {
-    id: 'club-fair',
-    title: 'Find Your Club',
-    description:
-      'Meet student clubs and discover a community that shares your interests.',
-    dateLabel: '20 October',
-    time: '10:00',
-    day: '20',
-    month: 'October',
-    location: 'University Courtyard',
-    image: featuredEvent1,
-  },
-]
+
 
 export default function Home({
   onSignIn,
@@ -96,38 +65,19 @@ useEffect(() => {
     setEventsError(null)
 
     try {
-      const response = await fetch('/api/events?period=upcoming', {
-        signal: controller.signal,
-      })
+const data = await getPublicEvents(
+  { period: 'upcoming' },
+  controller.signal,
+)
 
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`)
-      }
-
-      const data: ApiEvent[] = await response.json()
-
-      const mapped: EventFeedData[] = data.map((event) => ({
-        id: event.id,
-        title: event.title,
-        type: categoryNames[event.category] ?? 'Other',
-        date: event.startDate.slice(0, 10),
-        endDate: event.endDate?.slice(0, 10) ?? null,
-        startTime: event.startTime,
-        imageUrl: event.imageUrl,
-        location: event.location ?? '',
-        organizerName: event.club.name,
-        description: event.description,
-        sourceUrl: event.sourceUrl,
-        registrationOpen: event.registrationOpen,
-        registrationDeadline: event.registrationDeadline?.slice(0, 10) ?? null,
-        isFree: event.isFree,
-        memberFee: Number(event.memberFee),
-        nonMemberFee: Number(event.nonMemberFee),
-        capacity: event.capacity,
-        seatsLeft: event.capacity,
-        fee: event.isFree ? 0 : Number(event.nonMemberFee),
-      }))
-
+const mapped = data
+  .slice()
+  .sort(
+    (a, b) =>
+      eventSortTime(a) -
+      eventSortTime(b),
+  )
+  .map(toFeedEvent)
       if (!controller.signal.aborted) {
         setUpcomingEvents(mapped)
       }
@@ -147,37 +97,158 @@ useEffect(() => {
   void loadEvents()
   return () => controller.abort()
 }, [])
+const featuredEvents = upcomingEvents
+  .slice(0, 3)
+  .map(event => {
+    const date = event.date
+      ? new Date(`${event.date}T12:00:00Z`)
+      : null
+
+    return {
+      id: event.id,
+
+      event,
+
+      title: event.title,
+
+      description:
+        event.description ||
+        'Discover upcoming campus activities.',
+
+dateLabel: date
+  ? date.toLocaleDateString('en-GB', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+      timeZone: 'UTC',
+    })
+  : 'Date TBA',
+
+      time:
+        event.startTime || 'Time TBA',
+
+      day: date
+        ? String(date.getUTCDate())
+        : '—',
+
+      month: date
+        ? date.toLocaleDateString('en-GB', {
+            month: 'long',
+            timeZone: 'UTC',
+          })
+        : 'Upcoming',
+
+      location:
+        event.location || 'Location TBA',
+
+      image: event.imageUrl,
+    }
+  })
   const [activeIndex, setActiveIndex] = useState(0)
   const [selectedCategory, setSelectedCategory] =useState<
     'major' | 'faculty' | 'general'
   >('major')
     const [isPlaying, setIsPlaying] = useState(true)
 
-    useEffect(() => {
-    if (!isPlaying) return
+useEffect(() => {
+  if (
+    !isPlaying ||
+    featuredEvents.length <= 1
+  ) {
+    return
+  }
 
-    const timer = window.setInterval(() => {
-        setActiveIndex((previous) => (previous + 1) % featuredEvents.length)
-    }, 7000)
+  const timer = window.setInterval(() => {
+    setActiveIndex(
+      previous =>
+        (previous + 1) %
+        featuredEvents.length,
+    )
+  }, 7000)
 
-  return () => window.clearInterval(timer)
-    }, [isPlaying])
-        const featuredEventData = featuredEvents[activeIndex]
+  return () =>
+    window.clearInterval(timer)
+}, [
+  isPlaying,
+  featuredEvents.length,
+])
 
-        function changeSlide(direction: number) {
-             
-            setActiveIndex(
-                (previous) =>
-                (previous + direction + featuredEvents.length) %
-                featuredEvents.length,
-        )
-        }
+const safeActiveIndex =
+  featuredEvents.length > 0
+    ? activeIndex % featuredEvents.length
+    : 0
+
+const featuredEventData =
+  featuredEvents[safeActiveIndex] ?? null
+  const featuredPublicEvent =
+  featuredEventData?.event.publicEvent
+
+const {
+  quote: featuredQuote,
+  loading: featuredQuoteLoading,
+  error: featuredQuoteError,
+} = useStudentEventQuote(
+  accessToken,
+  featuredPublicEvent?.registrationOpen
+    ? featuredPublicEvent.id
+    : null,
+)
+
+let featuredActionLabel = 'See details'
+
+if (
+  featuredPublicEvent &&
+  featuredPublicEvent.registrationOpen &&
+  (
+    featuredQuote?.registrationState ??
+    featuredPublicEvent.registrationState
+  ) === 'OPEN'
+) {
+  if (accessToken) {
+    if (featuredQuoteLoading) {
+      featuredActionLabel = 'See details'
+    } else if (
+      featuredQuoteError ||
+      !featuredQuote ||
+      !featuredQuote.eligible ||
+      featuredQuote.amount === null
+    ) {
+      featuredActionLabel = 'See details'
+    } else if (
+      Number(featuredQuote.amount) === 0
+    ) {
+      featuredActionLabel = 'Reserve a seat'
+    } else {
+      featuredActionLabel =
+        `Get tickets \u00B7 ${formatEventFee(featuredQuote.amount)}`
+    }
+  } else if (featuredPublicEvent.isFree) {
+    featuredActionLabel = 'Reserve a seat'
+  } else {
+    featuredActionLabel =
+      `Get tickets \u00B7 ${eventFeeLabel(featuredPublicEvent)}`
+  }
+}
+function changeSlide(direction: number) {
+  if (featuredEvents.length <= 1) {
+    return
+  }
+
+  setActiveIndex(previous =>
+    (
+      previous +
+      direction +
+      featuredEvents.length
+    ) % featuredEvents.length,
+  )
+}
     const matchingClubs = clubs.filter((club) => club.scope === selectedCategory)
 
     return (
     <div id="home" className="min-h-screen bg-paper text-ink">
 
       <main>
+        {featuredEventData ? (
 <section
         className="grain relative overflow-hidden bg-plum text-white"
         onMouseEnter={() => setIsPlaying(false)}
@@ -194,45 +265,66 @@ useEffect(() => {
       className="absolute -left-40 top-10 size-[36rem] rounded-full bg-rose/25 blur-3xl"
     />
 
-    <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-6 py-20 lg:grid-cols-[1.1fr_1fr]">    
+    <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-5 pb-20 pt-14 sm:px-8 lg:grid-cols-[1.1fr_1fr] lg:pb-28 lg:pt-20">    
         <div>
-      <div key={featuredEventData.id} className="anim-rise max-w-2xl">
+      <div key={featuredEventData.id} className="anim-rise">
         <p className="mb-6 flex items-center gap-2 font-mono text-xs uppercase tracking-[0.2em] text-butter">
           <span
             aria-hidden="true"
             className="size-2 rounded-full bg-butter"
           />
-         Featured آ· {activeIndex + 1}/{featuredEvents.length}
+Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
         </p>
 
         <h1 className="font-display text-6xl leading-tight sm:text-7xl">
            {featuredEventData.title}
         </h1>
 
-        <p className="mt-6 max-w-lg text-lg text-white/75">
-            {featuredEventData.description} </p>
+<p className="mt-6 line-clamp-3 max-w-lg text-lg text-white/75">
+  {featuredEventData.description}
+</p>
 
-        <div className="mt-6 flex flex-wrap gap-x-5 gap-y-3 text-sm text-white/80">
+       <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-white/80">
           <span className="inline-flex items-center gap-2">
             <Clock size={16} aria-hidden="true" className="text-rose" />
-            {featuredEventData.dateLabel} آ· {featuredEventData.time}
+{featuredEventData.dateLabel}, {featuredEventData.time}
           </span>
 
           <span className="inline-flex items-center gap-2">
             <MapPin size={16} aria-hidden="true" className="text-rose" />
             {featuredEventData.location}
           </span>
+          <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-xs font-semibold">
+  {featuredEventData.event.organizerName}
+</span>
         </div>
 
-        <button
-          type="button"
-          onClick={onSignIn}
-          className="mt-9 inline-flex items-center gap-2 rounded-full border border-white/30 px-6 py-3 font-semibold transition-colors hover:bg-whitehover:text-ink focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-butter"
-        >
-          Student sign-in
-          <ArrowRight size={18} aria-hidden="true" />
-          
-        </button>
+<div className="mt-9 flex flex-wrap items-center gap-3">
+
+  <Btn
+    v="butter"
+    size="lg"
+    onClick={() =>
+      setSelectedEvent(
+        featuredEventData.event,
+      )
+    }
+  >
+    {featuredActionLabel}
+    <ArrowRight size={18} />
+  </Btn>
+
+  {!isSignedIn && (
+    <Btn
+      v="light"
+      size="lg"
+      onClick={onSignIn}
+    >
+      Student sign-in
+    </Btn>
+  )}
+
+</div>
         </div>
         <div className="mt-12 flex items-center gap-4">
         <button
@@ -260,13 +352,13 @@ useEffect(() => {
         key={event.id}
         type="button"
         aria-label={`Show ${event.title}`}
-        aria-pressed={index === activeIndex}
+        aria-pressed={index === safeActiveIndex}
         onClick={() => {
              
             setActiveIndex(index)
         }}
-        className={`h-2 rounded-full transition-all focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-butter ${
-          index === activeIndex
+        className={`h-1.5 rounded-full transition-all focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-butter ${
+          index === safeActiveIndex
             ? 'w-10 bg-butter'
             : 'w-4 bg-white/30 hover:bg-white/60'
         }`}
@@ -278,11 +370,20 @@ useEffect(() => {
      
       <div key={`image-${featuredEventData.id}`} className="anim-pop relative mx-auto w-full max-w-md lg:max-w-none">
   <div className="relative overflow-hidden rounded-t-[12rem] rounded-b-3xl">
-    <img
-      src={featuredEventData.image}
-      alt="Students taking part in a university event"
-      className="aspect-[4/5] w-full object-cover"
-    />
+{featuredEventData.image ? (
+  <img
+    src={featuredEventData.image}
+    alt=""
+    className="aspect-[4/5] w-full object-cover"
+  />
+) : (
+  <div
+    aria-hidden="true"
+    className="grid aspect-[4/5] w-full place-items-center bg-lilac font-display text-9xl italic text-ink"
+  >
+    CH
+  </div>
+)}
     
 
 
@@ -304,6 +405,36 @@ useEffect(() => {
         </div>
     </div>
     </section>
+    ) : (
+  <section className="grain relative overflow-hidden bg-plum px-6 py-20 text-white">
+    <div className="mx-auto max-w-7xl">
+      <p className="mb-6 font-mono text-xs uppercase tracking-[0.2em] text-butter">
+        University Club Hub
+      </p>
+
+      <h1 className="font-display text-6xl leading-[0.93] sm:text-7xl xl:text-8xl">
+        Discover campus life.
+      </h1>
+
+      <p className="mt-6 max-w-lg text-lg text-white/75">
+        {eventsLoading
+          ? 'Loading upcoming campus events…'
+          : eventsError
+            ? 'Upcoming events are temporarily unavailable.'
+            : 'Explore student clubs and discover new opportunities on campus.'}
+      </p>
+
+      <button
+        type="button"
+        onClick={onEvents}
+        className="mt-9 inline-flex items-center gap-2 rounded-full border border-white/30 px-6 py-3 font-semibold hover:bg-white hover:text-ink"
+      >
+        Explore events
+        <ArrowRight size={18} />
+      </button>
+    </div>
+  </section>
+)}
     <section className="border-b border-line bg-paper-2/60 py-10">
     <div className="mx-auto max-w-7xl px-6">
         <h2 className="mb-4 flex items-center gap-2 font-mono text-xs uppercase tracking-[0.2em] text-ink-2">
@@ -517,8 +648,9 @@ useEffect(() => {
   </button>
 </div>
 
-    <EventFeed
+<EventFeed
   events={upcomingEvents}
+  accessToken={accessToken}
   onEventClick={(id) => {
     const event = upcomingEvents.find((item) => item.id === id)
     if (event) setSelectedEvent(event)
@@ -534,6 +666,8 @@ useEffect(() => {
 </main>
 <EventModal
   event={selectedEvent}
+  accessToken={accessToken}
+onClubClick={onClubClick}
   isPast={false}
   isSignedIn={isSignedIn}
   onSignIn={onSignIn}

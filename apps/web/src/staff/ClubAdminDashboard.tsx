@@ -17,6 +17,16 @@ import {
   getClubInitials,
 } from '../components/ClubCard'
 
+import ClubAdminEvents from './ClubAdminEvents'
+import ClubAdminEventDetail from './ClubAdminEventDetail'
+import ClubAdminEventEditor from './ClubAdminEventEditor'
+import ClubAdminInbox from './ClubAdminInbox'
+import type {
+  ManagementEvent,
+} from '../api/events.types'
+
+
+
 type Club = {
   id: string
   name: string
@@ -53,6 +63,65 @@ const NAV = [
 export default function ClubAdminDashboard({ accessToken, clubId, onBack, onSignOut }: Props) {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [section, setSection] = useState<Section>('')
+  const [selectedEventId, setSelectedEventId] =
+  useState<string | null>(null)
+const [eventEditor, setEventEditor] =
+  useState<{
+    existing?: ManagementEvent
+  } | null>(null)
+
+  function createNewEvent() {
+  setSelectedEventId(null)
+  setEventEditor({})
+
+  window.scrollTo(0, 0)
+}
+
+function editExistingEvent(
+  event: ManagementEvent,
+) {
+  setSelectedEventId(event.id)
+
+  setEventEditor({
+    existing: event,
+  })
+
+  window.scrollTo(0, 0)
+}
+
+function closeEventEditor() {
+  setEventEditor(null)
+
+  window.scrollTo(0, 0)
+}
+
+function finishEventEditor(
+  event: ManagementEvent,
+) {
+  setEventEditor(null)
+  setSelectedEventId(event.id)
+
+  window.scrollTo(0, 0)
+}
+function openEventDetail(eventId: string) {
+  setSelectedEventId(eventId)
+
+  window.scrollTo({
+    top: 0,
+    left: 0,
+    behavior: 'instant',
+  })
+}
+
+function backToEventList() {
+  setSelectedEventId(null)
+
+  window.scrollTo({
+    top: 0,
+    left: 0,
+    behavior: 'instant',
+  })
+}
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -81,6 +150,10 @@ export default function ClubAdminDashboard({ accessToken, clubId, onBack, onSign
     void load()
     return () => controller.abort()
   }, [accessToken, clubId])
+  useEffect(() => {
+  setEventEditor(null)
+  setSelectedEventId(null)
+}, [clubId])
 
   useEffect(() => {
     window.scrollTo({
@@ -101,6 +174,73 @@ export default function ClubAdminDashboard({ accessToken, clubId, onBack, onSign
 
   function sectionBody() {
   if (!club) return null
+if (section === 'events') {
+  if (eventEditor) {
+    return (
+      <ClubAdminEventEditor
+        key={
+          eventEditor.existing?.id ??
+          `new:${clubId}`
+        }
+
+        accessToken={accessToken}
+
+        clubId={clubId}
+
+        clubName={club.name}
+
+        existing={eventEditor.existing}
+
+        onBack={closeEventEditor}
+
+        onSaved={finishEventEditor}
+      />
+    )
+  }
+
+  if (selectedEventId) {
+    return (
+      <ClubAdminEventDetail
+        key={`${clubId}:${selectedEventId}`}
+
+        accessToken={accessToken}
+
+        eventId={selectedEventId}
+
+        onBack={backToEventList}
+
+        onEdit={editExistingEvent}
+      />
+    )
+  }
+
+  return (
+    <ClubAdminEvents
+      key={`${clubId}:${accessToken}`}
+
+      accessToken={accessToken}
+
+      clubId={clubId}
+
+      onCreate={createNewEvent}
+
+      onOpen={event =>
+        openEventDetail(event.id)
+      }
+
+      onEdit={editExistingEvent}
+    />
+  )
+}
+if (section === 'messages') {
+  return (
+    <ClubAdminInbox
+      key={`${clubId}:${accessToken}`}
+      accessToken={accessToken}
+      clubId={clubId}
+    />
+  )
+}
 if (section === 'members') {
   return (
     <ClubAdminMembers
@@ -146,14 +286,21 @@ if (section === 'payments') {
         setSection('members')
       }}
 
-      onPayments={() => {
-        setSection('payments')
-      }}
+
 
       onEvents={() => {
         setSection('events')
       }}
+onCreateEvent={() => {
+  createNewEvent()
+  setSection('events')
+}}
 
+onOpenEvent={eventId => {
+  setEventEditor(null)
+  openEventDetail(eventId)
+  setSection('events')
+}}
       onMessages={() => {
         setSection('messages')
       }}
@@ -221,7 +368,11 @@ if (section === 'payments') {
             {NAV.map(([key, label, Icon]) => {
               const active = section === key
               return (
-                <button key={key} type="button" onClick={() => setSection(key)} aria-current={active ? 'page' : undefined} className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-semibold transition ${active ? 'bg-ink text-paper' : 'hover:bg-ink/10'}`}>
+                <button key={key} type="button" onClick={() => {
+  setEventEditor(null)
+  setSelectedEventId(null)
+  setSection(key)
+}} aria-current={active ? 'page' : undefined} className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-semibold transition ${active ? 'bg-ink text-paper' : 'hover:bg-ink/10'}`}>
                   <Icon size={17} aria-hidden="true" /> {label}
                 </button>
               )

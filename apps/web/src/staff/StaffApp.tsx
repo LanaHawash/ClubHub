@@ -13,6 +13,13 @@ import ClubsManagementPage from './ClubsManagementPage'
 import ClubManagementDetailPage from './ClubManagementDetailPage'
 import SupervisorsPage from './SupervisorsPage'
 import SupervisorClubsPage from './SupervisorClubsPage'
+import StaffApprovals from './StaffApprovals'
+import DeanshipOverview from './DeanshipOverview'
+import SupervisorOverview from './SupervisorOverview'
+
+import {
+  useStaffEventApprovals,
+} from '../hooks/useStaffEventApprovals'
 
 type StaffRole = 'DEANSHIP' | 'SUPERVISOR'
 
@@ -41,6 +48,12 @@ export default function StaffApp({
   onSignOut,
 }: Props) {
   const [section, setSection] = useState<Section>('overview')
+  const eventApprovals =
+  useStaffEventApprovals(accessToken)
+  const [selectedApprovalId, setSelectedApprovalId] =
+  useState<string | null>(null)
+
+
   // Sprint 3: Track the selected club in Deanship management.
   const [selectedClubId, setSelectedClubId] =
   useState<string | null>(null) 
@@ -149,10 +162,11 @@ export default function StaffApp({
                 <button
                   key={key}
                   type="button"
-                 onClick={() => {
-                    setSection(key)
-                    setSelectedClubId(null)
-                  }}
+onClick={() => {
+  setSection(key)
+  setSelectedClubId(null)
+  setSelectedApprovalId(null)
+}}
                   aria-current={active ? 'page' : undefined}
                   className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-semibold transition ${
                     active
@@ -160,8 +174,21 @@ export default function StaffApp({
                       : 'hover:bg-paper/10'
                   }`}
                 >
-                  <Icon size={17} aria-hidden="true" />
-                  {label}
+<Icon size={17} aria-hidden="true" />
+
+<span>{label}</span>
+
+{key === 'approvals' &&
+  !eventApprovals.loading &&
+  !eventApprovals.error &&
+  eventApprovals.pendingCount > 0 && (
+    <span
+      aria-label={`${eventApprovals.pendingCount} pending approvals`}
+      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white"
+    >
+      {eventApprovals.pendingCount}
+    </span>
+  )}
                 </button>
               )
             })}
@@ -191,12 +218,112 @@ export default function StaffApp({
       </aside>
 
       {/* MAIN CONTENT */}
-      <main className="min-w-0 px-5 py-10 sm:px-8 lg:px-12">
-{isDeanship && section === 'supervisors' ? (
+<main className="min-w-0 px-5 py-10 sm:px-8 lg:px-12">
+{isDeanship && section === 'overview' ? (
+  <div className="anim-rise">
+
+    <DeanshipOverview
+      key={accessToken}
+      accessToken={accessToken}
+      approvals={eventApprovals}
+      onOpenApprovals={() => {
+        setSelectedApprovalId(null)
+        setSection('approvals')
+        window.scrollTo(0, 0)
+      }}
+      onOpenSupervisors={() => {
+        setSelectedClubId(null)
+        setSection('supervisors')
+        window.scrollTo(0, 0)
+      }}
+    />
+
+    <div className="mt-10 flex gap-4 text-sm font-semibold text-ink-2 lg:hidden">
+      <button
+        type="button"
+        onClick={onStudentSite}
+      >
+        Student site
+      </button>
+
+      <button
+        type="button"
+        onClick={onSignOut}
+      >
+        Sign out
+      </button>
+    </div>
+
+  </div>
+) : !isDeanship && section === 'overview' ? (
+  <div className="anim-rise">
+
+    <SupervisorOverview
+      key={accessToken}
+      accessToken={accessToken}
+      name={name}
+      approvals={eventApprovals}
+      onOpenApprovals={() => {
+        setSelectedApprovalId(null)
+        setSection('approvals')
+        window.scrollTo(0, 0)
+      }}
+      onOpenClub={clubId => {
+        setSelectedClubId(clubId)
+        setSection('clubs')
+        window.scrollTo(0, 0)
+      }}
+    />
+
+    <div className="mt-10 flex gap-4 text-sm font-semibold text-ink-2 lg:hidden">
+      <button
+        type="button"
+        onClick={onStudentSite}
+      >
+        Student site
+      </button>
+
+      <button
+        type="button"
+        onClick={onSignOut}
+      >
+        Sign out
+      </button>
+    </div>
+
+  </div>
+) : section === 'approvals' ? (
+  <div className="mx-auto max-w-5xl anim-rise">
+<StaffApprovals
+  key={`${role}:${accessToken}:${selectedApprovalId ?? 'all'}`}
+  accessToken={accessToken}
+  approvals={eventApprovals}
+  selectedApprovalId={selectedApprovalId}
+/>
+
+    <div className="mt-10 flex gap-4 text-sm font-semibold text-ink-2 lg:hidden">
+      <button
+        type="button"
+        onClick={onStudentSite}
+      >
+        Student site
+      </button>
+
+      <button
+        type="button"
+        onClick={onSignOut}
+      >
+        Sign out
+      </button>
+    </div>
+  </div>
+) : isDeanship && section === 'supervisors' ? (
   <SupervisorsPage accessToken={accessToken} />
 ) : !isDeanship && section === 'clubs' ? (
   <SupervisorClubsPage
+    key={`${accessToken}:${selectedClubId ?? 'all'}`}
     accessToken={accessToken}
+    initialClubId={selectedClubId}
   />
 ) : isDeanship && section === 'clubs' ? (
           selectedClubId ? (

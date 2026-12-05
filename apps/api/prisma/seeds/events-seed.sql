@@ -11,6 +11,8 @@ INSERT INTO "Event" (
     "endDate",
     "location",
     "sourceUrl",
+    "legacyHistorical",
+    "legacyReviewNote",
     "createdAt",
     "updatedAt"
 )
@@ -25,6 +27,10 @@ SELECT
     e.end_date::date,
     e.location,
     e.source_url,
+    TRUE,
+    'Historical published event imported before the Sprint 8 approval workflow. '
+    'Original source URL retained. '
+    'Exact event start time and staff approval details are unverified.',
     NOW(),
     NOW()
 FROM (
@@ -95,6 +101,65 @@ WHERE NOT EXISTS (
     FROM "Event" existing
     WHERE existing."clubId" = c."id"
       AND existing."sourceUrl" = e.source_url
+      AND existing.title = e.title
+      AND existing."startDate" = e.start_date::date
 );
-
+-- Historical Pink October IV campaign.
+INSERT INTO "Event" (
+    "id",
+    "clubId",
+    "title",
+    "description",
+    "category",
+    "status",
+    "startDate",
+    "endDate",
+    "imageUrl",
+    "sourceUrl",
+    "registrationOpen",
+    "registrationDeadline",
+    "eligibility",
+    "isFree",
+    "memberFee",
+    "nonMemberFee",
+    "currency",
+    "legacyHistorical",
+    "legacyReviewNote",
+    "createdAt",
+    "updatedAt"
+)
+SELECT
+    gen_random_uuid(),
+    c.id,
+    'Pink October IV',
+    'Awareness begins with us! Join PMSA-Nablus for Pink October IV, a breast cancer awareness campaign dedicated to spreading knowledge, encouraging early detection, and promoting community health. Through awareness activities and student engagement, we aim to inspire meaningful conversations about breast cancer prevention and the importance of supporting one another. All An-Najah National University students are welcome to participate!',
+    'CAMPAIGN'::"EventCategory",
+    'PUBLISHED'::"EventStatus",
+    DATE '2026-10-27',
+    DATE '2026-10-31',
+    'https://assets.wuiltweb.com/462555/0302202520355767c4c12d7b482.jpg',
+    'https://pmsa-nablus.com/',
+    TRUE,
+    '2026-10-26'::date,
+    'ALL_STUDENTS'::"EventEligibility",
+    TRUE,
+    0.00,
+    0.00,
+    'ILS',
+    TRUE,
+    'Historical published event imported before the Sprint 8 approval workflow. '
+    'Original source URL retained. '
+    'Exact event start time and staff approval details are unverified.',
+    NOW(),
+    NOW()
+FROM "Club" c
+WHERE c.name = 'Palestinian Medical Students'' Association'
+AND NOT EXISTS (
+    SELECT 1
+    FROM "Event" existing
+    WHERE existing."clubId" = c.id
+    AND existing.title = 'Pink October IV'
+    AND existing."startDate" = DATE '2026-10-27'
+    AND existing."sourceUrl" = 'https://pmsa-nablus.com/'
+);
 COMMIT;

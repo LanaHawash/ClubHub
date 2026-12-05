@@ -12,6 +12,14 @@ import type {
   EventApprovalHistory,
   UpdateMeetingLinkInput,
 } from './events.types'
+import type {
+  PendingEventApproval,
+  StaffApprovalDecision,
+  StaffApprovalQuery,
+  StaffApprovalHistoryQuery,
+  ApproveEventInput,
+  RejectEventInput,
+} from './eventApprovals.types'
 
 export class EventApiError extends Error {
   readonly status: number
@@ -334,7 +342,65 @@ export function declineEventInvitation(
     },
   )
 }
+// STAFF APPROVAL QUEUE
 
+export function getPendingEventApprovals(
+  accessToken: string,
+  query: StaffApprovalQuery = {},
+  signal?: AbortSignal,
+) {
+  return eventRequest<EventPage<PendingEventApproval>>(
+    `/approvals/pending${queryString(query)}`,
+    {
+      accessToken,
+      signal,
+    },
+  )
+}
+
+export function getStaffApprovalDecisions(
+  accessToken: string,
+  query: StaffApprovalHistoryQuery = {},
+  signal?: AbortSignal,
+) {
+  return eventRequest<EventPage<StaffApprovalDecision>>(
+    `/approvals/history${queryString(query)}`,
+    {
+      accessToken,
+      signal,
+    },
+  )
+}
+
+export function approveEvent(
+  accessToken: string,
+  eventId: string,
+  input: ApproveEventInput,
+) {
+  return eventRequest<unknown>(
+    `/events/${id(eventId)}/approve`,
+    {
+      method: 'PATCH',
+      accessToken,
+      body: input,
+    },
+  )
+}
+
+export function rejectEvent(
+  accessToken: string,
+  eventId: string,
+  input: RejectEventInput,
+) {
+  return eventRequest<unknown>(
+    `/events/${id(eventId)}/reject`,
+    {
+      method: 'PATCH',
+      accessToken,
+      body: input,
+    },
+  )
+}
 // APPROVAL HISTORY
 
 export function getEventApprovalHistory(

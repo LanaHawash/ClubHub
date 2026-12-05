@@ -471,10 +471,16 @@ if (page === 'admin' || page === 'staff') {
   }}
 />
         ) : page === 'events' ? (
-          <Events 
-          isSignedIn={Boolean(session)} 
-          onSignIn={() => setPage('signin')}
-          />
+<Events
+  isSignedIn={Boolean(session)}
+  onSignIn={() => setPage('signin')}
+  onClubClick={openClub}
+  accessToken={
+    session?.account.role === 'STUDENT'
+      ? session.accessToken
+      : null
+  }
+/>
           ) : page === 'profile' && session?.account.role === 'STUDENT' ? (
 <StudentProfile
   key={session.account.id}

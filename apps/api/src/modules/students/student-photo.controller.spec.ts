@@ -98,7 +98,7 @@ describe('StudentPhotoController', () => {
     expect(guards).toContain(RolesGuard);
   });
 
-  it('uses the authenticated account for photo upload', () => {
+    it('uses the authenticated account for photo upload', async () => {
     const file = {
       buffer: Buffer.from([
         137, 80, 78, 71, 13, 10, 26, 10,
@@ -106,7 +106,7 @@ describe('StudentPhotoController', () => {
       mimetype: 'image/png',
     };
 
-    controller.uploadPhoto(request, file);
+    await controller.uploadPhoto(request, file);
 
     expect(
       serviceMock.uploadPhoto,
@@ -116,8 +116,8 @@ describe('StudentPhotoController', () => {
     );
   });
 
-  it('uses the authenticated account for photo removal', () => {
-    controller.removePhoto(request);
+  it('uses the authenticated account for photo removal', async () => {
+    await controller.removePhoto(request);
 
     expect(
       serviceMock.removePhoto,

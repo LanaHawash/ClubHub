@@ -5,6 +5,33 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import {
+  EventRosterService,
+} from '../src/modules/events/event-roster.service';
+
+import {
+  BoardAppointmentsService,
+} from '../src/modules/clubs/board-appointments.service';
+
+import {
+  ClubEligibilityService,
+} from '../src/modules/clubs/club-eligibility.service';
+import {
+  getEventCapacity,
+} from '../src/shared/events/event-capacity';
+
+import {
+  EventRegistrationsService,
+} from '../src/modules/events/event-registrations.service';
+
+import {
+  lockEventWithClubs,
+} from '../src/shared/events/event-lock';
+
+import {
+  getLocalBoardDate,
+} from '../src/shared/membership/board-term';
+
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -14,6 +41,10 @@ import {
 import {
   ClubsService,
 } from '../src/modules/clubs/clubs.service';
+
+import {
+  EventOrganizerReconcilerService,
+} from '../src/modules/events/event-organizer-reconciler.service';
 
 import {
   ClubAdminAssignmentsService,
@@ -52,6 +83,21 @@ import {
 import {
   EventApprovalReadService,
 } from '../src/modules/events/event-approval-read.service';
+
+import {
+  EventOrganizerParticipationService,
+} from '../src/modules/events/event-organizer-participation.service';
+
+import {
+  EventRegistrationLifecycleService,
+} from '../src/modules/events/event-registration-lifecycle.service';
+
+
+function createOrganizerParticipationService() {
+  return new EventOrganizerParticipationService(
+    new EventRegistrationLifecycleService(),
+  );
+}
 
 describe('Sprint 8B - Event management integration', () => {
   let prisma: PrismaService;
@@ -2035,8 +2081,10 @@ describe('Sprint 8C - Collaboration consent', () => {
 describe('Sprint 8C - Student event eligibility and pricing', () => {
   function eligibilityService() {
     return new EventEligibilityService(
-      prisma,
-    );
+  prisma,
+
+  createOrganizerParticipationService(),
+)
   }
 
   async function publishedFixture() {
@@ -2105,19 +2153,32 @@ describe('Sprint 8C - Student event eligibility and pricing', () => {
 
       reasons: [],
 
-      canRegister: false,
+      canRegister: true,
     });
   });
 
   it('returns the member fee for an active organizer club member', async () => {
     const f = await publishedFixture();
+    const student = await createStudent();
+
+const now = Date.now();
+
+await addMembership(
+  f.club.id,
+
+  student.student.id,
+
+  new Date(now - DAY_MS),
+
+  new Date(now + 365 * DAY_MS),
+);
 
     const result =
       await eligibilityService()
         .getStudentEligibility(
           f.event.id,
 
-          f.admin.account.id,
+          student.account.id,
         );
 
     expect(result).toMatchObject({
@@ -2249,6 +2310,20 @@ describe('Sprint 8C - Student event eligibility and pricing', () => {
   it('allows active members to attend members-only events', async () => {
     const f = await publishedFixture();
 
+    const student = await createStudent();
+
+const now = Date.now();
+
+await addMembership(
+  f.club.id,
+
+  student.student.id,
+
+  new Date(now - DAY_MS),
+
+  new Date(now + 365 * DAY_MS),
+);
+
     await prisma.event.update({
       where: {
         id: f.event.id,
@@ -2267,15 +2342,23 @@ describe('Sprint 8C - Student event eligibility and pricing', () => {
         .getStudentEligibility(
           f.event.id,
 
-          f.admin.account.id,
+          student.account.id,
         );
 
     expect(result).toMatchObject({
-      eligible: true,
 
-      isMember: true,
+  eligible: true,
 
-      amount: '10.00',
+  isMember: true,
+
+  isOrganizer: false,
+
+  tier: 'MEMBER',
+
+  amount: '10.00',
+
+  canRegister: true,
+
     });
   });
 
@@ -2464,22 +2547,41 @@ describe('Sprint 8C - Student event eligibility and pricing', () => {
       },
     });
 
+
+    const student = await createStudent();
+
+const now = Date.now();
+
+await addMembership(
+  collaborator.id,
+
+  student.student.id,
+
+  new Date(now - DAY_MS),
+
+  new Date(now + 365 * DAY_MS),
+);
+
     const result =
       await eligibilityService()
         .getStudentEligibility(
           f.event.id,
 
-          collaboratorAdmin.account.id,
+          student.account.id,
         );
 
     expect(result).toMatchObject({
       eligible: true,
 
-      isMember: true,
+  isMember: true,
 
-      tier: 'MEMBER',
+  isOrganizer: false,
 
-      amount: '10.00',
+  tier: 'MEMBER',
+
+  amount: '10.00',
+
+  canRegister: true,
     });
   });
 
@@ -2572,7 +2674,7 @@ describe('Sprint 8C - Student event eligibility and pricing', () => {
 
       amount: '0.00',
 
-      canRegister: false,
+      canRegister: true,
     });
   });
 
@@ -2591,24 +2693,61 @@ describe('Sprint 8C - Student event eligibility and pricing', () => {
     );
   });
 
-  it('does not create registrations when calculating student eligibility', async () => {
-    const f = await publishedFixture();
+ it('does not automatically register ordinary students when calculating eligibility', async () => {
+  const f = await publishedFixture();
 
-    await eligibilityService()
-      .getStudentEligibility(
-        f.event.id,
+  const student = await createStudent();
 
-        f.admin.account.id,
-      );
+  await eligibilityService()
+    .getStudentEligibility(
+      f.event.id,
 
-    expect(
-      await prisma.eventRegistration.count({
-        where: {
+      student.account.id,
+    );
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+
+        accountId: student.account.id,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+
+        participationType: 'ATTENDEE',
+      },
+    }),
+  ).toBe(0);
+
+  const organizer =
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        eventId_accountId: {
           eventId: f.event.id,
+
+          accountId: f.admin.account.id,
         },
-      }),
-    ).toBe(0);
+      },
+    });
+
+  expect(organizer).toMatchObject({
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
   });
+
+  expect(
+    organizer.amountDue.toFixed(2),
+  ).toBe('0.00');
+});
 });
 describe('Sprint 8D - Event submission and reviewer assignment', () => {
   async function createSupervisor(
@@ -3076,7 +3215,7 @@ expect(
       result.status === 'rejected',
   ),
 ).toHaveLength(0);
-   
+
 
     const stored =
       await prisma.event.findUniqueOrThrow({
@@ -3193,7 +3332,11 @@ async function submittedFixture() {
     reviewer,
 
     approvals:
-      new EventApprovalService(prisma),
+      new EventApprovalService(
+        prisma,
+        createOrganizerParticipationService(),
+      )
+,
 
     decisionDto: {
       expectedRevision: 1,
@@ -3285,6 +3428,5139 @@ it('automatically publishes after the final required approval', async () => {
     .toBe(f.event.id);
 });
 
+describe('Sprint 9C - Organizer participation', () => {
+
+  async function grantBoardQualification(
+  clubId: string,
+
+  studentId: string,
+) {
+  const now = Date.now();
+
+  const membership =
+    await prisma.membership.create({
+      data: {
+        clubId,
+
+        studentId,
+
+        activatedAt:
+          new Date(now - DAY_MS),
+
+        expiresAt:
+          new Date(now + 300 * DAY_MS),
+      },
+    });
+
+  const appointment =
+    await prisma.boardAppointment.create({
+      data: {
+        clubId,
+
+        studentId,
+
+        position: `Board Member ${suffix()}`,
+
+        startDate: getLocalBoardDate(
+          new Date(now),
+        ),
+
+        endDate: getLocalBoardDate(
+          new Date(now + 90 * DAY_MS),
+        ),
+      },
+    });
+
+  return {
+    membership,
+
+    appointment,
+  };
+}
+
+  async function publishEvent(
+    f: Awaited<ReturnType<typeof submittedFixture>>,
+  ) {
+    await f.approvals.decide(
+      f.event.id,
+
+      f.reviewer.account.id,
+
+      f.decisionDto,
+
+      'APPROVED',
+    );
+
+    await f.approvals.decide(
+      f.event.id,
+
+      f.admin.deanship.id,
+
+      f.decisionDto,
+
+      'APPROVED',
+    );
+  }
+
+  async function synchronize(eventId: string) {
+    const organizerService =
+      createOrganizerParticipationService();
+
+    return prisma.$transaction(async tx => {
+      await lockEventWithClubs(
+        tx,
+
+        eventId,
+      );
+
+      return organizerService.synchronizeOrganizers(
+        tx,
+
+        eventId,
+      );
+    });
+  }
+
+  async function getRegistration(
+    eventId: string,
+
+    accountId: string,
+  ) {
+    return prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        eventId_accountId: {
+          eventId,
+
+          accountId,
+        },
+      },
+    });
+  }
+
+  async function addBoardMember(
+    clubId: string,
+
+    options: {
+      future?: boolean;
+
+      expiredMembership?: boolean;
+    } = {},
+  ) {
+    const student = await createStudent();
+
+    const now = Date.now();
+
+    const membership =
+      await prisma.membership.create({
+        data: {
+          clubId,
+
+          studentId: student.student.id,
+
+          activatedAt: new Date(
+            now - 30 * DAY_MS,
+          ),
+
+          expiresAt: options.expiredMembership
+            ? new Date(now - DAY_MS)
+            : new Date(now + 300 * DAY_MS),
+        },
+      });
+
+    const appointment =
+      await prisma.boardAppointment.create({
+        data: {
+          clubId,
+
+          studentId: student.student.id,
+
+          position: `Board Member ${suffix()}`,
+
+          startDate: getLocalBoardDate(
+            new Date(
+              options.future
+                ? now + 5 * DAY_MS
+                : now - DAY_MS,
+            ),
+          ),
+
+          endDate: getLocalBoardDate(
+            new Date(now + 90 * DAY_MS),
+          ),
+        },
+      });
+
+    return {
+      ...student,
+
+      membership,
+
+      appointment,
+    };
+  }
+
+function createBoardService() {
+  return new BoardAppointmentsService(
+    prisma,
+
+    new ClubEligibilityService(prisma),
+
+    createOrganizerParticipationService(),
+  );
+}
+
+function boardDateAfter(days: number): string {
+  return getLocalBoardDate(
+    new Date(Date.now() + days * DAY_MS),
+  ).toISOString().slice(0, 10);
+}
+
+async function createCoveredBoardCandidate(
+  clubId: string,
+) {
+  const student = await createStudent();
+
+  const membership =
+    await prisma.membership.create({
+      data: {
+        clubId,
+
+        studentId: student.student.id,
+
+        activatedAt:
+          new Date(Date.now() - DAY_MS),
+
+        expiresAt:
+          new Date(Date.now() + 300 * DAY_MS),
+      },
+    });
+
+  return {
+    ...student,
+
+    membership,
+  };
+}
+
+function createOrganizerReconciler() {
+  return new EventOrganizerReconcilerService(
+    prisma,
+
+    createOrganizerParticipationService(),
+  );
+}
+
+  it('automatically creates confirmed organizer participation on publication', async () => {
+    const f = await submittedFixture();
+
+    expect(
+      await prisma.eventRegistration.count({
+        where: {
+          eventId: f.event.id,
+        },
+      }),
+    ).toBe(0);
+
+    await publishEvent(f);
+
+    const registration =
+      await getRegistration(
+        f.event.id,
+
+        f.admin.account.id,
+      );
+
+    expect(registration).toMatchObject({
+      participationType: 'ORGANIZER',
+
+      status: 'CONFIRMED',
+
+      paymentStatus: 'NOT_REQUIRED',
+
+      quotedTier: 'ORGANIZER',
+
+      generation: 1,
+
+      organizerClubIds: [
+        f.club.id,
+      ],
+
+      registeredRevision: 1,
+
+      paymentDeadlineAt: null,
+    });
+
+    expect(
+      registration.amountDue.toFixed(2),
+    ).toBe('0.00');
+
+    expect(
+      registration.confirmedAt,
+    ).not.toBeNull();
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId: registration.id,
+
+          generation: 1,
+        },
+      }),
+    ).toBe(2);
+
+    expect(
+      await prisma.payment.count({
+        where: {
+          eventRegistrationId:
+            registration.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('does not count confirmed organizers against attendee capacity', async () => {
+    const f = await submittedFixture();
+
+    await publishEvent(f);
+
+    const capacity =
+      await prisma.$transaction(tx =>
+        getEventCapacity(
+          tx,
+
+          f.event.id,
+
+          50,
+        ),
+      );
+
+    expect(capacity).toMatchObject({
+      capacity: 50,
+
+      confirmedAttendeeCount: 0,
+
+      remainingSeats: 50,
+
+      isFull: false,
+    });
+
+    expect(
+      await prisma.eventRegistration.count({
+        where: {
+          eventId: f.event.id,
+
+          participationType: 'ORGANIZER',
+
+          status: 'CONFIRMED',
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('qualifies effective board members without granting administrator access', async () => {
+    const f = await submittedFixture();
+
+    const boardMember =
+      await addBoardMember(
+        f.club.id,
+      );
+
+    await publishEvent(f);
+
+    const registration =
+      await getRegistration(
+        f.event.id,
+
+        boardMember.account.id,
+      );
+
+    expect(registration).toMatchObject({
+      participationType: 'ORGANIZER',
+
+      status: 'CONFIRMED',
+
+      paymentStatus: 'NOT_REQUIRED',
+    });
+
+    expect(
+      await prisma.clubAdminAssignment.count({
+        where: {
+          clubId: f.club.id,
+
+          accountId:
+            boardMember.account.id,
+
+          revokedAt: null,
+        },
+      }),
+    ).toBe(0);
+
+    await expect(
+      adminService.assertCanManageClub(
+        f.club.id,
+
+        boardMember.account.id,
+      ),
+    ).rejects.toThrow(
+      ForbiddenException,
+    );
+
+    const eligibility =
+      new EventEligibilityService(
+        prisma,
+
+        createOrganizerParticipationService(),
+      );
+
+    const quote =
+      await eligibility.getStudentEligibility(
+        f.event.id,
+
+        boardMember.account.id,
+      );
+
+    expect(quote).toMatchObject({
+      eligible: true,
+
+      isOrganizer: true,
+
+      tier: 'ORGANIZER',
+
+      amount: '0.00',
+
+      canRegister: false,
+    });
+  });
+
+  it('preserves organizer identity and history during repeated concurrent synchronization', async () => {
+    const f = await submittedFixture();
+
+    await publishEvent(f);
+
+    const before =
+      await getRegistration(
+        f.event.id,
+
+        f.admin.account.id,
+      );
+
+    await Promise.all([
+      synchronize(f.event.id),
+
+      synchronize(f.event.id),
+    ]);
+
+    const after =
+      await getRegistration(
+        f.event.id,
+
+        f.admin.account.id,
+      );
+
+    expect(after).toEqual(before);
+
+    expect(
+      await prisma.eventRegistration.count({
+        where: {
+          eventId: f.event.id,
+
+          accountId: f.admin.account.id,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId: before.id,
+        },
+      }),
+    ).toBe(2);
+  });
+
+  it('excludes board appointments that have not started', async () => {
+    const f = await submittedFixture();
+
+    const boardMember =
+      await addBoardMember(
+        f.club.id,
+
+        {
+          future: true,
+        },
+      );
+
+    await publishEvent(f);
+
+    expect(
+      await prisma.eventRegistration.findUnique({
+        where: {
+          eventId_accountId: {
+            eventId: f.event.id,
+
+            accountId:
+              boardMember.account.id,
+          },
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it('excludes board members whose same-club membership has expired', async () => {
+    const f = await submittedFixture();
+
+    const boardMember =
+      await addBoardMember(
+        f.club.id,
+
+        {
+          expiredMembership: true,
+        },
+      );
+
+    await publishEvent(f);
+
+    expect(
+      await prisma.eventRegistration.findUnique({
+        where: {
+          eventId_accountId: {
+            eventId: f.event.id,
+
+            accountId:
+              boardMember.account.id,
+          },
+        },
+      }),
+    ).toBeNull();
+  });
+
+  it('revokes organizer participation after the final qualifying appointment ends', async () => {
+    const f = await submittedFixture();
+
+    const boardMember =
+      await addBoardMember(
+        f.club.id,
+      );
+
+    await publishEvent(f);
+
+    const before =
+      await getRegistration(
+        f.event.id,
+
+        boardMember.account.id,
+      );
+
+    expect(before.status)
+      .toBe('CONFIRMED');
+
+    await prisma.boardAppointment.update({
+      where: {
+        id: boardMember.appointment.id,
+      },
+
+      data: {
+        endedAt: new Date(),
+      },
+    });
+
+    await synchronize(f.event.id);
+
+    const after =
+      await getRegistration(
+        f.event.id,
+
+        boardMember.account.id,
+      );
+
+    expect(after).toMatchObject({
+      id: before.id,
+
+      generation: before.generation,
+
+      participationType: 'ORGANIZER',
+
+      status: 'CANCELLED',
+
+      endReason: 'ORGANIZER_REVOKED',
+    });
+
+    expect(after.cancelledAt)
+      .not.toBeNull();
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId: before.id,
+
+          kind: 'REVOKED',
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await prisma.payment.count({
+        where: {
+          eventRegistrationId: before.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('preserves historical organizer participation after an event starts', async () => {
+    const f = await submittedFixture();
+
+    const boardMember =
+      await addBoardMember(
+        f.club.id,
+      );
+
+    await publishEvent(f);
+
+    const before =
+      await getRegistration(
+        f.event.id,
+
+        boardMember.account.id,
+      );
+
+    const startedAt =
+      new Date(
+        Date.now() - 60 * 60 * 1000,
+      );
+
+    await prisma.event.update({
+      where: {
+        id: f.event.id,
+      },
+
+      data: {
+        startsAt: startedAt,
+
+        registrationDeadlineAt:
+          new Date(
+            startedAt.getTime() - DAY_MS,
+          ),
+      },
+    });
+
+    await prisma.boardAppointment.update({
+      where: {
+        id: boardMember.appointment.id,
+      },
+
+      data: {
+        endedAt: new Date(),
+      },
+    });
+
+    const result =
+      await synchronize(f.event.id);
+
+    expect(result.synchronized)
+      .toBe(false);
+
+    const after =
+      await getRegistration(
+        f.event.id,
+
+        boardMember.account.id,
+      );
+
+    expect(after).toEqual(before);
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId: before.id,
+
+          kind: 'REVOKED',
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('converts a confirmed free attendee into an organizer and releases the seat', async () => {
+    const f = await submittedFixture();
+
+    await publishEvent(f);
+
+    const student = await createStudent();
+
+    const original =
+      await prisma.eventRegistration.create({
+        data: {
+          eventId: f.event.id,
+
+          accountId: student.account.id,
+
+          participationType: 'ATTENDEE',
+
+          generation: 1,
+
+          quotedTier: 'NON_MEMBER',
+
+          currency: 'ILS',
+
+          registeredRevision: 1,
+
+          status: 'CONFIRMED',
+
+          paymentStatus: 'NOT_REQUIRED',
+
+          amountDue: '0.00',
+
+          confirmedAt: new Date(),
+        },
+      });
+
+    const before =
+      await prisma.$transaction(tx =>
+        getEventCapacity(
+          tx,
+
+          f.event.id,
+
+          50,
+        ),
+      );
+
+    expect(before.confirmedAttendeeCount)
+      .toBe(1);
+
+    await prisma.membership.create({
+      data: {
+        clubId: f.club.id,
+
+        studentId: student.student.id,
+
+        activatedAt:
+          new Date(Date.now() - DAY_MS),
+
+        expiresAt:
+          new Date(Date.now() + 300 * DAY_MS),
+      },
+    });
+
+    await prisma.boardAppointment.create({
+      data: {
+        clubId: f.club.id,
+
+        studentId: student.student.id,
+
+        position: `Board Member ${suffix()}`,
+
+        startDate: getLocalBoardDate(
+          new Date(),
+        ),
+
+        endDate: getLocalBoardDate(
+          new Date(Date.now() + 90 * DAY_MS),
+        ),
+      },
+    });
+
+    await synchronize(f.event.id);
+
+    const converted =
+      await getRegistration(
+        f.event.id,
+
+        student.account.id,
+      );
+
+    expect(converted).toMatchObject({
+      id: original.id,
+
+      generation: 2,
+
+      participationType: 'ORGANIZER',
+
+      status: 'CONFIRMED',
+
+      paymentStatus: 'NOT_REQUIRED',
+
+      quotedTier: 'ORGANIZER',
+    });
+
+    expect(
+      converted.amountDue.toFixed(2),
+    ).toBe('0.00');
+
+    const after =
+      await prisma.$transaction(tx =>
+        getEventCapacity(
+          tx,
+
+          f.event.id,
+
+          50,
+        ),
+      );
+
+    expect(after.confirmedAttendeeCount)
+      .toBe(0);
+
+    expect(after.remainingSeats)
+      .toBe(50);
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId: original.id,
+
+          generation: 1,
+
+          kind: 'CONVERTED',
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await prisma.payment.count({
+        where: {
+          eventRegistrationId: original.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('converts a paid attendee into an organizer and preserves a single full refund obligation', async () => {
+  const f = await submittedFixture();
+
+  await publishEvent(f);
+
+  const student = await createStudent();
+
+  const original =
+    await prisma.eventRegistration.create({
+      data: {
+        eventId: f.event.id,
+
+        accountId: student.account.id,
+
+        participationType: 'ATTENDEE',
+
+        generation: 1,
+
+        quotedTier: 'NON_MEMBER',
+
+        currency: 'ILS',
+
+        registeredRevision: 1,
+
+        status: 'CONFIRMED',
+
+        paymentStatus: 'PAID',
+
+        amountDue: '20.00',
+
+        confirmedAt: new Date(),
+      },
+    });
+
+  const payment =
+    await prisma.payment.create({
+      data: {
+        eventRegistrationId:
+          original.id,
+
+        eventRegistrationGeneration: 1,
+
+        method: 'IN_PERSON',
+
+        provider: 'MANUAL',
+
+        status: 'CONFIRMED',
+
+        amount: '20.00',
+
+        currency: 'ILS',
+
+        confirmedAt: new Date(),
+
+        confirmedByAccountId:
+          f.admin.account.id,
+      },
+    });
+
+  const capacityBefore =
+    await prisma.$transaction(tx =>
+      getEventCapacity(
+        tx,
+
+        f.event.id,
+
+        50,
+      ),
+    );
+
+  expect(
+    capacityBefore.confirmedAttendeeCount,
+  ).toBe(1);
+
+  const membershipCountBefore =
+    await prisma.membership.count({
+      where: {
+        studentId: student.student.id,
+      },
+    });
+
+  await grantBoardQualification(
+    f.club.id,
+
+    student.student.id,
+  );
+
+  await synchronize(f.event.id);
+
+  const converted =
+    await getRegistration(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(converted).toMatchObject({
+    id: original.id,
+
+    generation: 2,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+
+    quotedTier: 'ORGANIZER',
+  });
+
+  expect(
+    converted.amountDue.toFixed(2),
+  ).toBe('0.00');
+
+  const preservedPayment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: payment.id,
+      },
+    });
+
+  expect(preservedPayment).toMatchObject({
+    eventRegistrationId: original.id,
+
+    eventRegistrationGeneration: 1,
+
+    status: 'REFUND_REQUIRED',
+
+    method: 'IN_PERSON',
+
+    confirmedByAccountId:
+      f.admin.account.id,
+  });
+
+  expect(
+    preservedPayment.amount.toFixed(2),
+  ).toBe('20.00');
+
+  expect(
+    preservedPayment.confirmedAt,
+  ).toEqual(payment.confirmedAt);
+
+  const refund =
+    await prisma.eventRefund.findUniqueOrThrow({
+      where: {
+        paymentId: payment.id,
+      },
+    });
+
+  expect(refund).toMatchObject({
+    registrationId: original.id,
+
+    generation: 1,
+
+    reason: 'ORGANIZER_CONVERSION',
+
+    status: 'REQUIRED',
+
+    method: 'IN_PERSON',
+
+    currency: 'ILS',
+
+    completedAt: null,
+
+    completedById: null,
+  });
+
+  expect(
+    refund.amount.toFixed(2),
+  ).toBe('20.00');
+
+  const capacityAfter =
+    await prisma.$transaction(tx =>
+      getEventCapacity(
+        tx,
+
+        f.event.id,
+
+        50,
+      ),
+    );
+
+  expect(
+    capacityAfter.confirmedAttendeeCount,
+  ).toBe(0);
+
+  expect(
+    capacityAfter.remainingSeats,
+  ).toBe(50);
+
+  const history =
+    await prisma.eventRegistrationHistory.findFirstOrThrow({
+      where: {
+        registrationId: original.id,
+
+        generation: 1,
+
+        kind: 'CONVERTED',
+      },
+    });
+
+  expect(history.snapshot).toMatchObject({
+    generation: 1,
+
+    participationType: 'ATTENDEE',
+
+    paymentStatus: 'PAID',
+
+    amount: '20.00',
+  });
+
+  await Promise.all([
+    synchronize(f.event.id),
+
+    synchronize(f.event.id),
+  ]);
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId: payment.id,
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await prisma.eventRefund.findUniqueOrThrow({
+      where: {
+        paymentId: payment.id,
+      },
+    }),
+  ).toEqual(refund);
+
+  expect(
+    await prisma.membership.count({
+      where: {
+        studentId: student.student.id,
+      },
+    }),
+  ).toBe(membershipCountBefore + 1);
+});
+
+
+it('permanently invalidates an unresolved online attempt when an attendee becomes an organizer', async () => {
+  const f = await submittedFixture();
+
+  await publishEvent(f);
+
+  const student = await createStudent();
+
+  const now = new Date();
+
+  const deadline = new Date(
+    now.getTime() + 60 * 60 * 1000,
+  );
+
+  const graceEndsAt = new Date(
+    deadline.getTime() + 30 * 60 * 1000,
+  );
+
+  const original =
+    await prisma.eventRegistration.create({
+      data: {
+        eventId: f.event.id,
+
+        accountId: student.account.id,
+
+        participationType: 'ATTENDEE',
+
+        generation: 1,
+
+        quotedTier: 'NON_MEMBER',
+
+        currency: 'ILS',
+
+        registeredRevision: 1,
+
+        status: 'PENDING_PAYMENT',
+
+        paymentStatus: 'PENDING',
+
+        paymentDeadlineAt: deadline,
+
+        amountDue: '20.00',
+      },
+    });
+
+  const payment =
+    await prisma.payment.create({
+      data: {
+        eventRegistrationId:
+          original.id,
+
+        eventRegistrationGeneration: 1,
+
+        method: 'ONLINE',
+
+        provider: 'SIMULATED',
+
+        status: 'PROCESSING',
+
+        amount: '20.00',
+
+        currency: 'ILS',
+      },
+    });
+
+  const attempt =
+    await prisma.paymentAttempt.create({
+      data: {
+        paymentId: payment.id,
+
+        provider: 'SIMULATED',
+
+        status: 'PROCESSING',
+
+        idempotencyKey:
+          `s9-test-${randomUUID()}`,
+
+        initiatedAt: now,
+
+        nominalDeadlineAt: deadline,
+
+        processingGraceEndsAt: graceEndsAt,
+      },
+    });
+
+  expect(
+    attempt.eventInvalidatedAt,
+  ).toBeNull();
+
+  await grantBoardQualification(
+    f.club.id,
+
+    student.student.id,
+  );
+
+  await synchronize(f.event.id);
+
+  const organizer =
+    await getRegistration(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(organizer).toMatchObject({
+    id: original.id,
+
+    generation: 2,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+  });
+
+  const invalidated =
+    await prisma.paymentAttempt.findUniqueOrThrow({
+      where: {
+        id: attempt.id,
+      },
+    });
+
+  expect(invalidated).toMatchObject({
+    paymentId: payment.id,
+
+    eventRegistrationId:
+      original.id,
+
+    eventRegistrationGeneration: 1,
+
+    status: 'PROCESSING',
+
+    eventInvalidationReason:
+      'REGISTRATION_TERMINATED',
+  });
+
+  expect(
+    invalidated.eventInvalidatedAt,
+  ).not.toBeNull();
+
+  await synchronize(f.event.id);
+
+  const repeated =
+    await prisma.paymentAttempt.findUniqueOrThrow({
+      where: {
+        id: attempt.id,
+      },
+    });
+
+  expect(repeated).toEqual(invalidated);
+
+  /*
+   * The database must reject an attempt
+   * to clear permanent invalidation.
+   */
+  await expect(
+    prisma.paymentAttempt.update({
+      where: {
+        id: attempt.id,
+      },
+
+      data: {
+        eventInvalidatedAt: null,
+
+        eventInvalidationReason: null,
+      },
+    }),
+  ).rejects.toThrow();
+
+  const preserved =
+    await prisma.paymentAttempt.findUniqueOrThrow({
+      where: {
+        id: attempt.id,
+      },
+    });
+
+  expect(preserved).toEqual(invalidated);
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId: payment.id,
+      },
+    }),
+  ).toBe(0);
+
+  const currentPayment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: payment.id,
+      },
+    });
+
+  expect(currentPayment.status)
+    .toBe('PROCESSING');
+});
+
+it('deduplicates organizers across clubs and revokes participation only after losing every qualifying role', async () => {
+  const f = await submittedFixture();
+
+  await publishEvent(f);
+
+  const collaborator =
+    await createClub();
+
+  /*
+   * Synthetic accepted collaboration fixture.
+   * The full published-event revision workflow
+   * will be implemented in milestone 9F.
+   */
+  await prisma.eventClub.create({
+  data: {
+    eventId: f.event.id,
+
+    clubId: collaborator.id,
+
+    invitedByAccountId: f.admin.account.id,
+
+    status: 'ACCEPTED',
+
+    acceptedRevision: 1,
+  },
+});
+
+  const student = await createStudent();
+
+  const first =
+    await grantBoardQualification(
+      f.club.id,
+
+      student.student.id,
+    );
+
+  const second =
+    await grantBoardQualification(
+      collaborator.id,
+
+      student.student.id,
+    );
+
+  await synchronize(f.event.id);
+
+  const original =
+    await getRegistration(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(original).toMatchObject({
+    generation: 1,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    organizerClubIds: [
+      f.club.id,
+
+      collaborator.id,
+    ].sort(),
+  });
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+
+        accountId: student.account.id,
+      },
+    }),
+  ).toBe(1);
+
+  await prisma.boardAppointment.update({
+    where: {
+      id: first.appointment.id,
+    },
+
+    data: {
+      endedAt: new Date(),
+    },
+  });
+
+  await synchronize(f.event.id);
+
+  const remaining =
+    await getRegistration(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(remaining).toMatchObject({
+    id: original.id,
+
+    generation: 1,
+
+    status: 'CONFIRMED',
+
+    participationType: 'ORGANIZER',
+
+    organizerClubIds: [
+      collaborator.id,
+    ],
+  });
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: original.id,
+
+        kind: 'REVOKED',
+      },
+    }),
+  ).toBe(0);
+
+  await prisma.boardAppointment.update({
+    where: {
+      id: second.appointment.id,
+    },
+
+    data: {
+      endedAt: new Date(),
+    },
+  });
+
+  await synchronize(f.event.id);
+
+  const revoked =
+    await getRegistration(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(revoked).toMatchObject({
+    id: original.id,
+
+    generation: 1,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CANCELLED',
+
+    endReason: 'ORGANIZER_REVOKED',
+  });
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: original.id,
+
+        kind: 'REVOKED',
+      },
+    }),
+  ).toBe(1);
+});
+
+
+it('automatically synchronizes organizer participation after direct board appointment creation', async () => {
+  const f = await submittedFixture();
+
+  await publishEvent(f);
+
+  const candidate =
+    await createCoveredBoardCandidate(
+      f.club.id,
+    );
+
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+
+          accountId:
+            candidate.account.id,
+        },
+      },
+    }),
+  ).toBeNull();
+
+  const boardService =
+    createBoardService();
+
+  const result =
+    await boardService.create(
+      f.club.id,
+
+      {
+        studentId:
+          candidate.student.id,
+
+        position:
+          `Board Member ${suffix()}`,
+
+        startDate:
+          boardDateAfter(0),
+
+        endDate:
+          boardDateAfter(90),
+      },
+
+      f.admin.deanship.id,
+    );
+
+  expect(result.outcome)
+    .toBe('DIRECT_APPOINTMENT');
+
+  const registration =
+    await getRegistration(
+      f.event.id,
+
+      candidate.account.id,
+    );
+
+  expect(registration).toMatchObject({
+    generation: 1,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+
+    organizerClubIds: [
+      f.club.id,
+    ],
+  });
+
+  expect(
+    registration.amountDue.toFixed(2),
+  ).toBe('0.00');
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: registration.id,
+      },
+    }),
+  ).toBe(2);
+
+  expect(
+    await prisma.clubAdminAssignment.count({
+      where: {
+        accountId: candidate.account.id,
+
+        clubId: f.club.id,
+
+        revokedAt: null,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.membership.findUniqueOrThrow({
+      where: {
+        id: candidate.membership.id,
+      },
+    }),
+  ).toEqual(candidate.membership);
+});
+
+
+it('automatically registers an organizer when a future board appointment becomes effective through rescheduling', async () => {
+  const f = await submittedFixture();
+
+  await publishEvent(f);
+
+  const candidate =
+    await createCoveredBoardCandidate(
+      f.club.id,
+    );
+
+  const boardService =
+    createBoardService();
+
+  const created =
+    await boardService.create(
+      f.club.id,
+
+      {
+        studentId:
+          candidate.student.id,
+
+        position:
+          `Board Member ${suffix()}`,
+
+        startDate:
+          boardDateAfter(5),
+
+        endDate:
+          boardDateAfter(90),
+      },
+
+      f.admin.deanship.id,
+    );
+
+  expect(created.outcome)
+    .toBe('DIRECT_APPOINTMENT');
+
+  if (
+    created.outcome !== 'DIRECT_APPOINTMENT' ||
+    !created.appointment
+  ) {
+    throw new Error(
+      'Expected a direct board appointment.',
+    );
+  }
+
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+
+          accountId:
+            candidate.account.id,
+        },
+      },
+    }),
+  ).toBeNull();
+
+  const updated =
+    await boardService.update(
+      created.appointment.id,
+
+      {
+        startDate:
+          boardDateAfter(0),
+      },
+    );
+
+  expect(
+    updated.startDate.toISOString().slice(0, 10),
+  ).toBe(
+    boardDateAfter(0),
+  );
+
+  const registration =
+    await getRegistration(
+      f.event.id,
+
+      candidate.account.id,
+    );
+
+  expect(registration).toMatchObject({
+    generation: 1,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+  });
+
+  expect(
+    registration.amountDue.toFixed(2),
+  ).toBe('0.00');
+});
+
+
+it('automatically revokes organizer participation after board appointment termination', async () => {
+  const f = await submittedFixture();
+
+  await publishEvent(f);
+
+  const candidate =
+    await createCoveredBoardCandidate(
+      f.club.id,
+    );
+
+  const boardService =
+    createBoardService();
+
+  const created =
+    await boardService.create(
+      f.club.id,
+
+      {
+        studentId:
+          candidate.student.id,
+
+        position:
+          `Board Member ${suffix()}`,
+
+        startDate:
+          boardDateAfter(0),
+
+        endDate:
+          boardDateAfter(90),
+      },
+
+      f.admin.deanship.id,
+    );
+
+  expect(created.outcome)
+    .toBe('DIRECT_APPOINTMENT');
+
+  if (
+    created.outcome !== 'DIRECT_APPOINTMENT' ||
+    !created.appointment
+  ) {
+    throw new Error(
+      'Expected a direct board appointment.',
+    );
+  }
+
+  const before =
+    await getRegistration(
+      f.event.id,
+
+      candidate.account.id,
+    );
+
+  expect(before).toMatchObject({
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+  });
+
+  const ended =
+    await boardService.end(
+      created.appointment.id,
+
+      boardDateAfter(0),
+
+      f.admin.deanship.id,
+    );
+
+  expect(ended.endedAt)
+    .not.toBeNull();
+
+  const after =
+    await getRegistration(
+      f.event.id,
+
+      candidate.account.id,
+    );
+
+  expect(after).toMatchObject({
+    id: before.id,
+
+    generation: before.generation,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CANCELLED',
+
+    endReason: 'ORGANIZER_REVOKED',
+  });
+
+  expect(after.cancelledAt)
+    .not.toBeNull();
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: before.id,
+
+        kind: 'REVOKED',
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await prisma.membership.findUniqueOrThrow({
+      where: {
+        id: candidate.membership.id,
+      },
+    }),
+  ).toEqual(candidate.membership);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId:
+          before.id,
+      },
+    }),
+  ).toBe(0);
+});
+
+
+it('scheduled reconciliation creates organizer participation when a board appointment becomes effective', async () => {
+  const f = await submittedFixture();
+
+  const boardMember =
+    await addBoardMember(
+      f.club.id,
+
+      {
+        future: true,
+      },
+    );
+
+  await publishEvent(f);
+
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+
+          accountId:
+            boardMember.account.id,
+        },
+      },
+    }),
+  ).toBeNull();
+
+  /*
+   * Simulate reaching the board term boundary
+   * without invoking the board mutation hook.
+   */
+  await prisma.boardAppointment.update({
+    where: {
+      id: boardMember.appointment.id,
+    },
+
+    data: {
+      startDate: getLocalBoardDate(
+        new Date(),
+      ),
+    },
+  });
+
+  const reconciler =
+    createOrganizerReconciler();
+
+await reconciler.reconcileEvent(f.event.id);
+
+  const registration =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(registration).toMatchObject({
+    generation: 1,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+
+    organizerClubIds: [
+      f.club.id,
+    ],
+  });
+
+  expect(
+    registration.amountDue.toFixed(2),
+  ).toBe('0.00');
+
+await reconciler.reconcileEvent(f.event.id);
+  expect(
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    ),
+  ).toEqual(registration);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: registration.id,
+      },
+    }),
+  ).toBe(2);
+});
+
+it('scheduled reconciliation revokes organizer participation when membership coverage expires', async () => {
+  const f = await submittedFixture();
+
+  const boardMember =
+    await addBoardMember(
+      f.club.id,
+    );
+
+  await publishEvent(f);
+
+  const before =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(before.status)
+    .toBe('CONFIRMED');
+
+  const expiredMembership =
+    await prisma.membership.update({
+      where: {
+        id: boardMember.membership.id,
+      },
+
+      data: {
+        expiresAt:
+          new Date(Date.now() - 1000),
+      },
+    });
+
+  const reconciler =
+    createOrganizerReconciler();
+
+await reconciler.reconcileEvent(f.event.id);
+
+  const after =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(after).toMatchObject({
+    id: before.id,
+
+    generation: before.generation,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CANCELLED',
+
+    endReason: 'ORGANIZER_REVOKED',
+  });
+
+  expect(after.cancelledAt)
+    .not.toBeNull();
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: before.id,
+
+        kind: 'REVOKED',
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await prisma.membership.findUniqueOrThrow({
+      where: {
+        id: boardMember.membership.id,
+      },
+    }),
+  ).toEqual(expiredMembership);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: before.id,
+      },
+    }),
+  ).toBe(0);
+});
+
+it('scheduled reconciliation does not modify historical organizer participation', async () => {
+  const f = await submittedFixture();
+
+  const boardMember =
+    await addBoardMember(
+      f.club.id,
+    );
+
+  await publishEvent(f);
+
+  const before =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  const startsAt =
+    new Date(Date.now() - DAY_MS);
+
+  const endsAt =
+    new Date(
+      startsAt.getTime() +
+      60 * 60 * 1000,
+    );
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      startsAt,
+
+      endsAt,
+
+      registrationDeadlineAt:
+        new Date(
+          startsAt.getTime() -
+          DAY_MS,
+        ),
+    },
+  });
+
+  await prisma.boardAppointment.update({
+    where: {
+      id: boardMember.appointment.id,
+    },
+
+    data: {
+      endedAt: new Date(),
+    },
+  });
+
+  const reconciler =
+    createOrganizerReconciler();
+
+await reconciler.reconcileEvent(f.event.id);
+
+  const after =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(after).toEqual(before);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: before.id,
+
+        kind: 'REVOKED',
+      },
+    }),
+  ).toBe(0);
+});
+
+it('revokes organizer participation when the student account becomes disabled', async () => {
+  const f = await submittedFixture();
+
+  const boardMember =
+    await addBoardMember(f.club.id);
+
+  await publishEvent(f);
+
+  const before =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(before.status)
+    .toBe('CONFIRMED');
+
+  await prisma.account.update({
+    where: {
+      id: boardMember.account.id,
+    },
+
+    data: {
+      status: 'DISABLED',
+    },
+  });
+
+  await createOrganizerReconciler()
+    .reconcileEvent(f.event.id);
+
+  const after =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(after).toMatchObject({
+    id: before.id,
+
+    generation: before.generation,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CANCELLED',
+
+    endReason: 'ORGANIZER_REVOKED',
+  });
+
+  expect(
+    await prisma.membership.findUniqueOrThrow({
+      where: {
+        id: boardMember.membership.id,
+      },
+    }),
+  ).toEqual(boardMember.membership);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: before.id,
+
+        kind: 'REVOKED',
+      },
+    }),
+  ).toBe(1);
+});
+
+it('reconciles newly effective organizer participation during eligibility retrieval', async () => {
+  const f = await submittedFixture();
+
+  const boardMember =
+    await addBoardMember(
+      f.club.id,
+
+      {
+        future: true,
+      },
+    );
+
+  await publishEvent(f);
+
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+
+          accountId:
+            boardMember.account.id,
+        },
+      },
+    }),
+  ).toBeNull();
+
+  await prisma.boardAppointment.update({
+    where: {
+      id: boardMember.appointment.id,
+    },
+
+    data: {
+      startDate: getLocalBoardDate(
+        new Date(),
+      ),
+    },
+  });
+
+  const eligibility =
+    new EventEligibilityService(
+      prisma,
+
+      createOrganizerParticipationService(),
+    );
+
+  const quote =
+    await eligibility.getStudentEligibility(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(quote).toMatchObject({
+    eligible: true,
+
+    isOrganizer: true,
+
+    tier: 'ORGANIZER',
+
+    amount: '0.00',
+
+    canRegister: false,
+  });
+
+  const registration =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(registration).toMatchObject({
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    generation: 1,
+  });
+});
+
+it('reconciles lost organizer qualification during eligibility retrieval', async () => {
+  const f = await submittedFixture();
+
+  const boardMember =
+    await addBoardMember(f.club.id);
+
+  await publishEvent(f);
+
+  const before =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  await prisma.boardAppointment.update({
+    where: {
+      id: boardMember.appointment.id,
+    },
+
+    data: {
+      endedAt: new Date(),
+    },
+  });
+
+  const eligibility =
+    new EventEligibilityService(
+      prisma,
+
+      createOrganizerParticipationService(),
+    );
+
+  const quote =
+    await eligibility.getStudentEligibility(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(quote).toMatchObject({
+    eligible: true,
+
+    isOrganizer: false,
+
+    tier: 'MEMBER',
+
+    amount: '10.00',
+
+    canRegister: true,
+  });
+
+  const after =
+    await getRegistration(
+      f.event.id,
+
+      boardMember.account.id,
+    );
+
+  expect(after).toMatchObject({
+    id: before.id,
+
+    generation: before.generation,
+
+    status: 'CANCELLED',
+
+    endReason: 'ORGANIZER_REVOKED',
+  });
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: before.id,
+      },
+    }),
+  ).toBe(0);
+});
+
+
+
+
+it('successfully executes a bounded organizer reconciliation batch against PostgreSQL', async () => {
+  const lifecycle =
+    new EventRegistrationLifecycleService();
+
+  const organizerParticipation =
+    new EventOrganizerParticipationService(
+      lifecycle,
+    );
+
+  const reconciler =
+    new EventOrganizerReconcilerService(
+      prisma,
+
+      organizerParticipation,
+    );
+
+  const reconcileEvent =
+    jest.spyOn(
+      reconciler,
+
+      'reconcileEvent',
+    );
+
+  try {
+    await reconciler.reconcile();
+
+    expect(
+      reconcileEvent.mock.calls.length,
+    ).toBeLessThanOrEqual(25);
+
+    expect(
+      reconcileEvent.mock.calls.length,
+    ).toBeGreaterThan(0);
+
+    const firstBatchIds =
+      reconcileEvent.mock.calls.map(
+        call => call[0],
+      );
+
+    expect(
+      new Set(firstBatchIds).size,
+    ).toBe(firstBatchIds.length);
+
+    await Promise.all(
+      reconcileEvent.mock.results.map(
+        result => result.value,
+      ),
+    );
+
+    await reconciler.reconcile();
+
+    await Promise.all(
+      reconcileEvent.mock.results.map(
+        result => result.value,
+      ),
+    );
+
+    expect(
+      reconcileEvent.mock.calls.length,
+    ).toBeLessThanOrEqual(50);
+  } finally {
+    reconcileEvent.mockRestore();
+
+    await reconciler.onModuleDestroy();
+  }
+});
+
+
+});
+
+
+describe('Sprint 9C - Student registration', () => {
+  function registrationService() {
+    const lifecycle =
+      new EventRegistrationLifecycleService();
+
+    const organizer =
+      new EventOrganizerParticipationService(
+        lifecycle,
+      );
+
+    const eligibility =
+      new EventEligibilityService(
+        prisma,
+        organizer,
+      );
+
+    return new EventRegistrationsService(
+      prisma,
+
+      eligibility,
+
+      organizer,
+
+      lifecycle,
+    );
+  }
+
+function rosterService() {
+  return new EventRosterService(
+    prisma,
+
+    new ClubAdminAssignmentsService(prisma),
+
+    createOrganizerParticipationService(),
+  );
+}
+
+
+  async function registrationFixture(
+    options: {
+      isFree?: boolean;
+
+      capacity?: number | null;
+
+      memberFee?: string;
+
+      nonMemberFee?: string;
+
+      registrationOpen?: boolean;
+    } = {},
+  ) {
+    const f = await submittedFixture();
+
+    await f.approvals.decide(
+      f.event.id,
+
+      f.reviewer.account.id,
+
+      f.decisionDto,
+
+      'APPROVED',
+    );
+
+    await f.approvals.decide(
+      f.event.id,
+
+      f.admin.deanship.id,
+
+      f.decisionDto,
+
+      'APPROVED',
+    );
+
+    await prisma.event.update({
+      where: {
+        id: f.event.id,
+      },
+
+      data: {
+        isFree: options.isFree ?? false,
+
+        capacity:
+          options.capacity === undefined
+            ? 50
+            : options.capacity,
+
+        memberFee:
+          options.isFree
+            ? '0.00'
+            : options.memberFee ?? '10.00',
+
+        nonMemberFee:
+          options.isFree
+            ? '0.00'
+            : options.nonMemberFee ?? '20.00',
+
+        registrationOpen:
+          options.registrationOpen ?? true,
+      },
+    });
+
+    return f;
+  }
+
+  async function addActiveMembership(
+    clubId: string,
+
+    studentId: string,
+  ) {
+    return prisma.membership.create({
+      data: {
+        clubId,
+
+        studentId,
+
+        activatedAt:
+          new Date(Date.now() - DAY_MS),
+
+        expiresAt:
+          new Date(Date.now() + 300 * DAY_MS),
+      },
+    });
+  }
+
+  async function confirmedAttendeeCount(
+    eventId: string,
+  ) {
+    return prisma.eventRegistration.count({
+      where: {
+        eventId,
+
+        participationType: 'ATTENDEE',
+
+        status: 'CONFIRMED',
+      },
+    });
+  }
+
+it('immediately confirms an eligible free attendee without creating a payment', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+  });
+
+  const student = await createStudent();
+
+  const result =
+    await registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(result).toMatchObject({
+    eventId: f.event.id,
+
+    participationType: 'ATTENDEE',
+
+    generation: 1,
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+
+    amountDue: '0.00',
+
+    currency: 'ILS',
+
+    registeredRevision: 1,
+  });
+
+  expect(result.confirmedAt)
+    .not.toBeNull();
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: result.id,
+      },
+    }),
+  ).toBe(0);
+
+  const history =
+    await prisma.eventRegistrationHistory.findMany({
+      where: {
+        registrationId: result.id,
+      },
+    });
+
+  expect(
+    history.map(row => row.kind).sort(),
+  ).toEqual([
+    'CONFIRMED',
+    'CREATED',
+  ]);
+
+  expect(result)
+    .not.toHaveProperty('eligibilitySnapshot');
+
+  expect(result)
+    .not.toHaveProperty('accountId');
+});
+
+it('immediately confirms a zero-priced member tier in a paid event', async () => {
+  const f = await registrationFixture({
+    isFree: false,
+
+    memberFee: '0.00',
+
+    nonMemberFee: '20.00',
+  });
+
+  const student = await createStudent();
+
+  await addActiveMembership(
+    f.club.id,
+
+    student.student.id,
+  );
+
+  const result =
+    await registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(result).toMatchObject({
+    tier: 'MEMBER',
+
+    amountDue: '0.00',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+  });
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: result.id,
+      },
+    }),
+  ).toBe(0);
+});
+
+it('creates a paid pending registration without consuming an attendee seat', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const result =
+    await registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(result).toMatchObject({
+    participationType: 'ATTENDEE',
+
+    generation: 1,
+
+    tier: 'NON_MEMBER',
+
+    status: 'PENDING_PAYMENT',
+
+    paymentStatus: 'PENDING',
+
+    amountDue: '20.00',
+
+    currency: 'ILS',
+
+    confirmedAt: null,
+  });
+
+  const event =
+    await prisma.event.findUniqueOrThrow({
+      where: {
+        id: f.event.id,
+      },
+    });
+
+  expect(result.paymentDeadlineAt)
+    .toBe(
+      event.registrationDeadlineAt?.toISOString(),
+    );
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: result.id,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: result.id,
+
+        kind: 'CREATED',
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: result.id,
+
+        kind: 'CONFIRMED',
+      },
+    }),
+  ).toBe(0);
+});
+
+it('preserves the frozen registration quote after membership expiration', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const membership =
+    await addActiveMembership(
+      f.club.id,
+
+      student.student.id,
+    );
+
+  const service = registrationService();
+
+  const first =
+    await service.register(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(first).toMatchObject({
+    tier: 'MEMBER',
+
+    amountDue: '10.00',
+
+    status: 'PENDING_PAYMENT',
+
+    generation: 1,
+  });
+
+  const storedBefore =
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        id: first.id,
+      },
+    });
+
+  expect(storedBefore.eligibilitySnapshot)
+    .not.toBeNull();
+
+  await prisma.membership.update({
+    where: {
+      id: membership.id,
+    },
+
+    data: {
+      expiresAt:
+        new Date(Date.now() - 1000),
+    },
+  });
+
+  const repeated =
+    await service.register(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  expect(repeated).toEqual(first);
+
+  const storedAfter =
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        id: first.id,
+      },
+    });
+
+  expect(storedAfter).toEqual(storedBefore);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: first.id,
+      },
+    }),
+  ).toBe(1);
+});
+
+
+it('creates only one registration and one seat for concurrent requests by the same student', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+  });
+
+  const student = await createStudent();
+
+  const results = await Promise.all([
+    registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    ),
+
+    registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    ),
+  ]);
+
+  expect(results[0])
+    .toEqual(results[1]);
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+
+        accountId: student.account.id,
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: results[0].id,
+      },
+    }),
+  ).toBe(2);
+});
+
+it('allows only one concurrent free registration to claim the final attendee seat', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+
+    capacity: 1,
+  });
+
+  const first = await createStudent();
+
+  const second = await createStudent();
+
+  const results =
+    await Promise.allSettled([
+      registrationService().register(
+        f.event.id,
+
+        first.account.id,
+      ),
+
+      registrationService().register(
+        f.event.id,
+
+        second.account.id,
+      ),
+    ]);
+
+  const successful =
+    results.filter(
+      result =>
+        result.status === 'fulfilled',
+    );
+
+  const rejected =
+    results.filter(
+      result =>
+        result.status === 'rejected',
+    );
+
+  expect(successful).toHaveLength(1);
+
+  expect(rejected).toHaveLength(1);
+
+  expect(rejected[0].reason)
+    .toBeInstanceOf(ConflictException);
+
+  expect(
+    rejected[0].reason.getResponse(),
+  ).toMatchObject({
+    code: 'EVENT_FULL',
+  });
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+
+        participationType: 'ATTENDEE',
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+
+        participationType: 'ORGANIZER',
+
+        status: 'CONFIRMED',
+      },
+    }),
+  ).toBe(1);
+});
+
+it('allows independent free registrations when event capacity is unlimited', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+
+    capacity: null,
+  });
+
+  const students = [
+    await createStudent(),
+
+    await createStudent(),
+
+    await createStudent(),
+  ];
+
+  const results =
+    await Promise.all(
+      students.map(student =>
+        registrationService().register(
+          f.event.id,
+
+          student.account.id,
+        ),
+      ),
+    );
+
+  expect(results).toHaveLength(3);
+
+  for (const result of results) {
+    expect(result.status)
+      .toBe('CONFIRMED');
+  }
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(3);
+});
+
+
+it('rejects ordinary event registration by an effective organizer', async () => {
+  const f = await registrationFixture();
+
+  const before =
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+
+          accountId: f.admin.account.id,
+        },
+      },
+    });
+
+  await expect(
+    registrationService().register(
+      f.event.id,
+
+      f.admin.account.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'ORGANIZER_PARTICIPATION',
+    }),
+  });
+
+  const after =
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        id: before.id,
+      },
+    });
+
+  expect(after).toEqual(before);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: before.id,
+      },
+    }),
+  ).toBe(0);
+});
+
+it('rejects new ordinary registration after confirmed attendees fill capacity', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+
+    capacity: 1,
+  });
+
+  const first = await createStudent();
+
+  const second = await createStudent();
+
+  await registrationService().register(
+    f.event.id,
+
+    first.account.id,
+  );
+
+  await expect(
+    registrationService().register(
+      f.event.id,
+
+      second.account.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'EVENT_FULL',
+    }),
+  });
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+
+          accountId: second.account.id,
+        },
+      },
+    }),
+  ).toBeNull();
+});
+
+it('rejects registration after the registration deadline passes', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      registrationDeadlineAt:
+        new Date(Date.now() - 1000),
+    },
+  });
+
+  await expect(
+    registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'REGISTRATION_DEADLINE_PASSED',
+    }),
+  });
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+
+        accountId: student.account.id,
+      },
+    }),
+  ).toBe(0);
+});
+
+it('rejects new registration while an event is frozen for material revision', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      registrationFrozenAt:
+        new Date(),
+    },
+  });
+
+  await expect(
+    registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'EVENT_REVISION_PENDING',
+    }),
+  });
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+
+        accountId: student.account.id,
+      },
+    }),
+  ).toBe(0);
+});
+
+it('rejects ordinary registration for an informational event', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+
+    registrationOpen: false,
+  });
+
+  const student = await createStudent();
+
+  await expect(
+    registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'EVENT_NOT_OPEN',
+    }),
+  });
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+
+        participationType: 'ATTENDEE',
+      },
+    }),
+  ).toBe(0);
+});
+
+
+
+  // ADD TESTS HERE
+  //
+it('creates a new registration generation with freshly evaluated pricing after cancellation', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const membership = await addActiveMembership(
+    f.club.id,
+    student.student.id,
+  );
+
+  const service = registrationService();
+
+  const first = await service.register(
+    f.event.id,
+    student.account.id,
+  );
+
+  expect(first).toMatchObject({
+    generation: 1,
+    tier: 'MEMBER',
+    amountDue: '10.00',
+    status: 'PENDING_PAYMENT',
+  });
+
+  // Synthetic terminal registration fixture.
+  await prisma.eventRegistration.update({
+    where: {
+      id: first.id,
+    },
+    data: {
+      status: 'CANCELLED',
+      cancelledAt: new Date(),
+      endReason: 'STUDENT_CANCELLED',
+    },
+  });
+
+  await prisma.membership.update({
+    where: {
+      id: membership.id,
+    },
+    data: {
+      expiresAt: new Date(Date.now() - 1000),
+    },
+  });
+
+  const second = await service.register(
+    f.event.id,
+    student.account.id,
+  );
+
+  expect(second).toMatchObject({
+    id: first.id,
+    generation: 2,
+    tier: 'NON_MEMBER',
+    amountDue: '20.00',
+    status: 'PENDING_PAYMENT',
+    cancelledAt: null,
+    endReason: null,
+  });
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+        accountId: student.account.id,
+      },
+    }),
+  ).toBe(1);
+
+  const history =
+    await prisma.eventRegistrationHistory.findMany({
+      where: {
+        registrationId: first.id,
+        kind: 'CREATED',
+      },
+      orderBy: {
+        generation: 'asc',
+      },
+    });
+
+  expect(history).toHaveLength(2);
+
+  expect(history[0].generation).toBe(1);
+  expect(history[1].generation).toBe(2);
+
+  expect(history[0].snapshot).toMatchObject({
+    amount: '10.00',
+  });
+
+  expect(history[1].snapshot).toMatchObject({
+    amount: '20.00',
+  });
+});
+
+it('prevents a new registration generation while a previous payment remains unresolved', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const service = registrationService();
+
+  const first = await service.register(
+    f.event.id,
+    student.account.id,
+  );
+
+  const payment = await prisma.payment.create({
+    data: {
+      eventRegistrationId: first.id,
+      eventRegistrationGeneration: 1,
+      method: 'ONLINE',
+      provider: 'SIMULATED',
+      status: 'PROCESSING',
+      amount: '20.00',
+      currency: 'ILS',
+    },
+  });
+
+  const cancelled =
+    await prisma.eventRegistration.update({
+      where: {
+        id: first.id,
+      },
+      data: {
+        status: 'CANCELLED',
+        cancelledAt: new Date(),
+        endReason: 'STUDENT_CANCELLED',
+      },
+    });
+
+  await expect(
+    service.register(
+      f.event.id,
+      student.account.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'PREVIOUS_PAYMENT_UNRESOLVED',
+    }),
+  });
+
+  expect(
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        id: first.id,
+      },
+    }),
+  ).toEqual(cancelled);
+
+  expect(
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: payment.id,
+      },
+    }),
+  ).toEqual(payment);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: first.id,
+        generation: 2,
+      },
+    }),
+  ).toBe(0);
+});
+
+it('prevents re-registration while captured funds remain subject to a required refund', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const service = registrationService();
+
+  const first = await service.register(
+    f.event.id,
+    student.account.id,
+  );
+
+  const payment = await prisma.payment.create({
+    data: {
+      eventRegistrationId: first.id,
+      eventRegistrationGeneration: 1,
+      method: 'IN_PERSON',
+      provider: 'MANUAL',
+      status: 'CONFIRMED',
+      amount: '20.00',
+      currency: 'ILS',
+      confirmedAt: new Date(),
+      confirmedByAccountId: f.admin.account.id,
+    },
+  });
+
+  await prisma.payment.update({
+    where: {
+      id: payment.id,
+    },
+    data: {
+      status: 'REFUND_REQUIRED',
+    },
+  });
+
+  const refund = await prisma.eventRefund.create({
+    data: {
+      paymentId: payment.id,
+      registrationId: first.id,
+      generation: 1,
+      reason: 'VOLUNTARY',
+      amount: '20.00',
+      currency: 'ILS',
+      method: 'IN_PERSON',
+      status: 'REQUIRED',
+      idempotencyKey: `s9-refund-${randomUUID()}`,
+    },
+  });
+
+  const cancelled =
+    await prisma.eventRegistration.update({
+      where: {
+        id: first.id,
+      },
+      data: {
+        status: 'CANCELLED',
+        paymentStatus: 'PAID',
+        cancelledAt: new Date(),
+        endReason: 'VOLUNTARY_WITHDRAWAL',
+      },
+    });
+
+  await expect(
+    service.register(
+      f.event.id,
+      student.account.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'PREVIOUS_PAYMENT_UNRESOLVED',
+    }),
+  });
+
+  expect(
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        id: first.id,
+      },
+    }),
+  ).toEqual(cancelled);
+
+  expect(
+    await prisma.eventRefund.findUniqueOrThrow({
+      where: {
+        id: refund.id,
+      },
+    }),
+  ).toEqual(refund);
+});
+
+it('permanently invalidates unresolved online attempts when a zero-priced attendee fills capacity', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+    memberFee: '0.00',
+    nonMemberFee: '20.00',
+  });
+
+  const payingStudent = await createStudent();
+
+  const freeStudent = await createStudent();
+
+  await addActiveMembership(
+    f.club.id,
+    freeStudent.student.id,
+  );
+
+  const service = registrationService();
+
+  const pending = await service.register(
+    f.event.id,
+    payingStudent.account.id,
+  );
+
+  expect(pending.status).toBe('PENDING_PAYMENT');
+
+  const payment = await prisma.payment.create({
+    data: {
+      eventRegistrationId: pending.id,
+      eventRegistrationGeneration: 1,
+      method: 'ONLINE',
+      provider: 'SIMULATED',
+      status: 'PROCESSING',
+      amount: '20.00',
+      currency: 'ILS',
+    },
+  });
+
+  const now = new Date();
+
+  const deadline = new Date(
+    pending.paymentDeadlineAt!,
+  );
+
+  const attempt = await prisma.paymentAttempt.create({
+    data: {
+      paymentId: payment.id,
+      provider: 'SIMULATED',
+      status: 'PROCESSING',
+      idempotencyKey: `s9-capacity-${randomUUID()}`,
+      initiatedAt: now,
+      nominalDeadlineAt: deadline,
+      processingGraceEndsAt: new Date(
+        deadline.getTime() + 30 * 60 * 1000,
+      ),
+    },
+  });
+
+  expect(attempt.eventInvalidatedAt).toBeNull();
+
+  const winner = await service.register(
+    f.event.id,
+    freeStudent.account.id,
+  );
+
+  expect(winner).toMatchObject({
+    status: 'CONFIRMED',
+    amountDue: '0.00',
+    paymentStatus: 'NOT_REQUIRED',
+  });
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(1);
+
+  const invalidated =
+    await prisma.paymentAttempt.findUniqueOrThrow({
+      where: {
+        id: attempt.id,
+      },
+    });
+
+  expect(invalidated).toMatchObject({
+    status: 'PROCESSING',
+    eventInvalidationReason: 'CAPACITY_FILLED',
+    eventRegistrationGeneration: 1,
+  });
+
+  expect(
+    invalidated.eventInvalidatedAt,
+  ).not.toBeNull();
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId: payment.id,
+      },
+    }),
+  ).toBe(0);
+
+  // Simulate the confirmed attendee releasing the seat.
+  await prisma.eventRegistration.update({
+    where: {
+      id: winner.id,
+    },
+    data: {
+      status: 'CANCELLED',
+      cancelledAt: new Date(),
+      endReason: 'STUDENT_CANCELLED',
+    },
+  });
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(0);
+
+  const preserved =
+    await prisma.paymentAttempt.findUniqueOrThrow({
+      where: {
+        id: attempt.id,
+      },
+    });
+
+  expect(preserved).toEqual(invalidated);
+
+  await expect(
+    prisma.paymentAttempt.update({
+      where: {
+        id: attempt.id,
+      },
+      data: {
+        eventInvalidatedAt: null,
+        eventInvalidationReason: null,
+      },
+    }),
+  ).rejects.toThrow();
+});
+
+it('allows multiple paid pending registrations without reserving attendee capacity', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+  });
+
+  const first = await createStudent();
+
+  const second = await createStudent();
+
+  const results = await Promise.all([
+    registrationService().register(
+      f.event.id,
+      first.account.id,
+    ),
+
+    registrationService().register(
+      f.event.id,
+      second.account.id,
+    ),
+  ]);
+
+  expect(results).toHaveLength(2);
+
+  for (const result of results) {
+    expect(result).toMatchObject({
+      status: 'PENDING_PAYMENT',
+      paymentStatus: 'PENDING',
+      amountDue: '20.00',
+      confirmedAt: null,
+    });
+  }
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(0);
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+        participationType: 'ATTENDEE',
+        status: 'PENDING_PAYMENT',
+      },
+    }),
+  ).toBe(2);
+});
+
+
+it('rejects registration by a disabled student account', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+  });
+
+  const student = await createStudent();
+
+  await prisma.account.update({
+    where: {
+      id: student.account.id,
+    },
+    data: {
+      status: 'DISABLED',
+    },
+  });
+
+  await expect(
+    registrationService().register(
+      f.event.id,
+      student.account.id,
+    ),
+  ).rejects.toBeInstanceOf(
+    ForbiddenException,
+  );
+
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+        accountId: student.account.id,
+      },
+    }),
+  ).toBe(0);
+});
+
+
+
+it('reports public capacity using only confirmed ordinary attendees', async () => {
+  const f = await registrationFixture({
+    capacity: 3,
+    memberFee: '0.00',
+    nonMemberFee: '20.00',
+  });
+
+  const freeStudent = await createStudent();
+  const payingStudent = await createStudent();
+
+  await addActiveMembership(
+    f.club.id,
+    freeStudent.student.id,
+  );
+
+  const service = registrationService();
+
+  await service.register(
+    f.event.id,
+    freeStudent.account.id,
+  );
+
+  await service.register(
+    f.event.id,
+    payingStudent.account.id,
+  );
+
+  const events = new EventsService(prisma);
+
+  const availability =
+    await events.getAvailability(f.event.id);
+
+  expect(availability).toMatchObject({
+    capacity: 3,
+    confirmedAttendeeCount: 1,
+    remainingSeats: 2,
+    registrationState: 'OPEN',
+    frozen: false,
+  });
+
+  const event =
+    await events.findOne(f.event.id);
+
+  expect(event).toMatchObject({
+    capacity: 3,
+    confirmedAttendeeCount: 1,
+    remainingSeats: 2,
+    seatsLeft: 2,
+    registrationState: 'OPEN',
+  });
+
+  expect(event).not.toHaveProperty('registrations');
+  expect(event).not.toHaveProperty('_count');
+  expect(event).not.toHaveProperty('meetingLink');
+  expect(event).not.toHaveProperty('registrationFrozenAt');
+  expect(event).not.toHaveProperty('cancelledAt');
+
+  expect(Object.keys(availability).sort()).toEqual([
+    'capacity',
+    'confirmedAttendeeCount',
+    'cutoffAt',
+    'frozen',
+    'registrationState',
+    'remainingSeats',
+  ]);
+});
+
+it('reports FULL when the last ordinary attendee seat is occupied', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+    capacity: 1,
+  });
+
+  const student = await createStudent();
+
+  await registrationService().register(
+    f.event.id,
+    student.account.id,
+  );
+
+  const events = new EventsService(prisma);
+
+  expect(
+    await events.getAvailability(f.event.id),
+  ).toMatchObject({
+    capacity: 1,
+    confirmedAttendeeCount: 1,
+    remainingSeats: 0,
+    registrationState: 'FULL',
+    frozen: false,
+  });
+});
+
+it('reports null remaining seats for unlimited-capacity events', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+    capacity: null,
+  });
+
+  const student = await createStudent();
+
+  await registrationService().register(
+    f.event.id,
+    student.account.id,
+  );
+
+  const events = new EventsService(prisma);
+
+  expect(
+    await events.getAvailability(f.event.id),
+  ).toMatchObject({
+    capacity: null,
+    confirmedAttendeeCount: 1,
+    remainingSeats: null,
+    registrationState: 'OPEN',
+  });
+});
+
+it('reports frozen registration availability during a material revision', async () => {
+  const f = await registrationFixture();
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+    data: {
+      registrationFrozenAt: new Date(),
+    },
+  });
+
+  const events = new EventsService(prisma);
+
+  expect(
+    await events.getAvailability(f.event.id),
+  ).toMatchObject({
+    registrationState: 'FROZEN',
+    frozen: true,
+  });
+});
+
+it('includes actual capacity information in public and club event lists', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+    capacity: 5,
+  });
+
+  const student = await createStudent();
+
+  await registrationService().register(
+    f.event.id,
+    student.account.id,
+  );
+
+  const events = new EventsService(prisma);
+
+  const publicEvents = await events.findAll({
+    period: 'upcoming',
+  });
+
+  const clubEvents = await events.findAll({
+    clubId: f.club.id,
+    period: 'upcoming',
+  });
+
+  const expected = {
+    id: f.event.id,
+    capacity: 5,
+    confirmedAttendeeCount: 1,
+    remainingSeats: 4,
+    seatsLeft: 4,
+    registrationState: 'OPEN',
+  };
+
+  expect(
+    publicEvents.find(event => event.id === f.event.id),
+  ).toMatchObject(expected);
+
+  expect(
+    clubEvents.find(event => event.id === f.event.id),
+  ).toMatchObject(expected);
+});
+
+it('returns only registrations belonging to the authenticated student', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+  });
+
+  const first = await createStudent();
+  const second = await createStudent();
+
+  const service = registrationService();
+
+  const own = await service.register(
+    f.event.id,
+    first.account.id,
+  );
+
+  const other = await service.register(
+    f.event.id,
+    second.account.id,
+  );
+
+  const result = await service.findMyRegistrations(
+    first.account.id,
+    {},
+  );
+
+  expect(result).toHaveLength(1);
+
+  expect(result[0]).toMatchObject({
+    id: own.id,
+    eventId: f.event.id,
+    participationType: 'ATTENDEE',
+    status: 'CONFIRMED',
+    amountDue: '0.00',
+    canCancel: true,
+    canPay: false,
+    canRequestWithdrawal: false,
+  });
+
+  expect(
+    result.some(row => row.id === other.id),
+  ).toBe(false);
+
+  expect(result[0]).not.toHaveProperty('accountId');
+  expect(result[0]).not.toHaveProperty('eligibilitySnapshot');
+
+  expect(result[0].event).not.toHaveProperty('meetingLink');
+});
+
+it('allows the registration owner to retrieve details and denies another student', async () => {
+  const f = await registrationFixture();
+
+  const owner = await createStudent();
+  const unrelated = await createStudent();
+
+  const service = registrationService();
+
+  const registration = await service.register(
+    f.event.id,
+    owner.account.id,
+  );
+
+  const detail = await service.findOwnRegistration(
+    registration.id,
+    owner.account.id,
+  );
+
+  expect(detail).toMatchObject({
+    id: registration.id,
+    eventId: f.event.id,
+    generation: 1,
+    status: 'PENDING_PAYMENT',
+    paymentStatus: 'PENDING',
+    amountDue: '20.00',
+    canPay: true,
+    canCancel: true,
+    canRequestWithdrawal: false,
+    withdrawalSummary: null,
+    invitationAvailable: false,
+  });
+
+  expect(detail.event).toMatchObject({
+    id: f.event.id,
+  });
+
+  await expect(
+    service.findOwnRegistration(
+      registration.id,
+      unrelated.account.id,
+    ),
+  ).rejects.toBeInstanceOf(NotFoundException);
+});
+
+
+it('filters own registrations by status and period and supports pagination', async () => {
+  const free = await registrationFixture({
+    isFree: true,
+  });
+
+  const paid = await registrationFixture();
+
+  const student = await createStudent();
+
+  const service = registrationService();
+
+  const confirmed = await service.register(
+    free.event.id,
+    student.account.id,
+  );
+
+  const pending = await service.register(
+    paid.event.id,
+    student.account.id,
+  );
+
+  const confirmedRows =
+    await service.findMyRegistrations(
+      student.account.id,
+      {
+        status: 'CONFIRMED',
+      },
+    );
+
+  expect(
+    confirmedRows.map(row => row.id),
+  ).toEqual([confirmed.id]);
+
+  const pendingRows =
+    await service.findMyRegistrations(
+      student.account.id,
+      {
+        status: 'PENDING_PAYMENT',
+      },
+    );
+
+  expect(
+    pendingRows.map(row => row.id),
+  ).toEqual([pending.id]);
+
+  const upcoming =
+    await service.findMyRegistrations(
+      student.account.id,
+      {
+        period: 'upcoming',
+      },
+    );
+
+  expect(upcoming).toHaveLength(2);
+
+  const past =
+    await service.findMyRegistrations(
+      student.account.id,
+      {
+        period: 'past',
+      },
+    );
+
+  expect(past).toHaveLength(0);
+
+  const firstPage =
+    await service.findMyRegistrations(
+      student.account.id,
+      {
+        page: 1,
+        limit: 1,
+      },
+    );
+
+  const secondPage =
+    await service.findMyRegistrations(
+      student.account.id,
+      {
+        page: 2,
+        limit: 1,
+      },
+    );
+
+  expect(firstPage).toHaveLength(1);
+  expect(secondPage).toHaveLength(1);
+
+  expect(firstPage[0].id)
+    .not.toBe(secondPage[0].id);
+
+  expect([
+    firstPage[0].id,
+    secondPage[0].id,
+  ].sort()).toEqual([
+    confirmed.id,
+    pending.id,
+  ].sort());
+
+  await expect(
+    service.findMyRegistrations(
+      student.account.id,
+      {
+        page: 1,
+      },
+    ),
+  ).rejects.toBeInstanceOf(BadRequestException);
+});
+
+
+it('returns organizer participation without ordinary attendee actions', async () => {
+  const f = await registrationFixture();
+
+  const service = registrationService();
+
+  const registrations =
+    await service.findMyRegistrations(
+      f.admin.account.id,
+      {
+        participationType: 'ORGANIZER',
+      },
+    );
+
+  const organizer = registrations.find(
+    row => row.eventId === f.event.id,
+  );
+
+  expect(organizer).toMatchObject({
+    participationType: 'ORGANIZER',
+    status: 'CONFIRMED',
+    paymentStatus: 'NOT_REQUIRED',
+    amountDue: '0.00',
+    canPay: false,
+    canCancel: false,
+    canRequestWithdrawal: false,
+  });
+});
+
+it('denies registration retrieval after the student account is disabled', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const service = registrationService();
+
+  const registration = await service.register(
+    f.event.id,
+    student.account.id,
+  );
+
+  await prisma.account.update({
+    where: {
+      id: student.account.id,
+    },
+    data: {
+      status: 'DISABLED',
+    },
+  });
+
+  await expect(
+    service.findMyRegistrations(
+      student.account.id,
+      {},
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+
+  await expect(
+    service.findOwnRegistration(
+      registration.id,
+      student.account.id,
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+});
+
+it('disables payment while capacity is full without cancelling the pending registration', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+    memberFee: '0.00',
+    nonMemberFee: '20.00',
+  });
+
+  const payingStudent = await createStudent();
+  const freeStudent = await createStudent();
+
+  await addActiveMembership(
+    f.club.id,
+    freeStudent.student.id,
+  );
+
+  const service = registrationService();
+
+  const pending = await service.register(
+    f.event.id,
+    payingStudent.account.id,
+  );
+
+  await service.register(
+    f.event.id,
+    freeStudent.account.id,
+  );
+
+  const detail =
+    await service.findOwnRegistration(
+      pending.id,
+      payingStudent.account.id,
+    );
+
+  expect(detail).toMatchObject({
+    status: 'PENDING_PAYMENT',
+    paymentStatus: 'PENDING',
+    amountDue: '20.00',
+    canPay: false,
+    canCancel: true,
+  });
+});
+
+
+
+
+
+
+
+it('allows the primary administrator to view participant details and frozen financial amounts', async () => {
+  const f = await registrationFixture({
+    capacity: 3,
+  });
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const roster = await rosterService().findRoster(
+    f.event.id,
+    f.admin.account.id,
+    {},
+  );
+
+  expect(roster).toMatchObject({
+    eventId: f.event.id,
+
+    access: 'PRIMARY_ADMIN',
+
+    canViewFinancialDetails: true,
+
+    summary: {
+      capacity: 3,
+      confirmedAttendeeCount: 0,
+      remainingSeats: 3,
+      confirmedOrganizerCount: 1,
+      pendingAttendeeCount: 1,
+      totalConfirmedParticipants: 1,
+    },
+  });
+
+  const participant = roster.items.find(
+    row => row.id === registration.id,
+  );
+
+  expect(participant).toMatchObject({
+    participationType: 'ATTENDEE',
+
+    status: 'PENDING_PAYMENT',
+
+    paymentStatus: 'PENDING',
+
+    amountDue: '20.00',
+
+    currency: 'ILS',
+
+    tier: 'NON_MEMBER',
+
+    generation: 1,
+
+    student: {
+      fullName: student.student.fullName,
+
+      universityId: student.student.universityId,
+    },
+  });
+
+  expect(participant).not.toHaveProperty('accountId');
+  expect(participant).not.toHaveProperty('eligibilitySnapshot');
+  expect(participant).not.toHaveProperty('payments');
+  expect(participant?.student).not.toHaveProperty('email');
+  expect(participant?.student).not.toHaveProperty('passwordHash');
+});
+
+it('allows the current participating supervisor to view the roster without individual financial details', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const roster = await rosterService().findRoster(
+    f.event.id,
+    f.reviewer.account.id,
+    {},
+  );
+
+  expect(roster).toMatchObject({
+    access: 'SUPERVISOR',
+
+    canViewFinancialDetails: false,
+  });
+
+  const participant = roster.items.find(
+    row => row.id === registration.id,
+  );
+
+  expect(participant).toMatchObject({
+    participationType: 'ATTENDEE',
+
+    paymentStatus: 'PENDING',
+
+    status: 'PENDING_PAYMENT',
+  });
+
+  expect(participant).not.toHaveProperty('amountDue');
+  expect(participant).not.toHaveProperty('currency');
+  expect(participant).not.toHaveProperty('tier');
+  expect(participant).not.toHaveProperty('generation');
+  expect(participant).not.toHaveProperty('eligibilitySnapshot');
+});
+
+it('allows Deanship to view the roster without individual financial details', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  await registrationService().register(
+    f.event.id,
+    student.account.id,
+  );
+
+  const roster = await rosterService().findRoster(
+    f.event.id,
+    f.admin.deanship.id,
+    {},
+  );
+
+  expect(roster).toMatchObject({
+    access: 'DEANSHIP',
+
+    canViewFinancialDetails: false,
+  });
+
+  expect(roster.items).toHaveLength(2);
+
+  for (const row of roster.items) {
+    expect(row).not.toHaveProperty('amountDue');
+    expect(row).not.toHaveProperty('currency');
+    expect(row).not.toHaveProperty('tier');
+    expect(row).not.toHaveProperty('generation');
+  }
+});
+
+it('denies roster access to ordinary students even when registered for the event', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+  });
+
+  const student = await createStudent();
+
+  await registrationService().register(
+    f.event.id,
+    student.account.id,
+  );
+
+  await expect(
+    rosterService().findRoster(
+      f.event.id,
+      student.account.id,
+      {},
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+});
+
+it('denies roster access to an administrator of an unrelated club', async () => {
+  const f = await registrationFixture();
+
+  const unrelated = await registrationFixture();
+
+  await expect(
+    rosterService().findRoster(
+      f.event.id,
+      unrelated.admin.account.id,
+      {},
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+});
+
+it('denies roster access after the primary administrator assignment is revoked', async () => {
+  const f = await registrationFixture();
+
+  await prisma.clubAdminAssignment.updateMany({
+    where: {
+      clubId: f.club.id,
+
+      accountId: f.admin.account.id,
+
+      revokedAt: null,
+    },
+
+    data: {
+      revokedAt: new Date(),
+
+      revokedById: f.admin.deanship.id,
+    },
+  });
+
+  await expect(
+    rosterService().findRoster(
+      f.event.id,
+      f.admin.account.id,
+      {},
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+
+  const organizer =
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+
+          accountId: f.admin.account.id,
+        },
+      },
+    });
+
+  expect(organizer).toMatchObject({
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+  });
+});
+
+
+it('counts confirmed attendees and organizers separately in the participant roster', async () => {
+  const f = await registrationFixture({
+    capacity: 2,
+
+    memberFee: '0.00',
+
+    nonMemberFee: '20.00',
+  });
+
+  const freeStudent = await createStudent();
+
+  const payingStudent = await createStudent();
+
+  await addActiveMembership(
+    f.club.id,
+    freeStudent.student.id,
+  );
+
+  const service = registrationService();
+
+  await service.register(
+    f.event.id,
+    freeStudent.account.id,
+  );
+
+  await service.register(
+    f.event.id,
+    payingStudent.account.id,
+  );
+
+  const roster = await rosterService().findRoster(
+    f.event.id,
+    f.admin.account.id,
+    {},
+  );
+
+  expect(roster.summary).toEqual({
+    capacity: 2,
+
+    confirmedAttendeeCount: 1,
+
+    remainingSeats: 1,
+
+    confirmedOrganizerCount: 1,
+
+    pendingAttendeeCount: 1,
+
+    totalConfirmedParticipants: 2,
+  });
+
+  expect(roster.total).toBe(3);
+
+  expect(roster.items).toHaveLength(3);
+});
+
+
+it('filters the roster by participation type and status without changing event-wide counts', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const service = rosterService();
+
+  const attendees = await service.findRoster(
+    f.event.id,
+    f.admin.account.id,
+    {
+      participationType: 'ATTENDEE',
+
+      status: 'PENDING_PAYMENT',
+    },
+  );
+
+  expect(attendees.total).toBe(1);
+
+  expect(
+    attendees.items.map(row => row.id),
+  ).toEqual([registration.id]);
+
+  const organizers = await service.findRoster(
+    f.event.id,
+    f.admin.account.id,
+    {
+      participationType: 'ORGANIZER',
+
+      status: 'CONFIRMED',
+    },
+  );
+
+  expect(organizers.total).toBe(1);
+
+  expect(organizers.items[0]).toMatchObject({
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+  });
+
+  expect(organizers.summary).toEqual(
+    attendees.summary,
+  );
+});
+
+it('supports roster search using a student university ID', async () => {
+  const f = await registrationFixture();
+
+  const first = await createStudent();
+
+  const second = await createStudent();
+
+  const service = registrationService();
+
+  const target = await service.register(
+    f.event.id,
+    first.account.id,
+  );
+
+  await service.register(
+    f.event.id,
+    second.account.id,
+  );
+
+  const roster = await rosterService().findRoster(
+    f.event.id,
+    f.admin.account.id,
+    {
+      search: first.student.universityId,
+    },
+  );
+
+  expect(roster.total).toBe(1);
+
+  expect(roster.items[0]).toMatchObject({
+    id: target.id,
+
+    student: {
+      universityId: first.student.universityId,
+    },
+  });
+});
+
+it('paginates participant roster rows without duplicates and preserves total counts', async () => {
+  const f = await registrationFixture({
+    isFree: true,
+  });
+
+  const first = await createStudent();
+
+  const second = await createStudent();
+
+  const registration = registrationService();
+
+  await registration.register(
+    f.event.id,
+    first.account.id,
+  );
+
+  await registration.register(
+    f.event.id,
+    second.account.id,
+  );
+
+  const service = rosterService();
+
+  const firstPage = await service.findRoster(
+    f.event.id,
+    f.admin.account.id,
+    {
+      page: 1,
+
+      limit: 2,
+    },
+  );
+
+  const secondPage = await service.findRoster(
+    f.event.id,
+    f.admin.account.id,
+    {
+      page: 2,
+
+      limit: 2,
+    },
+  );
+
+  expect(firstPage.total).toBe(3);
+
+  expect(secondPage.total).toBe(3);
+
+  expect(firstPage.items).toHaveLength(2);
+
+  expect(secondPage.items).toHaveLength(1);
+
+  const ids = [
+    ...firstPage.items,
+
+    ...secondPage.items,
+  ].map(row => row.id);
+
+  expect(new Set(ids).size).toBe(3);
+
+  expect(firstPage.summary).toEqual(
+    secondPage.summary,
+  );
+});
+
+
+
+it('denies participant roster access to a disabled administrator account', async () => {
+  const f = await registrationFixture();
+
+  await prisma.account.update({
+    where: {
+      id: f.admin.account.id,
+    },
+
+    data: {
+      status: 'DISABLED',
+    },
+  });
+
+  await expect(
+    rosterService().findRoster(
+      f.event.id,
+      f.admin.account.id,
+      {},
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+});
+
+
+
+
+it('allows an accepted collaborator administrator to view the roster without individual financial details', async () => {
+  const f = await registrationFixture();
+
+  const collaborator = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const event =
+    await prisma.event.findUniqueOrThrow({
+      where: {
+        id: f.event.id,
+      },
+    });
+
+  await prisma.eventClub.create({
+    data: {
+      eventId: f.event.id,
+
+      clubId: collaborator.club.id,
+
+      status: 'ACCEPTED',
+
+      acceptedRevision: event.revision,
+
+      invitedByAccountId: f.admin.account.id,
+    },
+  });
+
+  const roster = await rosterService().findRoster(
+    f.event.id,
+
+    collaborator.admin.account.id,
+
+    {},
+  );
+
+  expect(roster).toMatchObject({
+    access: 'COLLABORATOR_ADMIN',
+
+    canViewFinancialDetails: false,
+  });
+
+  const participant = roster.items.find(
+    row => row.id === registration.id,
+  );
+
+  expect(participant).toMatchObject({
+    participationType: 'ATTENDEE',
+
+    status: 'PENDING_PAYMENT',
+
+    paymentStatus: 'PENDING',
+  });
+
+  expect(participant).not.toHaveProperty('amountDue');
+  expect(participant).not.toHaveProperty('currency');
+  expect(participant).not.toHaveProperty('tier');
+  expect(participant).not.toHaveProperty('generation');
+  expect(participant).not.toHaveProperty('eligibilitySnapshot');
+
+  expect(roster.summary.confirmedOrganizerCount)
+    .toBe(2);
+});
+
+
+it('denies roster access to pending collaborators and collaborators with outdated consent', async () => {
+  const f = await registrationFixture();
+
+  const collaborator = await registrationFixture();
+
+  const event =
+    await prisma.event.findUniqueOrThrow({
+      where: {
+        id: f.event.id,
+      },
+    });
+
+  const collaboration =
+    await prisma.eventClub.create({
+      data: {
+        eventId: f.event.id,
+
+        clubId: collaborator.club.id,
+
+        status: 'PENDING',
+
+        invitedByAccountId: f.admin.account.id,
+      },
+    });
+
+  const service = rosterService();
+
+  await expect(
+    service.findRoster(
+      f.event.id,
+
+      collaborator.admin.account.id,
+
+      {},
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+
+  await prisma.eventClub.update({
+    where: {
+      id: collaboration.id,
+    },
+
+    data: {
+      status: 'ACCEPTED',
+
+      acceptedRevision: event.revision,
+    },
+  });
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      revision: {
+        increment: 1,
+      },
+    },
+  });
+
+  await expect(
+    service.findRoster(
+      f.event.id,
+
+      collaborator.admin.account.id,
+
+      {},
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+});
+
+it('denies participant roster access to an unrelated supervisor', async () => {
+  const f = await registrationFixture();
+
+  const unrelated = await registrationFixture();
+
+  await expect(
+    rosterService().findRoster(
+      f.event.id,
+
+      unrelated.reviewer.account.id,
+
+      {},
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+});
+
+it('removes roster access from a former supervisor and grants access to the newly assigned supervisor', async () => {
+  const f = await registrationFixture();
+
+  const replacement = await registrationFixture();
+
+  const service = rosterService();
+
+  const before = await service.findRoster(
+    f.event.id,
+
+    f.reviewer.account.id,
+
+    {},
+  );
+
+  expect(before.access).toBe('SUPERVISOR');
+
+  const replacementClub =
+    await prisma.club.findUniqueOrThrow({
+      where: {
+        id: replacement.club.id,
+      },
+
+      select: {
+        supervisorId: true,
+      },
+    });
+
+  expect(replacementClub.supervisorId)
+    .not.toBeNull();
+
+  await prisma.club.update({
+    where: {
+      id: f.club.id,
+    },
+
+    data: {
+      supervisorId: replacementClub.supervisorId,
+    },
+  });
+
+  await expect(
+    service.findRoster(
+      f.event.id,
+
+      f.reviewer.account.id,
+
+      {},
+    ),
+  ).rejects.toBeInstanceOf(ForbiddenException);
+
+  const after = await service.findRoster(
+    f.event.id,
+
+    replacement.reviewer.account.id,
+
+    {},
+  );
+
+  expect(after).toMatchObject({
+    access: 'SUPERVISOR',
+
+    canViewFinancialDetails: false,
+  });
+});
+
+
+
+it('persists newly qualified organizer participation even when ordinary registration is rejected', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  await addActiveMembership(
+    f.club.id,
+    student.student.id,
+  );
+
+  await prisma.boardAppointment.create({
+    data: {
+      clubId: f.club.id,
+
+      studentId: student.student.id,
+
+      position: 'Board Member',
+
+      startDate: getLocalBoardDate(
+        new Date(),
+      ),
+    },
+  });
+
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+
+          accountId: student.account.id,
+        },
+      },
+    }),
+  ).toBeNull();
+
+  await expect(
+    registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'ORGANIZER_PARTICIPATION',
+    }),
+  });
+
+  const registration =
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+
+          accountId: student.account.id,
+        },
+      },
+    });
+
+  expect(registration).toMatchObject({
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+  });
+
+  expect(
+    registration.amountDue.toFixed(2),
+  ).toBe('0.00');
+});
+
+
+it('discovers newly qualified organizer participation when retrieving the student registration list', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  await addActiveMembership(
+    f.club.id,
+    student.student.id,
+  );
+
+  await prisma.boardAppointment.create({
+    data: {
+      clubId: f.club.id,
+
+      studentId: student.student.id,
+
+      position: 'Board Member',
+
+      startDate: getLocalBoardDate(
+        new Date(),
+      ),
+    },
+  });
+
+  const registrations =
+    await registrationService().findMyRegistrations(
+      student.account.id,
+
+      {
+        participationType: 'ORGANIZER',
+
+        status: 'CONFIRMED',
+      },
+    );
+
+  expect(registrations).toHaveLength(1);
+
+  expect(registrations[0]).toMatchObject({
+    eventId: f.event.id,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    amountDue: '0.00',
+
+    canPay: false,
+
+    canCancel: false,
+
+    canRequestWithdrawal: false,
+  });
+});
+
+
+it('reconciles lost organizer qualification before filtering the student registration list', async () => {
+  const f = await registrationFixture();
+
+  await prisma.boardAppointment.updateMany({
+    where: {
+      clubId: f.club.id,
+
+      student: {
+        account: {
+          id: f.admin.account.id,
+        },
+      },
+
+      endedAt: null,
+    },
+
+    data: {
+      endedAt: new Date(),
+    },
+  });
+
+  const service = registrationService();
+
+  const confirmed =
+    await service.findMyRegistrations(
+      f.admin.account.id,
+
+      {
+        participationType: 'ORGANIZER',
+
+        status: 'CONFIRMED',
+      },
+    );
+
+  expect(
+    confirmed.some(
+      row => row.eventId === f.event.id,
+    ),
+  ).toBe(false);
+
+  const cancelled =
+    await service.findMyRegistrations(
+      f.admin.account.id,
+
+      {
+        participationType: 'ORGANIZER',
+
+        status: 'CANCELLED',
+      },
+    );
+
+  expect(
+    cancelled.find(
+      row => row.eventId === f.event.id,
+    ),
+  ).toMatchObject({
+    participationType: 'ORGANIZER',
+
+    status: 'CANCELLED',
+
+    endReason: 'ORGANIZER_REVOKED',
+  });
+});
+
+
+
+
+
+
+it('exports the authorized primary administrator roster with financial fields', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  await registrationService().register(
+    f.event.id,
+
+    student.account.id,
+  );
+
+  const csv = await rosterService().exportRosterCsv(
+    f.event.id,
+
+    f.admin.account.id,
+
+    {
+      participationType: 'ATTENDEE',
+    },
+  );
+
+  expect(csv).toContain('"Student Name"');
+
+  expect(csv).toContain('"Amount Due"');
+
+  expect(csv).toContain('"20.00"');
+
+  expect(csv).toContain(
+    student.student.universityId,
+  );
+
+  expect(csv).not.toContain(
+    student.account.id,
+  );
+
+  expect(csv).not.toContain(
+    student.account.email,
+  );
+
+  expect(csv).not.toContain('eligibilitySnapshot');
+
+  expect(csv).not.toContain('meetingLink');
+});
+
+it('excludes individual financial information from supervisor and Deanship CSV exports', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  await registrationService().register(
+    f.event.id,
+
+    student.account.id,
+  );
+
+  for (const accountId of [
+    f.reviewer.account.id,
+
+    f.admin.deanship.id,
+  ]) {
+    const csv =
+      await rosterService().exportRosterCsv(
+        f.event.id,
+
+        accountId,
+
+        {},
+      );
+
+    expect(csv).toContain(
+      student.student.universityId,
+    );
+
+    expect(csv).not.toContain('"Amount Due"');
+
+    expect(csv).not.toContain('"Currency"');
+
+    expect(csv).not.toContain('"Tier"');
+
+    expect(csv).not.toContain('"20.00"');
+  }
+});
+
+it('denies roster CSV export to an ordinary registered student', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  await registrationService().register(
+    f.event.id,
+
+    student.account.id,
+  );
+
+  await expect(
+    rosterService().exportRosterCsv(
+      f.event.id,
+
+      student.account.id,
+
+      {},
+    ),
+  ).rejects.toBeInstanceOf(
+    ForbiddenException,
+  );
+});
+
+
+it('supersedes a pending attendee withdrawal request when the student becomes an organizer', async () => {
+  const f =
+    await registrationFixture();
+
+  const student =
+    await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  const withdrawal =
+    await prisma.eventWithdrawalRequest.create({
+      data: {
+        registrationId: registration.id,
+
+        generation: registration.generation,
+
+        requestedById: student.account.id,
+
+        kind: 'VOLUNTARY',
+
+        status: 'REQUESTED',
+
+        deadlineAt:
+          new Date(Date.now() + DAY_MS),
+      },
+    });
+
+  await addActiveMembership(
+    f.club.id,
+
+    student.student.id,
+  );
+
+  await prisma.boardAppointment.create({
+    data: {
+      clubId: f.club.id,
+
+      studentId: student.student.id,
+
+      position: 'Board Member',
+
+      startDate:
+        getLocalBoardDate(new Date()),
+    },
+  });
+
+  const result =
+    await registrationService()
+      .findOwnRegistration(
+        registration.id,
+
+        student.account.id,
+      );
+
+  expect(result).toMatchObject({
+    participationType: 'ORGANIZER',
+
+    generation: registration.generation + 1,
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+
+    canRequestWithdrawal: false,
+  });
+
+  const storedWithdrawal =
+    await prisma.eventWithdrawalRequest.findUniqueOrThrow({
+      where: {
+        id: withdrawal.id,
+      },
+    });
+
+  expect(storedWithdrawal.status)
+    .toBe('SUPERSEDED');
+
+  expect(storedWithdrawal.generation)
+    .toBe(registration.generation);
+});
+
+
+
+});
+
 it('rejects decisions from an unrelated supervisor', async () => {
   const f = await submittedFixture();
 
@@ -3309,6 +8585,9 @@ it('rejects decisions from an unrelated supervisor', async () => {
   ).rejects.toThrow(
     ForbiddenException,
   );
+
+
+
 });
 
 it('prevents club administrators from acting as staff reviewers', async () => {
@@ -4278,7 +9557,10 @@ describe('Pending proposal editing and renewed consent', () => {
       reviewer,
 
       approvals:
-        new EventApprovalService(prisma),
+       new EventApprovalService(
+  prisma,
+  createOrganizerParticipationService(),
+),
 
       decisionDto: {
         expectedRevision: 2,
@@ -5675,33 +10957,65 @@ describe('Sprint 8E - Public event visibility', () => {
 
     return f;
   }
+it('returns derived registration state and canonical prices for published events', async () => {
+  const f = await publishedFixture();
 
-  it('returns derived registration state and canonical prices for published events', async () => {
-    const f =
-      await publishedFixture();
-
-    const result =
-      await publicService.findOne(
-        f.event.id,
-      );
-
-    expect(result)
-      .toMatchObject({
+  const storedEvent =
+    await prisma.event.findUniqueOrThrow({
+      where: {
         id: f.event.id,
+      },
 
-        status: 'PUBLISHED',
+      select: {
+        capacity: true,
+      },
+    });
 
-        period: 'upcoming',
+  const confirmedAttendeeCount =
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
 
-        registrationState: 'OPEN',
+        participationType: 'ATTENDEE',
 
-        memberFee: '10.00',
+        status: 'CONFIRMED',
+      },
+    });
 
-        nonMemberFee: '20.00',
+  // Verify the fixture independently.
+  expect(storedEvent.capacity).toBe(50);
 
-        seatsLeft: null,
-      });
+  expect(confirmedAttendeeCount).toBe(0);
+
+  const result =
+    await publicService.findOne(
+      f.event.id,
+    );
+
+  expect(result).toMatchObject({
+    id: f.event.id,
+
+    status: 'PUBLISHED',
+
+    period: 'upcoming',
+
+    registrationState: 'OPEN',
+
+    memberFee: '10.00',
+
+    nonMemberFee: '20.00',
+
+    capacity: 50,
+
+    confirmedAttendeeCount: 0,
+
+    remainingSeats: 50,
+
+    seatsLeft: 50,
+
+    frozen: false,
   });
+});
 
   it('excludes private workflow information from public responses', async () => {
     const f =
@@ -5863,6 +11177,7 @@ describe('Sprint 8E - Public event visibility', () => {
     const approvals =
       new EventApprovalService(
         prisma,
+        createOrganizerParticipationService(),
       );
 
     const dto = {
@@ -6001,47 +11316,86 @@ describe('Sprint 8E - Public event visibility', () => {
   });
 
 describe('Personalized eligibility API logic', () => {
+
+  async function createOrdinaryMember(
+  clubId: string,
+) {
+  const student = await createStudent();
+
+  const now = Date.now();
+
+  await prisma.membership.create({
+    data: {
+      clubId,
+
+      studentId: student.student.id,
+
+      activatedAt:
+        new Date(now - DAY_MS),
+
+      expiresAt:
+        new Date(now + 365 * DAY_MS),
+    },
+  });
+
+  return student;
+}
+
   function eligibilityService() {
     return new EventEligibilityService(
-      prisma,
-    );
+  prisma,
+  createOrganizerParticipationService(),
+)
   }
 
   it('returns the personalized member price and open registration state', async () => {
     const f =
       await publishedFixture();
 
+      const student =
+  await createOrdinaryMember(
+    f.club.id,
+  );
+
     const quote =
       await eligibilityService()
         .getStudentEligibility(
           f.event.id,
 
-          f.admin.account.id,
+          student.account.id,
         );
 
     expect(quote)
       .toMatchObject({
         eventId: f.event.id,
 
-        eligible: true,
+  eligible: true,
 
-        isMember: true,
+  isMember: true,
 
-        tier: 'MEMBER',
+  isOrganizer: false,
 
-        amount: '10.00',
+  tier: 'MEMBER',
 
-        currency: 'ILS',
+  amount: '10.00',
 
-        registrationState: 'OPEN',
+  currency: 'ILS',
 
-        canRegister: false,
+  registrationState: 'OPEN',
+
+  canRegister: true,
       });
   });
 
   it('returns closed registration without changing academic or membership eligibility', async () => {
     const f =
       await publishedFixture();
+
+
+      const student =
+  await createOrdinaryMember(
+    f.club.id,
+  );
 
     await prisma.event.update({
       where: {
@@ -6061,20 +11415,24 @@ describe('Personalized eligibility API logic', () => {
         .getStudentEligibility(
           f.event.id,
 
-          f.admin.account.id,
+          student.account.id,
         );
 
     expect(quote)
       .toMatchObject({
         eligible: true,
 
-        isMember: true,
+  isMember: true,
 
-        amount: '10.00',
+  isOrganizer: false,
 
-        registrationState: 'CLOSED',
+  tier: 'MEMBER',
 
-        canRegister: false,
+  amount: '10.00',
+
+  registrationState: 'CLOSED',
+
+  canRegister: false,
       });
   });
 
@@ -6125,9 +11483,10 @@ describe('Personalized eligibility API logic', () => {
     );
 
     const approvals =
-      new EventApprovalService(
+     new EventApprovalService(
         prisma,
-      );
+        createOrganizerParticipationService(),
+      )
 
     const dto = {
       expectedRevision: 2,
@@ -6376,33 +11735,72 @@ describe('Personalized eligibility API logic', () => {
         );
 
     expect(
-      Object.keys(quote).sort(),
-    ).toEqual(
-      [
-        'eventId',
+  Object.keys(quote).sort(),
+).toEqual(
+  [
+    'eventId',
 
-        'eligible',
+    'eligible',
 
-        'reasons',
+    'reasons',
 
-        'isMember',
+    'isMember',
 
-        'tier',
+    'isOrganizer',
 
-        'amount',
+    'tier',
 
-        'currency',
+    'amount',
 
-        'registrationState',
+    'currency',
 
-        'canRegister',
-      ].sort(),
-    );
+    'registrationState',
+
+    'canRegister',
+
+    'availability',
+
+    'ownRegistration',
+
+    'registeredRevision',
+  ].sort(),
+);
+
+expect(quote)
+  .not.toHaveProperty(
+    'eligibilitySnapshot',
+  );
+
+expect(quote)
+  .not.toHaveProperty(
+    'meetingLink',
+  );
+
+expect(quote)
+  .not.toHaveProperty(
+    'qualifyingMemberships',
+  );
+
+expect(quote)
+  .not.toHaveProperty(
+    'organizerMembershipIds',
+  );
   });
 
   it('does not create registrations or modify the event when calculating eligibility', async () => {
     const f =
       await publishedFixture();
+
+      const registrationsBefore =
+  await prisma.eventRegistration.findMany({
+    where: {
+      eventId: f.event.id,
+    },
+
+    orderBy: {
+      id: 'asc',
+    },
+  });
 
     const before =
       await prisma.event.findUniqueOrThrow({
@@ -6437,13 +11835,19 @@ describe('Personalized eligibility API logic', () => {
     expect(after)
       .toEqual(before);
 
-    expect(
-      await prisma.eventRegistration.count({
-        where: {
-          eventId: f.event.id,
-        },
-      }),
-    ).toBe(0);
+   const registrationsAfter =
+  await prisma.eventRegistration.findMany({
+    where: {
+      eventId: f.event.id,
+    },
+
+    orderBy: {
+      id: 'asc',
+    },
+  });
+
+expect(registrationsAfter)
+  .toEqual(registrationsBefore);
   });
 });
 
@@ -6503,9 +11907,10 @@ it('hides an ongoing published event after organizer archival and restores it af
     .toEqual([]);
 
   const eligibility =
-    new EventEligibilityService(
-      prisma,
-    );
+   new EventEligibilityService(
+  prisma,
+  createOrganizerParticipationService(),
+)
 
   await expect(
     eligibility.getStudentEligibility(
@@ -6640,6 +12045,7 @@ describe('Sprint 8E - Published meeting-link updates', () => {
     const approvals =
       new EventApprovalService(
         prisma,
+        createOrganizerParticipationService(),
       );
 
     const decisionDto = {
@@ -7306,6 +12712,7 @@ describe('Sprint 8E - Published meeting-link updates', () => {
     const eligibility =
       new EventEligibilityService(
         prisma,
+        createOrganizerParticipationService(),
       );
 
     const quote =

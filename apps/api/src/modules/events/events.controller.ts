@@ -57,6 +57,15 @@ export class EventsController {
     });
   }
 
+  @Get('events/:id/availability')
+getAvailability(
+  @Param('id', ParseUUIDPipe)
+  eventId: string,
+) {
+  return this.eventsService
+    .getAvailability(eventId);
+}
+
   @Get('events/:id')
   findOne(
     @Param('id', ParseUUIDPipe)

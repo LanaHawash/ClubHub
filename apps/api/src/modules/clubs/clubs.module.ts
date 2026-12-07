@@ -40,9 +40,14 @@ import {
   ClubFinancesService,
 } from './club-finances.service';
 
+import {
+  EventCoreModule,
+} from '../events/event-core.module';
+
 @Module({
   imports: [
     AuthModule,
+    EventCoreModule,
     JwtModule.register({}),
   ],
 

@@ -22,6 +22,14 @@ import {
 } from '../src/modules/clubs/club-admin-assignments.service';
 
 import {
+  EventOrganizerParticipationService,
+} from '../src/modules/events/event-organizer-participation.service';
+
+import {
+  EventRegistrationLifecycleService,
+} from '../src/modules/events/event-registration-lifecycle.service';
+
+import {
   PaymentConfirmationService,
 } from '../src/modules/payments/payment-confirmation.service';
 import { jest } from '@jest/globals';
@@ -7709,10 +7717,15 @@ describe('Sprint 6.G - Direct appointments and provisional nominations', () => {
       });
 
     const boardService =
-      new BoardAppointmentsService(
-        prisma,
-        new ClubEligibilityService(prisma),
-      );
+    new BoardAppointmentsService(
+  prisma,
+
+  new ClubEligibilityService(prisma),
+
+  new EventOrganizerParticipationService(
+    new EventRegistrationLifecycleService(),
+  ),
+);
 
     const today =
       getLocalBoardDate(
@@ -9267,6 +9280,119 @@ it('rejects replacement authorization when the selected application is no longer
       }),
     ).toBe(1);
   });
+
+  async function createUpcomingOrganizerTestEvent(
+  clubId: string,
+) {
+  const startsAt =
+    new Date(Date.now() + 10 * DAY_MS);
+
+  const endsAt =
+    new Date(startsAt.getTime() + 2 * 60 * 60 * 1000);
+
+  const registrationDeadlineAt =
+    new Date(startsAt.getTime() - DAY_MS);
+
+  return prisma.event.create({
+    data: {
+      clubId,
+
+      title: 'Sprint 9 nomination organizer test',
+
+      description:
+  'Integration test for paid board qualification.',
+
+      category: 'WORKSHOP',
+
+      status: 'PUBLISHED',
+
+      legacyHistorical: false,
+
+      deliveryMode: 'IN_PERSON',
+
+      startDate: new Date(
+        startsAt.toISOString().slice(0, 10),
+      ),
+
+      endDate: new Date(
+        endsAt.toISOString().slice(0, 10),
+      ),
+
+      startsAt,
+
+      endsAt,
+
+      registrationOpen: true,
+
+      registrationDeadlineAt,
+
+      capacity: 1,
+
+      isFree: false,
+
+      memberFee: '10.00',
+
+      nonMemberFee: '20.00',
+
+      currency: 'ILS',
+
+      revision: 1,
+
+      publishedAt: new Date(),
+    },
+  });
+}
+
+async function assertPaidNomineeOrganizer(
+  eventId: string,
+
+  accountId: string,
+) {
+  const registration =
+    await prisma.eventRegistration.findUniqueOrThrow({
+      where: {
+        eventId_accountId: {
+          eventId,
+
+          accountId,
+        },
+      },
+    });
+
+  expect(registration).toMatchObject({
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+
+    quotedTier: 'ORGANIZER',
+
+    generation: 1,
+  });
+
+  expect(
+    registration.amountDue.toFixed(2),
+  ).toBe('0.00');
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: registration.id,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: registration.id,
+      },
+    }),
+  ).toBe(2);
+
+  return registration;
+}
   
 describe('Nomination cash payments', () => {
   function createBoardPaymentsService() {
@@ -9581,6 +9707,77 @@ it('attributes Deanship-confirmed nomination payments to the correct club income
       result.membership.membershipNumber,
     ).toMatch(/^CH-\d{4}-\d+$/);
   });
+
+
+  it('automatically creates organizer participation after successful nomination cash qualification', async () => {
+  const fixture =
+    await createAwaitingNominationCashPayment();
+
+  const event =
+    await createUpcomingOrganizerTestEvent(
+      fixture.club.id,
+    );
+
+  const registrationWhere = {
+    eventId_accountId: {
+      eventId: event.id,
+
+      accountId: fixture.account.id,
+    },
+  };
+
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: registrationWhere,
+    }),
+  ).toBeNull();
+
+  const first =
+    await fixture.boardPaymentsService.confirmCashPayment(
+      fixture.deanship.id,
+
+      fixture.club.id,
+
+      fixture.payment.id,
+    );
+
+  expect(first.payment.status).toBe('CONFIRMED');
+
+  expect(first.nomination.status).toBe('QUALIFIED');
+
+  const registration =
+    await assertPaidNomineeOrganizer(
+      event.id,
+
+      fixture.account.id,
+    );
+
+  const repeated =
+    await fixture.boardPaymentsService.confirmCashPayment(
+      fixture.deanship.id,
+
+      fixture.club.id,
+
+      fixture.payment.id,
+    );
+
+  expect(repeated.alreadyConfirmed).toBe(true);
+
+  expect(repeated.membership.id)
+    .toBe(first.membership.id);
+
+  expect(repeated.appointment.id)
+    .toBe(first.appointment.id);
+
+  const preserved =
+    await assertPaidNomineeOrganizer(
+      event.id,
+
+      fixture.account.id,
+    );
+
+  expect(preserved).toEqual(registration);
+});
 
   // TEST 6
   it('qualifies a paid nominee even when ordinary registration is closed', async () => {
@@ -10335,6 +10532,131 @@ describe('Nomination online payments', () => {
       membership.membershipNumber,
     ).toMatch(/^CH-\d{4}-\d+$/);
   });
+
+  it('automatically creates organizer participation after successful online nomination qualification', async () => {
+  const fixture =
+    await createProcessingNomination();
+
+  const event =
+    await createUpcomingOrganizerTestEvent(
+      fixture.club.id,
+    );
+
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId: event.id,
+
+          accountId: fixture.account.id,
+        },
+      },
+    }),
+  ).toBeNull();
+
+  const providerEvent =
+    await createOnlineProviderEvent(
+      fixture.attempt.id,
+
+      'SUCCEEDED',
+    );
+
+  await providerEventsService.processSignedEvent(
+    providerEvent,
+  );
+
+  const registration =
+    await assertPaidNomineeOrganizer(
+      event.id,
+
+      fixture.account.id,
+    );
+
+  const repeated =
+    await providerEventsService.processSignedEvent(
+      providerEvent,
+    );
+
+  expect(repeated.duplicate).toBe(true);
+
+  const preserved =
+    await assertPaidNomineeOrganizer(
+      event.id,
+
+      fixture.account.id,
+    );
+
+  expect(preserved).toEqual(registration);
+
+  expect(
+    await prisma.membership.count({
+      where: {
+        sourceApplicationId:
+          fixture.application.id,
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await prisma.boardAppointment.count({
+      where: {
+        clubId: fixture.club.id,
+
+        studentId: fixture.student.id,
+      },
+    }),
+  ).toBe(1);
+});
+
+
+it('does not create organizer participation after a failed online nomination payment', async () => {
+  const fixture =
+    await createProcessingNomination();
+
+  const event =
+    await createUpcomingOrganizerTestEvent(
+      fixture.club.id,
+    );
+
+  await providerEventsService.processSignedEvent(
+    await createOnlineProviderEvent(
+      fixture.attempt.id,
+
+      'FAILED',
+    ),
+  );
+
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId: event.id,
+
+          accountId: fixture.account.id,
+        },
+      },
+    }),
+  ).toBeNull();
+
+  expect(
+    await prisma.boardAppointment.count({
+      where: {
+        clubId: fixture.club.id,
+
+        studentId: fixture.student.id,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.membership.count({
+      where: {
+        sourceApplicationId:
+          fixture.application.id,
+      },
+    }),
+  ).toBe(0);
+});
 
   // TEST 6
   it('qualifies an online nominee while ordinary registration remains closed', async () => {

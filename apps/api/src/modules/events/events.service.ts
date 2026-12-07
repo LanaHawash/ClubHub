@@ -13,6 +13,10 @@ import {
 } from '../../shared/prisma/prisma.service';
 
 import {
+  calculateEventCapacity,
+} from '../../shared/events/event-capacity';
+
+import {
   PublicEventQueryDto,
 } from './dto/public-event-query.dto';
 
@@ -75,9 +79,25 @@ const publicEventSelect = {
 
   registrationDeadlineAt: true,
 
+  registrationFrozenAt: true,
+
+  cancelledAt: true,
+
   eligibility: true,
 
   capacity: true,
+
+  _count: {
+  select: {
+    registrations: {
+      where: {
+        participationType: 'ATTENDEE',
+
+        status: 'CONFIRMED',
+      },
+    },
+  },
+},
 
   isFree: true,
 
@@ -169,18 +189,32 @@ export class EventsService {
     now: Date,
   ) {
     const {
-      revision,
+  revision,
 
-      legacyHistorical,
+  legacyHistorical,
 
-      collaborators,
+  registrationFrozenAt,
 
-      eligibleFaculties,
+  cancelledAt,
 
-      eligibleMajors,
+  _count,
 
-      ...content
-    } = event;
+  collaborators,
+
+  eligibleFaculties,
+
+  eligibleMajors,
+
+  ...content
+} = event;
+
+
+const capacity =
+  calculateEventCapacity(
+    event.capacity,
+
+    _count.registrations,
+  );
 
     return {
       ...content,
@@ -236,13 +270,26 @@ export class EventsService {
           now,
         ),
 
-      registrationState:
-        getEventRegistrationState(
-          event,
-          now,
-        ),
+     registrationState:
+  getEventRegistrationState(
+    event,
 
-      seatsLeft: null,
+    now,
+
+    capacity.isFull,
+  ),
+
+confirmedAttendeeCount:
+  capacity.confirmedAttendeeCount,
+
+remainingSeats:
+  capacity.remainingSeats,
+
+seatsLeft:
+  capacity.remainingSeats,
+
+frozen:
+  registrationFrozenAt !== null,
     };
   }
 
@@ -482,4 +529,31 @@ export class EventsService {
       now,
     );
   }
+
+async getAvailability(eventId: string) {
+  const event =
+    await this.findOne(eventId);
+
+  return {
+    capacity:
+      event.capacity,
+
+    confirmedAttendeeCount:
+      event.confirmedAttendeeCount,
+
+    remainingSeats:
+      event.remainingSeats,
+
+    registrationState:
+      event.registrationState,
+
+    frozen:
+      event.frozen,
+
+    cutoffAt:
+      event.registrationDeadlineAt
+        ?.toISOString() ?? null,
+  };
+}
+
 }

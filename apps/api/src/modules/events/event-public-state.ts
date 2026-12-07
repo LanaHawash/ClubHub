@@ -14,7 +14,9 @@ export type EventRegistrationState =
   | 'NOT_REQUIRED'
   | 'OPEN'
   | 'CLOSED'
-  | 'UNAVAILABLE';
+  | 'UNAVAILABLE'
+  | 'FROZEN'
+  | 'FULL';
 
 type EventSchedule = {
   startsAt: Date | null;
@@ -35,6 +37,10 @@ type RegistrationEvent =
     registrationDeadlineAt: Date | null;
 
     legacyHistorical: boolean;
+
+    registrationFrozenAt?: Date | null;
+
+    cancelledAt?: Date | null;
   };
 
 export function getPublicEventPeriod(
@@ -92,10 +98,12 @@ export function getEventRegistrationState(
   event: RegistrationEvent,
 
   now: Date = new Date(),
+
+  isFull = false,
 ): EventRegistrationState {
   if (
-    event.status !==
-      EventStatus.PUBLISHED
+    event.status !== EventStatus.PUBLISHED ||
+    event.cancelledAt
   ) {
     return 'UNAVAILABLE';
   }
@@ -114,8 +122,8 @@ export function getEventRegistrationState(
   }
 
   if (
+    event.legacyHistorical ||
     !event.startsAt ||
-
     !event.registrationDeadlineAt
   ) {
     return 'UNAVAILABLE';
@@ -123,10 +131,17 @@ export function getEventRegistrationState(
 
   if (
     event.registrationDeadlineAt <= now ||
-
     event.startsAt <= now
   ) {
     return 'CLOSED';
+  }
+
+  if (event.registrationFrozenAt) {
+    return 'FROZEN';
+  }
+
+  if (isFull) {
+    return 'FULL';
   }
 
   return 'OPEN';

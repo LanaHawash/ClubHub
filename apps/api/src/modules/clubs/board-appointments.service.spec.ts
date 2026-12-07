@@ -10,6 +10,10 @@ import {
 } from './board-appointments.service';
 
 import {
+  EventOrganizerParticipationService,
+} from '../events/event-organizer-participation.service';
+
+import {
   PrismaService,
 } from '../../shared/prisma/prisma.service';
 
@@ -128,10 +132,18 @@ describe('BoardAppointmentsService - Sprint 6', () => {
       ).toISOString().slice(0, 10);
 
     service = new BoardAppointmentsService(
-      prisma as unknown as PrismaService,
+  prisma as unknown as PrismaService,
 
-      eligibility as unknown as ClubEligibilityService,
-    );
+  eligibility as unknown as ClubEligibilityService,
+
+  {
+    synchronizeUpcomingEventsForClub: jest.fn().mockResolvedValue({
+      affectedEventCount: 0,
+
+      synchronizedCount: 0,
+    }),
+  } as unknown as EventOrganizerParticipationService,
+);
 
     prisma.$transaction.mockImplementation(
       async (

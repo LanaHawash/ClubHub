@@ -9,6 +9,14 @@ import {
 } from '@nestjs/common';
 
 import {
+  Logger,
+} from '@nestjs/common';
+
+import {
+  EventOrganizerParticipationService,
+} from '../events/event-organizer-participation.service';
+
+import {
   validateNewBoardTerm,
   resolveBoardCoveragePeriod,
   getLocalBoardDate,
@@ -56,7 +64,38 @@ import {
 
 @Injectable()
 export class BoardAppointmentsService {
-  constructor(private readonly prisma: PrismaService, private readonly eligibility: ClubEligibilityService) {}
+private readonly logger =
+  new Logger(BoardAppointmentsService.name);
+
+constructor(
+  private readonly prisma: PrismaService,
+
+  private readonly eligibility: ClubEligibilityService,
+
+  private readonly organizerParticipation:
+    EventOrganizerParticipationService,
+) {}
+
+private async synchronizeOrganizerParticipation(
+  clubId: string,
+): Promise<void> {
+  try {
+    await this.organizerParticipation
+      .synchronizeUpcomingEventsForClub(
+        this.prisma,
+
+        clubId,
+      );
+  } catch (error) {
+    this.logger.error(
+      `Organizer participation reconciliation failed for club ${clubId}. Scheduled reconciliation is required.`,
+
+      error instanceof Error
+        ? error.stack
+        : String(error),
+    );
+  }
+}
 
   private parseDay(value: string): Date {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) throw new BadRequestException('Date must use YYYY-MM-DD.');
@@ -149,8 +188,8 @@ export class BoardAppointmentsService {
       clubId,
     );
 
-    return this.prisma.$transaction(async (tx) => {
-    await lockMembershipClub(
+const
+     result = await this.prisma.$transaction(async (tx) => {    await lockMembershipClub(
       tx,
       clubId,
     );
@@ -569,6 +608,14 @@ if (liveApplication) {
       membershipPlan,
     };
   });
+if (result.outcome === 'DIRECT_APPOINTMENT') {
+    await this.synchronizeOrganizerParticipation(
+      clubId,
+    );
+  }
+
+  return result;
+
 }
 async update(
   id: string,
@@ -592,8 +639,7 @@ async update(
     );
   }
 
-  return this.prisma.$transaction(async tx => {
-    await lockMembershipClub(
+    const result = await this.prisma.$transaction(async tx => {    await lockMembershipClub(
       tx,
 
       initial.clubId,
@@ -855,6 +901,13 @@ async update(
         this.projection,
     });
   });
+ await this.synchronizeOrganizerParticipation(
+    initial.clubId,
+  );
+
+  return result;
+
+
 }
  async end(
   id: string,
@@ -880,8 +933,7 @@ async update(
     );
   }
 
-  return this.prisma.$transaction(async tx => {
-    await lockMembershipClub(
+const result = await this.prisma.$transaction(async tx => {    await lockMembershipClub(
       tx,
 
       initial.clubId,
@@ -984,5 +1036,13 @@ async update(
         this.projection,
     });
   });
+
+
+
+await this.synchronizeOrganizerParticipation(
+    initial.clubId,
+  );
+
+  return result;
 }
 }

@@ -6,11 +6,24 @@ import { ClubsModule } from '../clubs/clubs.module';
 
 import { EventsController } from './events.controller';
 
+import {
+  EventRosterService,
+} from './event-roster.service';
+
+import {
+  EventRosterController,
+} from './event-roster.controller';
+
+import {
+  EventCoreModule,
+} from './event-core.module';
+
 import { EventsService } from './events.service';
 import { JwtModule } from '@nestjs/jwt';
 import {
   EventManagementController,
 } from './event-management.controller';
+
 
 import {
   EventManagementService,
@@ -48,10 +61,25 @@ import {
   EventEligibilityController,
 } from './event-eligibility.controller';
 
+
+import {
+  EventOrganizerReconcilerService,
+} from './event-organizer-reconciler.service';
+
+
+import {
+  EventRegistrationsService,
+} from './event-registrations.service';
+
+import {
+  EventRegistrationsController,
+} from './event-registrations.controller';
+
 @Module({
 imports: [
   AuthModule,
   ClubsModule,
+  EventCoreModule,
   JwtModule.register({}),
 ],
 controllers: [
@@ -62,6 +90,8 @@ controllers: [
   EventApprovalController,
   EventApprovalReadController,
   EventEligibilityController,
+  EventRegistrationsController,
+  EventRosterController,
 ],
 
   providers: [
@@ -70,6 +100,9 @@ controllers: [
     EventEligibilityService,
     EventApprovalService,
     EventApprovalReadService,
+    EventOrganizerReconcilerService,
+    EventRegistrationsService,
+    EventRosterService,
   ],
 })
 export class EventsModule {}

@@ -4,7 +4,16 @@ import {
   ConflictException,
   NotFoundException,
   BadRequestException,
+  Logger,
 } from '@nestjs/common';
+
+import {
+  EventOrganizerParticipationService,
+} from '../events/event-organizer-participation.service';
+
+import {
+  EventRegistrationLifecycleService,
+} from '../events/event-registration-lifecycle.service';
 
 import { createHash } from 'node:crypto';
 
@@ -61,6 +70,10 @@ import {
 
 @Injectable()
 export class PaymentProviderEventsService {
+
+  private readonly logger =
+  new Logger(PaymentProviderEventsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
 
@@ -77,7 +90,14 @@ export class PaymentProviderEventsService {
     private readonly boardConfirmationService:
       BoardPaymentConfirmationService =
         new BoardPaymentConfirmationService(),
-  ) {}
+
+    private readonly organizerParticipation:
+    EventOrganizerParticipationService =
+      new EventOrganizerParticipationService(
+        new EventRegistrationLifecycleService(),
+    ),
+
+      ) {}
 
   async processSignedEvent(
     signedEvent: SignedProviderPaymentEvent,
@@ -158,7 +178,8 @@ export class PaymentProviderEventsService {
     const initialApplication =
       initialAttempt.payment.membershipApplication;
 
-    return this.prisma.$transaction(async (tx) => {
+   const result =
+  await this.prisma.$transaction(async (tx) => {
       const clubId =
         initialApplication.clubId;
 
@@ -1167,5 +1188,40 @@ if (isBoardNomination) {
         membership: result.membership,
       };
     });
+  if (
+  initialApplication.kind === 'BOARD_ONBOARDING' &&
+
+  'applicationStatus' in result &&
+
+  'paymentStatus' in result &&
+
+  'attemptStatus' in result &&
+
+  result.applicationStatus === 'PAID' &&
+
+  result.paymentStatus === 'CONFIRMED' &&
+
+  result.attemptStatus === 'SUCCEEDED'
+) {
+  try {
+    await this.organizerParticipation
+      .synchronizeUpcomingEventsForClub(
+        this.prisma,
+
+        initialApplication.clubId,
+      );
+  } catch (error) {
+    this.logger.error(
+      `Organizer reconciliation failed after online board qualification for club ${initialApplication.clubId}. Scheduled recovery required.`,
+
+      error instanceof Error
+        ? error.stack
+        : undefined,
+    );
+  }
+}
+
+return result;
+
   }
 }

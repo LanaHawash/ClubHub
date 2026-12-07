@@ -57,11 +57,28 @@ type ApprovalEvent =
     include: typeof approvalEventInclude;
   }>;
 
+
+  import {
+  EventOrganizerParticipationService,
+  getParticipatingEventClubIds,
+} from './event-organizer-participation.service';
+
+import {
+  getEventTransactionTime,
+} from '../../shared/events/event-lock';
+
+import {
+  lockMembershipClub,
+} from '../../shared/membership/membership-lock';
+
 @Injectable()
 export class EventApprovalService {
-  constructor(
-    private readonly prisma: PrismaService,
-  ) {}
+ constructor(
+  private readonly prisma: PrismaService,
+
+  private readonly organizerParticipation:
+    EventOrganizerParticipationService,
+) {}
 
   private async lockEvent(
     tx: Prisma.TransactionClient,
@@ -497,13 +514,89 @@ private async reconcileCurrentReviewers(
       );
     }
 
-    const result = await this.prisma.$transaction(async tx => {
-      const event =
-        await this.lockEvent(
-          tx,
+   const result = await this.prisma.$transaction(async tx => {
+  /*
+   * Read the participating club identities before
+   * acquiring transaction locks.
+   */
+  const initialEvent =
+    await tx.event.findUnique({
+      where: {
+        id: eventId,
+      },
 
-          eventId,
-        );
+      select: {
+        clubId: true,
+
+        revision: true,
+
+        collaborators: {
+          select: {
+            clubId: true,
+
+            status: true,
+
+            acceptedRevision: true,
+          },
+        },
+      },
+    });
+
+  if (!initialEvent) {
+    throw new NotFoundException(
+      'Event not found.',
+    );
+  }
+
+  const initialClubIds =
+    getParticipatingEventClubIds(
+      initialEvent,
+    );
+
+  /*
+   * Acquire participating club locks before
+   * acquiring the event lock.
+   */
+  for (const clubId of initialClubIds) {
+    await lockMembershipClub(
+      tx,
+
+      clubId,
+    );
+  }
+
+  const event =
+    await this.lockEvent(
+      tx,
+
+      eventId,
+    );
+
+  /*
+   * The proposal might have changed while
+   * this transaction waited for its locks.
+   *
+   * Never acquire newly discovered club locks
+   * after the event lock.
+   */
+  const currentClubIds =
+    getParticipatingEventClubIds(
+      event,
+    );
+
+  if (
+    initialEvent.revision !== event.revision ||
+
+    JSON.stringify(initialClubIds) !==
+      JSON.stringify(currentClubIds)
+  ) {
+    throw new ConflictException({
+      code: 'EVENT_PARTICIPATION_CHANGED',
+
+      message:
+        'The event participation changed. Refresh the event before retrying.',
+    });
+  }
 
       this.assertExpectedVersion(
         event,
@@ -597,7 +690,8 @@ if (reconciliation) {
         accountId,
       );
 
-      const now = new Date();
+      const now =
+  await getEventTransactionTime(tx);
 
       if (decision === 'APPROVED') {
         assertEventReadyForSubmission(
@@ -716,8 +810,8 @@ if (reconciliation) {
         });
 
       if (remaining === 0) {
-        const publicationTime =
-          new Date();
+    const publicationTime =
+    await getEventTransactionTime(tx);
 
         // Final timing validation immediately
         // before publication.
@@ -753,6 +847,20 @@ if (reconciliation) {
               publicationTime,
           },
         });
+
+        /*
+          * Automatically confirm effective board members
+          * as organizers within the publication transaction.
+          *
+          * Publication and organizer participation must
+          * commit or roll back together.
+          */
+          await this.organizerParticipation
+            .synchronizeOrganizers(
+              tx,
+
+              eventId,
+            );
       }
 
       return this.decisionResponse(

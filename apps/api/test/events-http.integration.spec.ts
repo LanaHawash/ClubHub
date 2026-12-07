@@ -155,32 +155,106 @@ describe('Sprint 8 - Event HTTP security', () => {
         .expect(404);
     });
 
-    it('does not expose private fields through public event lists', async () => {
-      const response =
-        await request(app.getHttpServer())
-          .get('/events')
-          .expect(200);
+   it('does not expose private fields through public event lists', async () => {
+  const response =
+    await request(app.getHttpServer())
+      .get('/events')
+      .expect(200);
 
-      for (const event of response.body) {
-        expect(event.status)
-          .toBe('PUBLISHED');
+  expect(Array.isArray(response.body))
+    .toBe(true);
 
-        expect(event)
-          .not.toHaveProperty('meetingLink');
+  expect(response.body.length)
+    .toBeGreaterThan(0);
 
-        expect(event)
-          .not.toHaveProperty('approvals');
+  const storedEvents =
+    await prisma.event.findMany({
+      where: {
+        id: {
+          in: response.body.map(
+            (event: { id: string }) => event.id
+          ),
+        },
+      },
 
-        expect(event)
-          .not.toHaveProperty('createdByAccountId');
+      select: {
+        id: true,
 
-        expect(event)
-          .not.toHaveProperty('legacyReviewNote');
+        capacity: true,
 
-        expect(event.seatsLeft)
-          .toBeNull();
-      }
+        _count: {
+          select: {
+            registrations: {
+              where: {
+                participationType: 'ATTENDEE',
+
+                status: 'CONFIRMED',
+              },
+            },
+          },
+        },
+      },
     });
+
+  const storedEventsById =
+    new Map(
+      storedEvents.map(
+        event => [event.id, event],
+      ),
+    );
+
+  for (const event of response.body) {
+    expect(event.status)
+      .toBe('PUBLISHED');
+
+    for (const property of [
+      'meetingLink',
+      'approvals',
+      'createdByAccountId',
+      'legacyReviewNote',
+      'eligibilitySnapshot',
+      'registrations',
+      'payments',
+      'invitations',
+      'organizerClubIds',
+      '_count',
+      'registrationFrozenAt',
+    ]) {
+      expect(event)
+        .not.toHaveProperty(property);
+    }
+
+    const stored =
+      storedEventsById.get(event.id);
+
+    expect(stored).toBeDefined();
+
+    const confirmedAttendeeCount =
+      stored!._count.registrations;
+
+    const remainingSeats =
+      stored!.capacity === null
+        ? null
+        : Math.max(
+            0,
+
+            stored!.capacity -
+              confirmedAttendeeCount,
+          );
+
+    expect(event.capacity)
+      .toBe(stored!.capacity);
+
+    expect(event.confirmedAttendeeCount)
+      .toBe(confirmedAttendeeCount);
+
+    expect(event.remainingSeats)
+      .toBe(remainingSeats);
+
+    expect(event.seatsLeft)
+      .toBe(remainingSeats);
+  }
+});
 
     it('returns 404 for an unpublished event through the public route', async () => {
       const draft =
@@ -201,6 +275,56 @@ describe('Sprint 8 - Event HTTP security', () => {
         .get(`/events/${draft?.id ?? unknownId}`)
         .expect(404);
     });
+
+    it('rejects malformed event availability UUIDs', async () => {
+  await request(app.getHttpServer())
+    .get('/events/not-a-uuid/availability')
+    .expect(400);
+});
+
+it('returns 404 for unknown event availability', async () => {
+  await request(app.getHttpServer())
+    .get(`/events/${unknownId}/availability`)
+    .expect(404);
+});
+
+it('allows anonymous availability retrieval without exposing private participant data', async () => {
+  const list =
+    await request(app.getHttpServer())
+      .get('/events')
+      .expect(200);
+
+  expect(list.body.length)
+    .toBeGreaterThan(0);
+
+  const event = list.body[0];
+
+  const response =
+    await request(app.getHttpServer())
+      .get(`/events/${event.id}/availability`)
+      .expect(200);
+
+  expect(
+    Object.keys(response.body).sort(),
+  ).toEqual([
+    'capacity',
+    'confirmedAttendeeCount',
+    'remainingSeats',
+    'registrationState',
+    'frozen',
+    'cutoffAt',
+  ].sort());
+
+  expect(response.body.capacity)
+    .toBe(event.capacity);
+
+  expect(response.body.confirmedAttendeeCount)
+    .toBe(event.confirmedAttendeeCount);
+
+  expect(response.body.remainingSeats)
+    .toBe(event.remainingSeats);
+});
+
   });
 
   describe('Authentication boundaries', () => {
@@ -244,6 +368,15 @@ describe('Sprint 8 - Event HTTP security', () => {
       ['patch', `/events/${unknownId}/meeting-link`],
 
       ['post', `/clubs/${unknownId}/event-images/upload`],
+      ['post', `/events/${unknownId}/registrations`],
+
+['get', '/students/me/registrations'],
+
+['get', `/event-registrations/${unknownId}`],
+
+['get', `/events/${unknownId}/registrations`],
+
+['get', `/events/${unknownId}/registrations/export`],
     ] as const)(
       'requires authentication for %s %s',
 

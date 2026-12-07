@@ -3,17 +3,41 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+
 import {
   AccountRole,
   AccountStatus,
   EventCollaborationStatus,
   EventEligibility,
-  EventStatus,
+  EventParticipationType,
+  EventRegistrationStatus,
+  EventRegistrationTier,
 } from '../../generated/prisma/client';
+
+import {
+  EventOrganizerParticipationService,
+} from './event-organizer-participation.service';
 
 import {
   PrismaService,
 } from '../../shared/prisma/prisma.service';
+
+import {
+  getEventTransactionTime,
+  lockEventWithClubs,
+} from '../../shared/events/event-lock';
+
+import type {
+  EventTransaction,
+} from '../../shared/events/event-lock';
+
+import {
+  getEventCapacity,
+} from '../../shared/events/event-capacity';
+
+import {
+  evaluateRegistrationAvailability,
+} from '../../shared/events/event-registration-state';
 
 import {
   publicEventVisibilityWhere,
@@ -23,269 +47,549 @@ import {
 @Injectable()
 export class EventEligibilityService {
   constructor(
-    private readonly prisma: PrismaService,
-  ) {}
+  private readonly prisma: PrismaService,
+
+  private readonly organizerParticipation:
+    EventOrganizerParticipationService,
+) {}
 
   async getStudentEligibility(
     eventId: string,
     accountId: string,
   ) {
-    return this.prisma.$transaction(async (tx) => {
-      const now = new Date();
+    return this.prisma.$transaction(
+      async (tx) => {
 
-const event = await tx.event.findFirst({
-  where: {
-    id: eventId,
+        await lockEventWithClubs(
+  tx,
 
-    ...publicEventVisibilityWhere(now),
-  },
+  eventId,
+);
 
-select: {
-  id: true,
-  clubId: true,
-  revision: true,
+await this.organizerParticipation
+  .synchronizeOrganizers(
+    tx,
 
-  status: true,
-
-  legacyHistorical: true,
-
-  startsAt: true,
-
-  endsAt: true,
-
-  startDate: true,
-
-  endDate: true,
-
-  registrationOpen: true,
-
-  registrationDeadlineAt: true,
-
-          eligibility: true,
-
-          isFree: true,
-          memberFee: true,
-          nonMemberFee: true,
-          currency: true,
-
-          eligibleFaculties: {
-            select: {
-              facultyId: true,
-            },
-          },
-
-          eligibleMajors: {
-            select: {
-              majorId: true,
-            },
-          },
-
-          collaborators: {
-            where: {
-              status:
-                EventCollaborationStatus.ACCEPTED,
-            },
-
-            select: {
-              clubId: true,
-              acceptedRevision: true,
-            },
-          },
-        },
-      });
-
-      if (!event) {
-        throw new NotFoundException(
-          'Event not found.',
-        );
-      }
-      const registrationState =
-  getEventRegistrationState(
-    event,
-
-    now,
+    eventId,
   );
 
-      const account = await tx.account.findUnique({
-        where: {
-          id: accountId,
+        const now =
+          await getEventTransactionTime(tx);
+
+
+      const result =  await this.evaluateStudentEligibility(
+        tx,
+        eventId,
+        accountId,
+        now,
+      );
+    return {
+      eventId: result.eventId,
+
+      eligible: result.eligible,
+
+      reasons: result.reasons,
+
+      isMember: result.isMember,
+
+      isOrganizer: result.isOrganizer,
+
+      tier: result.tier,
+
+      amount: result.amount,
+
+      currency: result.currency,
+
+      registrationState:
+        result.registrationState,
+
+      canRegister: result.canRegister,
+
+      availability: result.availability,
+
+      ownRegistration:
+        result.ownRegistration,
+
+      registeredRevision:
+        result.registeredRevision,
+    };
+
+          },
+        );
+      }
+
+  /**
+   * Evaluates eligibility inside a caller-provided
+   * transaction.
+   *
+   * Registration writers must acquire the event
+   * row lock before calling this method.
+   */
+  async evaluateStudentEligibility(
+    tx: EventTransaction,
+    eventId: string,
+    accountId: string,
+    now: Date,
+  ) {
+    const event = await tx.event.findFirst({
+      where: {
+        id: eventId,
+
+        ...publicEventVisibilityWhere(now),
+      },
+
+      select: {
+        id: true,
+        clubId: true,
+        revision: true,
+        status: true,
+
+        legacyHistorical: true,
+
+        startsAt: true,
+        endsAt: true,
+        startDate: true,
+        endDate: true,
+
+        registrationOpen: true,
+        registrationDeadlineAt: true,
+        registrationFrozenAt: true,
+        cancelledAt: true,
+
+        capacity: true,
+
+        eligibility: true,
+
+        isFree: true,
+        memberFee: true,
+        nonMemberFee: true,
+        currency: true,
+
+        eligibleFaculties: {
+          select: {
+            facultyId: true,
+          },
         },
 
-        select: {
-          role: true,
-          status: true,
+        eligibleMajors: {
+          select: {
+            majorId: true,
+          },
+        },
 
-          universityStudent: {
-            select: {
-              id: true,
-              majorId: true,
+        collaborators: {
+          where: {
+            status:
+              EventCollaborationStatus.ACCEPTED,
+          },
 
-              major: {
-                select: {
-                  facultyId: true,
-                },
+          select: {
+            clubId: true,
+            acceptedRevision: true,
+          },
+        },
+      },
+    });
+
+    if (!event) {
+      throw new NotFoundException(
+        'Event not found.',
+      );
+    }
+
+    const capacity = await getEventCapacity(
+      tx,
+      event.id,
+      event.capacity,
+    );
+
+    const registrationState =
+      getEventRegistrationState(
+        event,
+        now,
+        capacity.isFull,
+      );
+
+    const availability =
+      evaluateRegistrationAvailability(
+        event,
+        now,
+        capacity.isFull,
+      );
+
+    const account = await tx.account.findUnique({
+      where: {
+        id: accountId,
+      },
+
+      select: {
+        role: true,
+        status: true,
+
+        universityStudent: {
+          select: {
+            id: true,
+            majorId: true,
+
+            major: {
+              select: {
+                facultyId: true,
               },
             },
           },
         },
-      });
+      },
+    });
 
-      if (
-        !account ||
+    const availabilityView = {
+      capacity: capacity.capacity,
 
-        account.role !== AccountRole.STUDENT ||
+      confirmedAttendeeCount:
+        capacity.confirmedAttendeeCount,
 
-        account.status !== AccountStatus.ACTIVE ||
+      remainingSeats:
+        capacity.remainingSeats,
 
-        !account.universityStudent
-      ) {
-        return {
-          eventId: event.id,
+      isFull: capacity.isFull,
 
-          eligible: false,
+      frozen:
+        event.registrationFrozenAt !== null,
 
-          reasons: ['INACTIVE_ACCOUNT'],
+      cutoffAt:
+        event.registrationDeadlineAt?.toISOString()
+        ?? null,
+    };
 
-          isMember: false,
+    if (
+      !account ||
+      account.role !== AccountRole.STUDENT ||
+      account.status !== AccountStatus.ACTIVE ||
+      !account.universityStudent
+    ) {
+      return {
+        eventId: event.id,
 
-          tier: null,
+        eligible: false,
 
-          amount: null,
+        reasons: ['INACTIVE_ACCOUNT'],
 
-          currency: 'ILS',
+        isMember: false,
 
-          registrationState,
+        isOrganizer: false,
 
-canRegister: false,
-        };
-      }
+        tier: null,
 
-      const student =
-        account.universityStudent;
+        amount: null,
 
-      const participatingClubIds = [
+        currency: event.currency,
+
+        registrationState,
+
+        canRegister: false,
+
+        availability: availabilityView,
+
+        ownRegistration: null,
+
+        eligibilitySnapshot: null,
+
+        registeredRevision: event.revision,
+      };
+    }
+
+    const student = account.universityStudent;
+
+    const participatingClubIds = [
+      ...new Set([
         event.clubId,
 
         ...event.collaborators
           .filter(
-            item =>
-              item.acceptedRevision ===
-              event.revision,
+            (item) =>
+              item.acceptedRevision === event.revision,
           )
-          .map(
-            item => item.clubId,
-          ),
-      ];
+          .map((item) => item.clubId),
+      ]),
+    ].sort();
 
-      const activeMembership =
-        await tx.membership.findFirst({
-          where: {
-            studentId: student.id,
+    const qualifyingMemberships =
+      await tx.membership.findMany({
+        where: {
+          studentId: student.id,
 
-            clubId: {
-              in: participatingClubIds,
-            },
-
-            activatedAt: {
-              lte: now,
-            },
-
-            expiresAt: {
-              gt: now,
-            },
+          clubId: {
+            in: participatingClubIds,
           },
 
-          select: {
-            id: true,
+          activatedAt: {
+            lte: now,
           },
-        });
 
-      const isMember =
-        activeMembership !== null;
+          expiresAt: {
+            gt: now,
+          },
+        },
 
-      const facultyRestricted =
-        event.eligibleFaculties.length > 0;
+        select: {
+          id: true,
+          clubId: true,
+          activatedAt: true,
+          expiresAt: true,
+        },
 
-      const majorRestricted =
-        event.eligibleMajors.length > 0;
+        orderBy: [
+          {
+            clubId: 'asc',
+          },
+          {
+            id: 'asc',
+          },
+        ],
+      });
 
-      const matchesFaculty =
-        event.eligibleFaculties.some(
-          item =>
-            item.facultyId ===
-            student.major.facultyId,
-        );
+    const qualifyingClubIds = [
+      ...new Set(
+        qualifyingMemberships.map(
+          (membership) => membership.clubId,
+        ),
+      ),
+    ].sort();
 
-      const matchesMajor =
-        event.eligibleMajors.some(
-          item =>
-            item.majorId ===
-            student.majorId,
-        );
+    const isMember =
+      qualifyingMemberships.length > 0;
 
-      const matchesAcademicEligibility =
-        (
-          !facultyRestricted &&
-          !majorRestricted
-        ) ||
-        matchesFaculty ||
-        matchesMajor;
+    const facultyRestricted =
+      event.eligibleFaculties.length > 0;
 
-      const matchesMembershipEligibility =
-        event.eligibility ===
-          EventEligibility.ALL_STUDENTS ||
-        isMember;
+    const majorRestricted =
+      event.eligibleMajors.length > 0;
 
-      const reasons: string[] = [];
+    const matchesFaculty =
+      event.eligibleFaculties.some(
+        (item) =>
+          item.facultyId === student.major.facultyId,
+      );
 
+    const matchesMajor =
+      event.eligibleMajors.some(
+        (item) =>
+          item.majorId === student.majorId,
+      );
+
+    const matchesAcademicEligibility =
+      (
+        !facultyRestricted &&
+        !majorRestricted
+      ) ||
+      matchesFaculty ||
+      matchesMajor;
+
+    const matchesMembershipEligibility =
+      event.eligibility ===
+        EventEligibility.ALL_STUDENTS ||
+      isMember;
+
+    const registration =
+      await tx.eventRegistration.findUnique({
+        where: {
+          eventId_accountId: {
+            eventId: event.id,
+            accountId,
+          },
+        },
+
+        select: {
+          id: true,
+          generation: true,
+          participationType: true,
+          status: true,
+          paymentStatus: true,
+          quotedTier: true,
+          amountDue: true,
+          currency: true,
+          registeredRevision: true,
+          registeredAt: true,
+          confirmedAt: true,
+          cancelledAt: true,
+          paymentDeadlineAt: true,
+          organizerClubIds: true,
+          endReason: true,
+        },
+      });
+
+    const hasLiveRegistration =
+      registration !== null &&
+      (
+        registration.status ===
+          EventRegistrationStatus.CONFIRMED ||
+        registration.status ===
+          EventRegistrationStatus.PENDING_PAYMENT
+      );
+
+    const persistedOrganizer =
+  registration !== null &&
+  registration.status ===
+    EventRegistrationStatus.CONFIRMED &&
+  registration.participationType ===
+    EventParticipationType.ORGANIZER;
+
+const canEvaluateCurrentOrganizer =
+  event.startsAt !== null &&
+  event.startsAt > now &&
+  !event.legacyHistorical &&
+  event.cancelledAt === null;
+
+const effectiveOrganizer =
+  canEvaluateCurrentOrganizer
+    ? await this.organizerParticipation
+        .getEffectiveOrganizer(
+          tx,
+
+          participatingClubIds,
+
+          accountId,
+
+          now,
+        )
+    : null;
+
+  const isOrganizer =
+  canEvaluateCurrentOrganizer
+    ? effectiveOrganizer !== null
+    : persistedOrganizer;
+
+    const reasons: string[] = [];
+
+    if (!isOrganizer) {
       if (!matchesAcademicEligibility) {
-        reasons.push(
-          'ACADEMIC_RESTRICTION',
-        );
+        reasons.push('ACADEMIC_RESTRICTION');
       }
 
       if (!matchesMembershipEligibility) {
-        reasons.push(
-          'MEMBERSHIP_REQUIRED',
-        );
+        reasons.push('MEMBERSHIP_REQUIRED');
       }
+    }
 
-      const eligible =
-        reasons.length === 0;
+    const eligible = reasons.length === 0;
 
-      const tier = eligible
-        ? isMember
-          ? 'MEMBER'
-          : 'NON_MEMBER'
-        : null;
+    const tier = !eligible
+      ? null
+      : isOrganizer
+        ? EventRegistrationTier.ORGANIZER
+        : isMember
+          ? EventRegistrationTier.MEMBER
+          : EventRegistrationTier.NON_MEMBER;
 
-      const amount = !eligible
-        ? null
-        : event.isFree
-          ? '0.00'
-          : isMember
-            ? event.memberFee.toFixed(2)
-            : event.nonMemberFee.toFixed(2);
+    const amount = !eligible
+      ? null
+      : isOrganizer || event.isFree
+        ? '0.00'
+        : isMember
+          ? event.memberFee.toFixed(2)
+          : event.nonMemberFee.toFixed(2);
 
-      return {
-        eventId: event.id,
+    if (
+      !availability.allowed &&
+      availability.reason
+    ) {
+      reasons.push(availability.reason);
+    }
 
-        eligible,
+    if (isOrganizer) {
+      reasons.push('ORGANIZER_PARTICIPATION');
+    }
 
-        reasons,
+    const canRegister =
+      eligible &&
+      availability.allowed &&
+      !hasLiveRegistration &&
+      !isOrganizer;
 
-        isMember,
+    const eligibilitySnapshot = {
+      evaluatedAt: now.toISOString(),
 
-        tier,
+      eventRevision: event.revision,
 
-        amount,
+      eligibility: event.eligibility,
 
-        currency: event.currency,
+      facultyId: student.major.facultyId,
 
-       registrationState,
+      majorId: student.majorId,
 
-canRegister: false,
-      };
-    });
+      matchesAcademicEligibility,
+
+      matchesMembershipEligibility,
+
+      participatingClubIds,
+
+      qualifyingClubIds,
+
+      organizerClubIds:
+  effectiveOrganizer?.clubIds ?? [],
+
+      organizerAppointmentIds:
+        effectiveOrganizer?.appointmentIds ?? [],
+
+      organizerMembershipIds:
+        effectiveOrganizer?.membershipIds ?? [],
+
+      qualifyingMemberships:
+        qualifyingMemberships.map(
+          (membership) => ({
+            membershipId: membership.id,
+
+            clubId: membership.clubId,
+
+            activatedAt:
+              membership.activatedAt.toISOString(),
+
+            expiresAt:
+              membership.expiresAt.toISOString(),
+          }),
+        ),
+
+      tier,
+
+      amount,
+
+      currency: event.currency,
+    };
+
+    return {
+      eventId: event.id,
+
+      eligible,
+
+      reasons,
+
+      isMember,
+
+      isOrganizer,
+
+      tier,
+
+      amount,
+
+      currency: event.currency,
+
+      registrationState,
+
+      canRegister,
+
+      availability: availabilityView,
+
+      ownRegistration: registration
+        ? {
+            ...registration,
+
+            amountDue:
+              registration.amountDue.toFixed(2),
+          }
+        : null,
+
+      eligibilitySnapshot,
+
+      registeredRevision: event.revision,
+    };
   }
 }

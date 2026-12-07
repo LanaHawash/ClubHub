@@ -15,6 +15,12 @@ import {
   Prisma,
 } from '../../generated/prisma/client';
 
+
+
+import {
+  lockEventWithClubs,
+} from '../../shared/events/event-lock';
+
 import {
   InviteEventClubDto,
 } from './dto/event-collaboration.dto';
@@ -872,21 +878,16 @@ private async lockEvent(
   tx: Prisma.TransactionClient,
 
   eventId: string,
-) {
-  const locked = await tx.$queryRaw<
-    { id: string }[]
-  >`
-    SELECT "id"
-    FROM "Event"
-    WHERE "id" = ${eventId}::uuid
-    FOR UPDATE
-  `;
 
-  if (locked.length === 0) {
-    throw new NotFoundException(
-      'Event not found.',
-    );
-  }
+  additionalClubIds: readonly string[] = [],
+) {
+  await lockEventWithClubs(
+    tx,
+
+    eventId,
+
+    additionalClubIds,
+  );
 
   const event = await tx.event.findUnique({
     where: {
@@ -911,11 +912,15 @@ private async lockManagedEvent(
   eventId: string,
 
   accountId: string,
+
+  additionalClubIds: readonly string[] = [],
 ) {
   const event = await this.lockEvent(
     tx,
 
     eventId,
+
+    additionalClubIds,
   );
 
   await this.clubAdminAssignments.assertCanManageClub(
@@ -1826,13 +1831,15 @@ async inviteClub(
   dto: InviteEventClubDto,
 ) {
   return this.prisma.$transaction(async (tx) => {
-    const event = await this.lockManagedEvent(
-      tx,
+   const event = await this.lockManagedEvent(
+  tx,
 
-      eventId,
+  eventId,
 
-      accountId,
-    );
+  accountId,
+
+  [dto.clubId],
+);
 
     this.assertExpectedRevision(
       event,

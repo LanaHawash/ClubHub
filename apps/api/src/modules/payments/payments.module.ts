@@ -7,6 +7,10 @@ import { AuthModule } from '../auth/auth.module';
 import { ClubsModule } from '../clubs/clubs.module';
 
 import {
+  EventCoreModule,
+} from '../events/event-core.module';
+
+import {
   PaymentsController,
 } from './payments.controller';
 
@@ -66,6 +70,7 @@ import {
   imports: [
     AuthModule,
     ClubsModule,
+    EventCoreModule,
     JwtModule.register({}),
   ],
 

@@ -11,6 +11,15 @@ import {
   getLocalBoardDate,
   addBoardCalendarDays,
 } from '../src/shared/membership/board-term';
+
+import {
+  EventOrganizerParticipationService,
+} from '../src/modules/events/event-organizer-participation.service';
+
+import {
+  EventRegistrationLifecycleService,
+} from '../src/modules/events/event-registration-lifecycle.service';
+
 /**
  * REAL PostgreSQL tests. Never run on clubhub_dev.
  * Uses unique immutable fixtures; does not try to delete protected windows/fee versions.
@@ -816,10 +825,15 @@ it('enforces archived-club event visibility and restores it after reactivation',
 it('prevents board appointment modifications for archived clubs', async () => {
   const club = await service.create(dto('archived-board-protection'));
 
-  const boardService = new BoardAppointmentsService(
-    prisma,
-    new ClubEligibilityService(prisma),
-  );
+  const boardService =new BoardAppointmentsService(
+  prisma,
+
+  new ClubEligibilityService(prisma),
+
+  new EventOrganizerParticipationService(
+    new EventRegistrationLifecycleService(),
+  ),
+);
 
   // Create an isolated student fixture.
   const faculty = await prisma.faculty.create({
@@ -929,10 +943,15 @@ it('rejects board creation when the club is archived before the appointment tran
     );
 
   const boardService =
-    new BoardAppointmentsService(
-      prisma,
-      new ClubEligibilityService(prisma),
-    );
+   new BoardAppointmentsService(
+  prisma,
+
+  new ClubEligibilityService(prisma),
+
+  new EventOrganizerParticipationService(
+    new EventRegistrationLifecycleService(),
+  ),
+);
 
   const faculty =
     await prisma.faculty.create({

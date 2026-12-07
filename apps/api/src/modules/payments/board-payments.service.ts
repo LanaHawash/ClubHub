@@ -3,7 +3,16 @@ import {
   ForbiddenException,
   NotFoundException,
   ConflictException,
+  Logger,
 } from '@nestjs/common';
+
+import {
+  EventOrganizerParticipationService,
+} from '../events/event-organizer-participation.service';
+
+import {
+  EventRegistrationLifecycleService,
+} from '../events/event-registration-lifecycle.service';
 
 import {
   PrismaService,
@@ -34,15 +43,24 @@ import {
 
 @Injectable()
 export class BoardPaymentsService {
+  private readonly logger =
+  new Logger(BoardPaymentsService.name);
+
   constructor(
-    private readonly prisma: PrismaService,
+  private readonly prisma: PrismaService,
 
-    private readonly eligibilityService:
-      ClubEligibilityService,
+  private readonly eligibilityService:
+    ClubEligibilityService,
 
-    private readonly confirmationService:
-      BoardPaymentConfirmationService,
-  ) {}
+  private readonly confirmationService:
+    BoardPaymentConfirmationService,
+
+  private readonly organizerParticipation:
+    EventOrganizerParticipationService =
+      new EventOrganizerParticipationService(
+        new EventRegistrationLifecycleService(),
+      ),
+) {}
 
   private async assertActiveDeanship(
     accountId: string,
@@ -126,7 +144,8 @@ export class BoardPaymentsService {
     const initialApplication =
       initialPayment.membershipApplication;
 
-    return this.prisma.$transaction(async tx => {
+    const confirmation =
+  await this.prisma.$transaction(async tx => {
       await lockMembershipClub(
         tx,
         clubId,
@@ -310,7 +329,25 @@ export class BoardPaymentsService {
             result.application.quotedAmount.toFixed(2),
         },
       };
-    });
+        });
+
+    try {
+      await this.organizerParticipation
+        .synchronizeUpcomingEventsForClub(
+          this.prisma,
+          clubId,
+        );
+    } catch (error) {
+      this.logger.error(
+        `Organizer reconciliation failed after board cash confirmation for club ${clubId}. Scheduled recovery required.`,
+
+        error instanceof Error
+          ? error.stack
+          : undefined,
+      );
+    }
+
+    return confirmation;
   }
 
   /**

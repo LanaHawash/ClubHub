@@ -180,7 +180,7 @@ export async function lockEventWithClubs(
       select: {
         clubId: true,
 
-      
+
 
         collaborators: {
           select: {

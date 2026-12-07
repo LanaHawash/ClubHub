@@ -84,5 +84,3 @@ export class EventRosterQueryDto {
   @Max(100)
   limit?: number;
 }
-
-

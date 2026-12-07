@@ -151,7 +151,7 @@ export class EventRosterService {
     );
   }
 
-  
+
     async findRoster(
   eventId: string,
 

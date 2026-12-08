@@ -195,9 +195,15 @@ export class SimulatedPaymentTimeoutService
           id: true,
         },
 
-        orderBy: {
-          initiatedAt: 'asc',
-        },
+       orderBy: [
+  {
+    initiatedAt: 'asc',
+  },
+
+  {
+    id: 'asc',
+  },
+],
 
         take: 100,
       });

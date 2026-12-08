@@ -7,6 +7,8 @@ import {
 
 import {
   Prisma,
+  Event,
+  EventRegistration,
   Payment,
 } from '../../generated/prisma/client';
 
@@ -327,7 +329,11 @@ export class EventPaymentsService {
                 where: {
                   registrationId: registration.id,
                   status: {
-                    not: 'COMPLETED',
+                    in: [
+                      'REQUIRED',
+                      'PROCESSING',
+                      'FAILED',
+                    ],
                   },
                 },
                 select: {
@@ -447,6 +453,241 @@ export class EventPaymentsService {
     return response;
   }
 
+  private async reconcileReceivedCash(
+    tx: Prisma.TransactionClient,
+
+    event: Event,
+
+    registration: EventRegistration,
+
+    payment: Payment,
+
+    administratorAccountId: string,
+
+    now: Date,
+  ) {
+    if (
+      payment.membershipApplicationId !== null ||
+
+      payment.eventRegistrationId !==
+        registration.id ||
+
+      payment.eventRegistrationGeneration === null ||
+
+      payment.eventRegistrationGeneration >
+        registration.generation ||
+
+      payment.method !== 'IN_PERSON' ||
+
+      payment.provider !== 'MANUAL' ||
+
+      !payment.amount.gt(0) ||
+
+      payment.currency !== 'ILS'
+    ) {
+      return eventPaymentConflict(
+        'PAYMENT_TARGET_MISMATCH',
+
+        'The original cash payment evidence is invalid.',
+      );
+    }
+
+    /*
+     * A historical payment retains its original
+     * amount and registration generation.
+     *
+     * Do not compare an old payment with a newer
+     * registration generation's quote.
+     */
+    const currentGeneration =
+      registration.generation ===
+        payment.eventRegistrationGeneration;
+
+    if (
+      currentGeneration &&
+
+      registration.participationType === 'ATTENDEE'
+    ) {
+      assertEventPaymentMatchesQuote(
+        registration,
+        payment,
+      );
+    }
+
+    const existingRefund =
+      await tx.eventRefund.findUnique({
+        where: {
+          paymentId: payment.id,
+        },
+      });
+
+    /*
+     * Never create another obligation for a
+     * receipt that was previously recorded.
+     */
+    if (
+      payment.status === 'REFUND_REQUIRED' ||
+
+      payment.status === 'REFUNDED'
+    ) {
+      if (
+        !existingRefund ||
+
+        !payment.confirmedAt ||
+
+        !payment.confirmedByAccountId ||
+
+        existingRefund.registrationId !==
+          registration.id ||
+
+        existingRefund.generation !==
+          payment.eventRegistrationGeneration ||
+
+        existingRefund.method !== 'IN_PERSON' ||
+
+        !existingRefund.amount.eq(payment.amount) ||
+
+        existingRefund.currency !== payment.currency
+      ) {
+        return eventPaymentConflict(
+          'REFUND_RECONCILIATION_REQUIRED',
+
+          'Existing cash receipt evidence requires reconciliation.',
+        );
+      }
+
+      return {
+        kind: 'SUCCESS' as const,
+
+        payment:
+          this.serializePayment(payment),
+
+        registrationId:
+          registration.id,
+
+        registrationStatus:
+          registration.status,
+
+        paymentStatus:
+          registration.paymentStatus,
+
+        alreadyConfirmed: true,
+
+        refundRequired:
+          existingRefund.status !== 'COMPLETED',
+
+        refundId:
+          existingRefund.id,
+      };
+    }
+
+    if (
+      payment.status !== 'AWAITING_CASH' &&
+
+      payment.status !== 'EXPIRED'
+    ) {
+      return eventPaymentConflict(
+        'PAYMENT_NOT_CONFIRMABLE',
+
+        'The original cash payment cannot be reconciled.',
+      );
+    }
+
+    if (existingRefund) {
+      return eventPaymentConflict(
+        'REFUND_RECONCILIATION_REQUIRED',
+
+        'Unexpected existing refund evidence.',
+      );
+    }
+
+    const refundReason =
+      event.cancelledAt ||
+      event.status === 'CANCELLED'
+        ? 'EVENT_CANCELLED' as const
+
+        : registration.participationType === 'ORGANIZER'
+          ? 'ORGANIZER_CONVERSION' as const
+
+          : 'LATE_CAPTURE' as const;
+
+    const received =
+      await tx.payment.update({
+        where: {
+          id: payment.id,
+        },
+
+        data: {
+          status: 'REFUND_REQUIRED',
+
+          confirmedAt: now,
+
+          confirmedByAccountId:
+            administratorAccountId,
+        },
+      });
+
+    const refund =
+      await tx.eventRefund.create({
+        data: {
+          paymentId:
+            payment.id,
+
+          registrationId:
+            registration.id,
+
+          generation:
+            payment.eventRegistrationGeneration,
+
+          reason:
+            refundReason,
+
+          amount:
+            payment.amount,
+
+          currency:
+            payment.currency,
+
+          method: 'IN_PERSON',
+
+          status: 'REQUIRED',
+
+          requestedAt: now,
+
+          idempotencyKey:
+            `event-refund:${payment.id}`,
+        },
+      });
+
+    /*
+     * Reconciliation does not grant participation.
+     * Preserve cancellation, expiration, organizer
+     * participation and newer generations.
+     */
+    return {
+      kind: 'SUCCESS' as const,
+
+      payment:
+        this.serializePayment(received),
+
+      registrationId:
+        registration.id,
+
+      registrationStatus:
+        registration.status,
+
+      paymentStatus:
+        registration.paymentStatus,
+
+      alreadyConfirmed: false,
+
+      refundRequired: true,
+
+      refundId:
+        refund.id,
+    };
+  }
+
   /**
    * Confirms cash payment and attendee participation
    * in one transaction.
@@ -455,6 +696,7 @@ export class EventPaymentsService {
     administratorAccountId: string,
     eventId: string,
     paymentId: string,
+    cashReceived = false,
   ) {
     const result =
       await this.withTransactionRetry(
@@ -547,6 +789,84 @@ export class EventPaymentsService {
               event.clubId,
               administratorAccountId,
             );
+
+            if (cashReceived) {
+              const receiptTime =
+                await getEventTransactionTime(tx);
+
+              const currentGeneration =
+                payment.eventRegistrationGeneration ===
+                  registration.generation;
+
+              const alreadyReconciled =
+                payment.status === 'REFUND_REQUIRED' ||
+
+                payment.status === 'REFUNDED';
+
+              const historicalOrUnavailable =
+                !currentGeneration ||
+
+                registration.participationType !==
+                  'ATTENDEE' ||
+
+                registration.status !==
+                  'PENDING_PAYMENT' ||
+
+                payment.status === 'EXPIRED' ||
+
+                event.status !== 'PUBLISHED' ||
+
+                event.cancelledAt !== null ||
+
+                event.legacyHistorical ||
+
+                !event.registrationOpen ||
+
+                event.registrationFrozenAt !== null ||
+
+                !event.startsAt ||
+
+                receiptTime >= event.startsAt ||
+
+                !event.registrationDeadlineAt ||
+
+                receiptTime >=
+                  event.registrationDeadlineAt ||
+
+                !registration.paymentDeadlineAt ||
+
+                receiptTime >=
+                  registration.paymentDeadlineAt;
+
+              /*
+               * An already confirmed ordinary payment
+               * continues through the existing idempotency
+               * checks below.
+               */
+              if (
+                alreadyReconciled ||
+
+                (
+                  payment.status !== 'CONFIRMED' &&
+                  historicalOrUnavailable
+                )
+              ) {
+                return this.reconcileReceivedCash(
+                  tx,
+
+                  event,
+
+                  registration,
+
+                  payment,
+
+                  administratorAccountId,
+
+                  receiptTime,
+                );
+              }
+            }
+
             if (
                 registration.participationType ===
                 'ORGANIZER'
@@ -606,7 +926,11 @@ export class EventPaymentsService {
       registrationId: registration.id,
 
       status: {
-        not: 'COMPLETED',
+        in: [
+          'REQUIRED',
+          'PROCESSING',
+          'FAILED',
+        ],
       },
     },
 
@@ -677,42 +1001,148 @@ if (unresolvedAttempt) {
             );
 
             if (capacity.isFull) {
-              await tx.payment.update({
-                where: {
-                  id: payment.id,
-                },
-                data: {
-                  status: 'EXPIRED',
-                },
-              });
+              const updatedPayment =
+                await tx.payment.update({
+                  where: {
+                    id: payment.id,
+                  },
+
+                  data: cashReceived
+                    ? {
+                        status: 'REFUND_REQUIRED',
+
+                        confirmedAt: now,
+
+                        confirmedByAccountId:
+                          administratorAccountId,
+                      }
+                    : {
+                        status: 'EXPIRED',
+                      },
+                });
 
               const cancelled =
                 await tx.eventRegistration.update({
                   where: {
                     id: registration.id,
                   },
+
                   data: {
                     status: 'CANCELLED',
+
                     paymentStatus: 'FAILED',
+
                     cancelledAt: now,
-                    endReason: 'CAPACITY_FILLED',
+
+                    endReason:
+                      'CAPACITY_FILLED',
                   },
                 });
 
+              await tx.eventInvitation.updateMany({
+                where: {
+                  registrationId:
+                    registration.id,
+
+                  generation:
+                    registration.generation,
+
+                  revokedAt: null,
+                },
+
+                data: {
+                  revokedAt: now,
+                },
+              });
+
               await this.lifecycle.appendHistory(
                 tx,
+
                 {
                   registration: cancelled,
+
                   kind: 'CANCELLED',
+
                   revision: event.revision,
+
                   occurredAt: now,
-                  reason: 'CAPACITY_FILLED',
-                  actorId: administratorAccountId,
+
+                  reason:
+                    'CAPACITY_FILLED',
+
+                  actorId:
+                    administratorAccountId,
                 },
               );
 
+              if (!cashReceived) {
+                return {
+                  kind: 'CAPACITY_CONFLICT' as const,
+                };
+              }
+
+              /*
+               * Cash was physically received, but no seat
+               * can be assigned. Preserve the receipt and
+               * create exactly one full-refund obligation.
+               */
+              const refund =
+                await tx.eventRefund.upsert({
+                  where: {
+                    paymentId: payment.id,
+                  },
+
+                  update: {},
+
+                  create: {
+                    paymentId: payment.id,
+
+                    registrationId:
+                      registration.id,
+
+                    generation:
+                      registration.generation,
+
+                    reason: 'CAPACITY',
+
+                    amount:
+                      payment.amount,
+
+                    currency:
+                      payment.currency,
+
+                    method: 'IN_PERSON',
+
+                    status: 'REQUIRED',
+
+                    requestedAt: now,
+
+                    idempotencyKey:
+                      `event-refund:${payment.id}`,
+                  },
+                });
+
               return {
-                kind: 'CAPACITY_CONFLICT' as const,
+                kind: 'SUCCESS' as const,
+
+                payment:
+                  this.serializePayment(updatedPayment),
+
+                registrationId:
+                  cancelled.id,
+
+                registrationStatus:
+                  cancelled.status,
+
+                paymentStatus:
+                  cancelled.paymentStatus,
+
+                alreadyConfirmed: false,
+
+                refundRequired: true,
+
+                refundId:
+                  refund.id,
               };
             }
 
@@ -1034,7 +1464,11 @@ const unresolvedRefunds =
       },
 
       status: {
-        not: 'COMPLETED',
+        in: [
+          'REQUIRED',
+          'PROCESSING',
+          'FAILED',
+        ],
       },
     },
 

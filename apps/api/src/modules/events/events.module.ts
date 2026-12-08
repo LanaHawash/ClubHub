@@ -1,104 +1,62 @@
 import { Module } from '@nestjs/common';
+import { JwtModule } from '@nestjs/jwt';
 
 import { AuthModule } from '../auth/auth.module';
-
 import { ClubsModule } from '../clubs/clubs.module';
+import { PaymentsModule } from '../payments/payments.module';
+
+import { EventCoreModule } from './event-core.module';
 
 import { EventsController } from './events.controller';
-
-import {
-  EventRosterService,
-} from './event-roster.service';
-
-import {
-  EventRosterController,
-} from './event-roster.controller';
-
-import {
-  EventCoreModule,
-} from './event-core.module';
-
 import { EventsService } from './events.service';
-import { JwtModule } from '@nestjs/jwt';
-import {
-  EventManagementController,
-} from './event-management.controller';
 
+import { EventManagementController } from './event-management.controller';
+import { EventManagementService } from './event-management.service';
 
-import {
-  EventManagementService,
-} from './event-management.service';
+import { ClubEventManagementController } from './club-event-management.controller';
+import { EventImagesController } from './event-images.controller';
 
-import {
-  ClubEventManagementController,
-} from './club-event-management.controller';
+import { EventEligibilityService } from './event-eligibility.service';
+import { EventEligibilityController } from './event-eligibility.controller';
 
-import {
-  EventImagesController,
-} from './event-images.controller';
+import { EventApprovalService } from './event-approval.service';
+import { EventApprovalController } from './event-approval.controller';
 
-import {
-  EventEligibilityService,
-} from './event-eligibility.service';
+import { EventApprovalReadService } from './event-approval-read.service';
+import { EventApprovalReadController } from './event-approval-read.controller';
 
-import {
-  EventApprovalService,
-} from './event-approval.service';
+import { EventOrganizerReconcilerService } from './event-organizer-reconciler.service';
 
-import {
-  EventApprovalController,
-} from './event-approval.controller';
+import { EventRegistrationsService } from './event-registrations.service';
+import { EventRegistrationsController } from './event-registrations.controller';
 
-import {
-  EventApprovalReadService,
-} from './event-approval-read.service';
+import { EventRosterService } from './event-roster.service';
+import { EventRosterController } from './event-roster.controller';
 
-import {
-  EventApprovalReadController,
-} from './event-approval-read.controller';
-
-import {
-  EventEligibilityController,
-} from './event-eligibility.controller';
-
-
-import {
-  EventOrganizerReconcilerService,
-} from './event-organizer-reconciler.service';
-
-
-import {
-  EventRegistrationsService,
-} from './event-registrations.service';
-
-import {
-  EventRegistrationsController,
-} from './event-registrations.controller';
-
-import {
-  PaymentsModule,
-} from '../payments/payments.module';
+import { EventWithdrawalsService } from './event-withdrawals.service';
+import { EventWithdrawalsController } from './event-withdrawals.controller';
 
 @Module({
-imports: [
-  AuthModule,
-  ClubsModule,
-  PaymentsModule,
+  imports: [
+    AuthModule,
+    ClubsModule,
+    PaymentsModule,
+    EventCoreModule,
+    JwtModule.register({}),
+  ],
 
-  EventCoreModule,
-  JwtModule.register({}),
-],
-controllers: [
-  EventsController,
-  EventManagementController,
-  ClubEventManagementController,
-  EventImagesController,
-  EventApprovalController,
-  EventApprovalReadController,
-  EventEligibilityController,
-  EventRegistrationsController,
-  EventRosterController,
-],
+  controllers: [
+    EventsController,
+    EventManagementController,
+    ClubEventManagementController,
+    EventImagesController,
+    EventApprovalController,
+    EventApprovalReadController,
+    EventEligibilityController,
+    EventRegistrationsController,
+    EventRosterController,
+    EventWithdrawalsController,
+  ],
 
   providers: [
     EventsService,
@@ -109,6 +67,7 @@ controllers: [
     EventOrganizerReconcilerService,
     EventRegistrationsService,
     EventRosterService,
+    EventWithdrawalsService,
   ],
 })
 export class EventsModule {}

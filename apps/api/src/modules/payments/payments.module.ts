@@ -52,6 +52,7 @@ import {
 
 import {
   ONLINE_PAYMENT_PROVIDER,
+  ONLINE_REFUND_PROVIDER,
 } from './providers/payment-provider.interface';
 import {
   PaymentProviderEventsController,
@@ -63,6 +64,10 @@ import {
 import {
   PaymentSimulationController,
 } from './payment-simulation.controller';
+
+import {
+  EventOnlineRefundsService,
+} from './event-online-refunds.service';
 
 import {
   PaymentSimulationService,
@@ -100,6 +105,34 @@ import {
 } from './event-online-payments.service';
 
 
+import {
+  EventRefundsService,
+
+} from './event-refunds.service';
+
+import {
+  EventRefundsController,
+} from './event-refunds.controller';
+
+import {
+  EventRefundProviderEventsService,
+} from './event-refund-provider-events.service';
+
+import {
+  EventRefundProviderEventsController,
+} from './event-refund-provider-events.controller';
+
+import {
+  EventRefundSimulationService,
+} from './event-refund-simulation.service';
+
+import {
+  EventRefundSimulationController,
+} from './event-refund-simulation.controller';
+
+import { EventWithdrawalExpirationService } from './event-withdrawal-expiration.service';
+import { EventWithdrawalRecoveryScheduler } from './event-withdrawal-recovery.scheduler';
+
 @Module({
   imports: [
     AuthModule,
@@ -115,6 +148,9 @@ import {
   PaymentSimulationController,
   BoardPaymentsController,
   EventPaymentsController,
+  EventRefundsController,
+  EventRefundProviderEventsController,
+  EventRefundSimulationController,
 ],
 
   providers: [
@@ -134,14 +170,25 @@ import {
   EventOnlinePaymentsService,
   EventPaymentExpirationService,
   EventPaymentExpirationScheduler,
-
-
+  EventRefundsService,
+  EventOnlineRefundsService,
+  EventRefundProviderEventsService,
+  EventRefundSimulationService,
+  EventWithdrawalExpirationService,
+  EventWithdrawalRecoveryScheduler,
 
   {
     provide: ONLINE_PAYMENT_PROVIDER,
 
     useExisting: SimulatedPaymentProvider,
+
+
   },
+  {
+  provide: ONLINE_REFUND_PROVIDER,
+
+  useExisting: SimulatedPaymentProvider,
+},
 ],
 
   exports: [
@@ -156,6 +203,10 @@ import {
   EventPaymentsService,
   EventOnlinePaymentsService,
   EventPaymentExpirationService,
+  EventRefundsService,
+  EventOnlineRefundsService,
+  EventRefundProviderEventsService,
+  EventWithdrawalExpirationService,
 ],
 })
 export class PaymentsModule {}

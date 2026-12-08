@@ -161,12 +161,43 @@ await this.eventOnlinePayments
     @Body()
     body: unknown,
   ) {
-    this.assertEmptyBody(body);
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body)
+    ) {
+      throw new BadRequestException(
+        'Invalid cash confirmation request.',
+      );
+    }
+
+    const fields =
+      Object.keys(body);
+
+    const cashReceived =
+      'cashReceived' in body &&
+      body.cashReceived === true;
+
+    if (
+      fields.length !== 0 &&
+      (
+        fields.length !== 1 ||
+        !cashReceived
+      )
+    ) {
+      throw new BadRequestException(
+        'Cash receipt acknowledgement must be explicitly true.',
+      );
+    }
 
     return this.eventPayments.confirmCashPayment(
       request.user.id,
+
       eventId,
+
       paymentId,
+
+      cashReceived,
     );
   }
 }

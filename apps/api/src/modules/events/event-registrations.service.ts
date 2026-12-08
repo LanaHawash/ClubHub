@@ -28,6 +28,7 @@ import {
 import {
   getEventTransactionTime,
   lockEventWithClubs,
+  lockEvents,
 } from '../../shared/events/event-lock';
 
 import {
@@ -54,6 +55,8 @@ import {
   EventPaymentExpirationService,
 } from '../payments/event-payment-expiration.service';
 
+
+import { EventWithdrawalExpirationService } from '../payments/event-withdrawal-expiration.service';
 
 @Injectable()
 export class EventRegistrationsService {
@@ -270,6 +273,8 @@ export class EventRegistrationsService {
       },
     });
 
+  await new EventWithdrawalExpirationService(this.prisma).expireUnderEventLock(tx, event.id);
+
   const withdrawal =
     await tx.eventWithdrawalRequest.findFirst({
       where: {
@@ -309,6 +314,14 @@ export class EventRegistrationsService {
     withdrawal?.status === 'REQUESTED' ||
 
     withdrawal?.status === 'APPROVED';
+
+  const unresolvedRefund = await tx.eventRefund.findFirst({
+    where: {
+      registrationId: registration.id,
+      status: { in: ['REQUIRED', 'PROCESSING', 'FAILED'] },
+    },
+    select: { id: true },
+  });
 
   const invitation =
     await tx.eventInvitation.findFirst({
@@ -390,6 +403,8 @@ export class EventRegistrationsService {
 
       !unresolvedAttempt &&
 
+      !unresolvedRefund &&
+
       !activeWithdrawal &&
 
       (
@@ -419,6 +434,8 @@ export class EventRegistrationsService {
 
       !unresolvedAttempt &&
 
+      !unresolvedRefund &&
+
       !activeWithdrawal,
 
     canRequestWithdrawal:
@@ -429,6 +446,12 @@ export class EventRegistrationsService {
       beforeCutoff &&
 
       registration.paymentStatus === 'PAID' &&
+
+      registration.amountDue.gt(0) &&
+
+      !unresolvedAttempt &&
+
+      !unresolvedRefund &&
 
       !activeWithdrawal,
   };
@@ -739,6 +762,8 @@ for (const registration of dueRegistrations) {
             : {}),
         });
 
+      await lockEvents(tx, registrations.map(registration => registration.eventId));
+      const viewTime = await getEventTransactionTime(tx);
       const result = [];
 
       for (const registration of registrations) {
@@ -748,7 +773,7 @@ for (const registration of dueRegistrations) {
 
             registration,
 
-            now,
+            viewTime,
           ),
         );
       }
@@ -817,7 +842,11 @@ for (const registration of dueRegistrations) {
           registrationId,
 
           status: {
-            not: 'COMPLETED',
+            in: [
+              'REQUIRED',
+              'PROCESSING',
+              'FAILED',
+            ],
           },
         },
 

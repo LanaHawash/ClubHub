@@ -417,6 +417,7 @@ enum EventRefundStatus {
   PROCESSING
   COMPLETED
   FAILED
+  EXPIRED
 }
 
 enum EventRevisionState {
@@ -792,6 +793,7 @@ model EventRefund {
   status EventRefundStatus @default(REQUIRED)
 
   providerRefundRef String? @db.VarChar(255)
+  currentOperationId String? @unique @db.VarChar(255)
   idempotencyKey    String  @unique @db.VarChar(255)
 
   requestedAt DateTime  @default(now()) @db.Timestamptz(6)

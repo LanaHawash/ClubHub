@@ -371,7 +371,12 @@ private async reconcileConvertedAttendeePayments(
 
     generation: registration.generation,
 
-    status: 'REQUESTED',
+    status: {
+      in: [
+        'REQUESTED',
+        'APPROVED',
+      ],
+    },
   },
 
   data: {
@@ -451,14 +456,24 @@ private async reconcileConvertedAttendeePayments(
     });
 
   for (const payment of capturedPayments) {
-    const refund =
-      await tx.eventRefund.upsert({
-        where: {
-          paymentId: payment.id,
-        },
+    const refund =await tx.eventRefund.upsert({
+    where: {
+      paymentId: payment.id,
+    },
 
-        update: {},
+    update:
+      payment.eventRefund &&
+      payment.eventRefund.status !== 'COMPLETED' &&
+      payment.eventRefund.reason === 'VOLUNTARY'
+        ? {
+            reason:
+              EventRefundReason.ORGANIZER_CONVERSION,
 
+            ...(payment.eventRefund.status === 'EXPIRED'
+              ? { status: EventRefundStatus.REQUIRED }
+              : {}),
+          }
+        : {},
         create: {
           paymentId: payment.id,
 

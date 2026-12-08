@@ -1,0 +1,2 @@
+ALTER TYPE "EventRefundStatus"
+ADD VALUE 'EXPIRED';

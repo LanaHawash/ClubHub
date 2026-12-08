@@ -9,6 +9,19 @@ import {
 
 
 import { ConfigService } from '@nestjs/config';
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { AppModule } from '../src/app.module';
+import { EventWithdrawalsService } from '../src/modules/events/event-withdrawals.service';
+import { EventRefundsService } from '../src/modules/payments/event-refunds.service';
+import { EventOnlineRefundsService } from '../src/modules/payments/event-online-refunds.service';
+import { EventWithdrawalExpirationService } from '../src/modules/payments/event-withdrawal-expiration.service';
+import { assertEventPaymentMatchesQuote } from '../src/shared/events/event-payment-rules';
+import { EventWithdrawalRecoveryScheduler } from '../src/modules/payments/event-withdrawal-recovery.scheduler';
+import { EventRefundProviderEventsService } from '../src/modules/payments/event-refund-provider-events.service';
+import * as eventClock from '../src/shared/events/event-lock';
 
 import {
   SimulatedPaymentTimeoutService,
@@ -14709,6 +14722,2548 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 });
 
 
+
+  describe('Sprint 9E-A/B - withdrawals and cash refunds', () => {
+    let withdrawals: EventWithdrawalsService;
+    let refunds: EventRefundsService;
+
+    beforeEach(() => {
+      const lifecycle = new EventRegistrationLifecycleService();
+      const organizers = createOrganizerParticipationService();
+      const { provider } = eventOnlinePaymentServices();
+      const onlineRefunds = new EventOnlineRefundsService(
+        prisma,
+        new ConfigService({ NODE_ENV: 'test', ENABLE_PAYMENT_SIMULATION: 'true' }),
+        adminService,
+        organizers,
+        provider,
+      );
+      withdrawals = new EventWithdrawalsService(prisma, organizers, lifecycle, adminService, onlineRefunds);
+      refunds = new EventRefundsService(prisma, adminService, lifecycle, organizers);
+    });
+
+    async function paid() {
+      const f = await registrationFixture({ capacity: 1 });
+      const attendee = await createPendingCashAttendee(f.event.id);
+      await eventPaymentsService().confirmCashPayment(
+        f.admin.account.id, f.event.id, attendee.payment.id,
+      );
+      return { ...f, ...attendee };
+    }
+
+    async function approved(f: Awaited<ReturnType<typeof paid>>) {
+      const withdrawal = await withdrawals.requestWithdrawal(f.registration.id, f.student.account.id);
+      await withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, 'APPROVE');
+      const refund = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: f.payment.id } });
+      return { withdrawal, refund };
+    }
+
+    function state(id: string) {
+      return prisma.eventRegistration.findUniqueOrThrow({
+        where: { id },
+        include: {
+          history: { orderBy: { id: 'asc' } },
+          payments: { orderBy: { id: 'asc' }, include: { attempts: { orderBy: { id: 'asc' } } } },
+          refunds: { orderBy: { id: 'asc' } },
+          withdrawalRequests: { orderBy: { id: 'asc' } },
+          invitations: { orderBy: { id: 'asc' } },
+        },
+      });
+    }
+
+    async function invite(eventId: string, registrationId: string, generation: number) {
+      return prisma.eventInvitation.create({
+        data: { eventId, registrationId, generation, revision: 1, kind: 'QR', tokenDigest: randomUUID() },
+      });
+    }
+
+    it('T26/T27/T33/T34 cancels a full, frozen free registration once, then re-registers at a fresh quote', async () => {
+      const f = await registrationFixture({ isFree: true, capacity: 1 });
+      const student = await createStudent();
+      const member = await addActiveMembership(f.club.id, student.student.id);
+      const first = await registrationService().register(f.event.id, student.account.id);
+      const invitation = await invite(f.event.id, first.id, first.generation);
+      await prisma.event.update({
+        where: { id: f.event.id },
+        data: { registrationFrozenAt: new Date() },
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+
+      const cancel = () => withdrawals.cancelRegistration(first.id, student.account.id);
+      const results = await Promise.all([cancel(), cancel()]);
+      expect(results[0]).toEqual(results[1]);
+      expect(await cancel()).toEqual(results[0]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+      const cancelled = await state(first.id);
+      expect(cancelled).toMatchObject({ status: 'CANCELLED', generation: 1, endReason: 'STUDENT_CANCELLED' });
+      expect(cancelled.history.filter(row => row.kind === 'CANCELLED')).toEqual([
+        expect.objectContaining({ generation: 1, actorId: student.account.id, reason: 'STUDENT_CANCELLED' }),
+      ]);
+      expect(cancelled.invitations).toEqual([
+        expect.objectContaining({ id: invitation.id, revokedAt: cancelled.cancelledAt }),
+      ]);
+      expect(await prisma.membership.findUniqueOrThrow({ where: { id: member.id } })).toEqual(member);
+
+      await prisma.event.update({
+        where: { id: f.event.id },
+        data: { registrationFrozenAt: null, isFree: false, memberFee: '15.00', nonMemberFee: '25.00' },
+      });
+      const next = await registrationService().register(f.event.id, student.account.id);
+      expect(next).toMatchObject({ id: first.id, generation: 2, amountDue: '15.00', status: 'PENDING_PAYMENT' });
+      const current = await state(first.id);
+      expect(current.history.filter(row => row.generation === 1)).toEqual(cancelled.history);
+      expect(current.eligibilitySnapshot).not.toEqual(cancelled.eligibilitySnapshot);
+    });
+
+    it('T26 terminalizes awaiting cash while retaining the payment record', async () => {
+      const f = await registrationFixture();
+      const { student, registration, payment } = await createPendingCashAttendee(f.event.id);
+      const before = await state(registration.id);
+      await withdrawals.cancelRegistration(registration.id, student.account.id);
+      expect(await state(registration.id)).toMatchObject({
+        status: 'CANCELLED', paymentStatus: 'FAILED',
+        payments: [{ ...before.payments[0], id: payment.id, status: 'EXPIRED', updatedAt: expect.any(Date) }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it.each(['INITIATED', 'PROCESSING', 'UNKNOWN', 'FAILED'] as const)(
+      'T26/T27 preserves online evidence and handles an attempt in %s',
+      async status => {
+        const f = await registrationFixture();
+        const student = await createStudent();
+        const registration = await registrationService().register(f.event.id, student.account.id);
+        const { online } = eventOnlinePaymentServices();
+        const result = await online.initiateOnlinePayment(student.account.id, registration.id);
+        await prisma.paymentAttempt.update({
+          where: { id: result.attemptId },
+          data: { status, ...(status === 'FAILED' ? { resolvedAt: new Date(), failureCode: 'TEST_DECLINED' } : {}) },
+        });
+        if (status === 'FAILED') {
+          await prisma.payment.update({ where: { id: result.payment.id }, data: { status: 'FAILED' } });
+          await prisma.eventRegistration.update({ where: { id: registration.id }, data: { paymentStatus: 'FAILED' } });
+        }
+        const before = await state(registration.id);
+        if (status === 'FAILED') {
+          await withdrawals.cancelRegistration(registration.id, student.account.id);
+          const after = await state(registration.id);
+          expect(after.status).toBe('CANCELLED');
+          expect(after.payments).toEqual(before.payments);
+        } else {
+          await expect(withdrawals.cancelRegistration(registration.id, student.account.id))
+            .rejects.toBeInstanceOf(ConflictException);
+          expect(await state(registration.id)).toEqual(before);
+        }
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+      },
+    );
+
+    it('T27 denies ordinary cancellation of paid and organizer registrations and denies other owners', async () => {
+      const f = await paid();
+      const outsider = await createStudent();
+      const organizer = await prisma.eventRegistration.findFirstOrThrow({
+        where: { eventId: f.event.id, accountId: f.admin.account.id, participationType: 'ORGANIZER' },
+      });
+      const before = await state(f.registration.id);
+      const organizerBefore = await state(organizer.id);
+      await expect(withdrawals.cancelRegistration(f.registration.id, f.student.account.id))
+        .rejects.toBeInstanceOf(ConflictException);
+      await expect(withdrawals.cancelRegistration(f.registration.id, outsider.account.id))
+        .rejects.toBeInstanceOf(NotFoundException);
+      await expect(withdrawals.cancelRegistration(organizer.id, f.admin.account.id))
+        .rejects.toBeInstanceOf(ConflictException);
+      await prisma.account.update({ where: { id: f.student.account.id }, data: { status: 'DISABLED' } });
+      await expect(withdrawals.cancelRegistration(f.registration.id, f.student.account.id))
+        .rejects.toBeInstanceOf(ForbiddenException);
+      expect(await state(f.registration.id)).toEqual(before);
+      expect(await state(organizer.id)).toEqual(organizerBefore);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it.each(['registrationDeadlineAt', 'startsAt'] as const)(
+      'T27 rejects cancellation after %s without changing participation',
+      async field => {
+        const f = await registrationFixture({ isFree: true, capacity: 1 });
+        const student = await createStudent();
+        const registration = await registrationService().register(f.event.id, student.account.id);
+        const [[clock], before] = await Promise.all([
+          prisma.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`,
+          state(registration.id),
+        ]);
+        await prisma.event.update({
+          where: { id: f.event.id },
+          data: field === 'startsAt'
+            ? { startsAt: clock.now, registrationDeadlineAt: clock.now }
+            : { registrationDeadlineAt: clock.now },
+        });
+        await expect(withdrawals.cancelRegistration(registration.id, student.account.id))
+          .rejects.toBeInstanceOf(ConflictException);
+        expect(await state(registration.id)).toEqual(before);
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      },
+    );
+
+    it('T28/T34 deduplicates simultaneous requests and approvals and retains the paid seat', async () => {
+      const f = await paid();
+      const before = await state(f.registration.id);
+      const deadline = new Date(Date.now() + DAY_MS);
+      await prisma.event.update({ where: { id: f.event.id }, data: { registrationDeadlineAt: deadline } });
+      const submit = () => withdrawals.requestWithdrawal(f.registration.id, f.student.account.id, 'Schedule conflict');
+      const requests = await Promise.all([submit(), submit()]);
+      expect(requests[0].id).toBe(requests[1].id);
+      expect((await submit()).id).toBe(requests[0].id);
+      const requested = await state(f.registration.id);
+      expect(requested.withdrawalRequests).toEqual([expect.objectContaining({
+        generation: 1, deadlineAt: deadline, status: 'REQUESTED', requestedById: f.student.account.id,
+      })]);
+      expect(requested.payments).toEqual(before.payments);
+      expect(requested.refunds).toHaveLength(0);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+
+      const approve = () => withdrawals.decideWithdrawal(f.event.id, requests[0].id, f.admin.account.id, 'APPROVE');
+      await Promise.all([approve(), approve()]);
+      await approve();
+      const after = await state(f.registration.id);
+      expect(after).toMatchObject({ status: 'CONFIRMED', generation: 1, paymentStatus: 'PAID' });
+      expect(after.history).toEqual(before.history);
+      expect(after.payments).toEqual(before.payments);
+      expect(after.withdrawalRequests).toEqual([expect.objectContaining({
+        status: 'APPROVED', decidedById: f.admin.account.id,
+      })]);
+      expect(after.refunds).toEqual([expect.objectContaining({
+        paymentId: f.payment.id, amount: before.payments[0].amount, currency: before.payments[0].currency,
+        generation: 1, withdrawalRequestId: requests[0].id, status: 'REQUIRED',
+      })]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it.each(['APPROVE', 'DECLINE'] as const)('T28 rejects late %s decisions', async decision => {
+      const f = await paid();
+      const withdrawal = await withdrawals.requestWithdrawal(f.registration.id, f.student.account.id);
+      await moveEventPaymentDeadline(f.event.id, new Date(Date.now() - 1000));
+      const before = await state(f.registration.id);
+      await expect(withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, decision))
+        .rejects.toBeInstanceOf(ConflictException);
+      expect(await state(f.registration.id)).toEqual({
+        ...before,
+        withdrawalRequests: [{ ...before.withdrawalRequests[0], status: 'EXPIRED', updatedAt: expect.any(Date) }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it('T28/T34 serializes approval racing decline with one decision and no seat release', async () => {
+      const f = await paid();
+      const withdrawal = await withdrawals.requestWithdrawal(f.registration.id, f.student.account.id);
+      const before = await state(f.registration.id);
+      const decide = (decision: 'APPROVE' | 'DECLINE') =>
+        withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, decision);
+      const outcomes = await Promise.allSettled([decide('APPROVE'), decide('DECLINE')]);
+      expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(1);
+      expect(outcomes).toContainEqual({ status: 'rejected', reason: expect.any(ConflictException) });
+      const after = await state(f.registration.id);
+      const approved = outcomes[0].status === 'fulfilled';
+      expect(after.withdrawalRequests[0].status).toBe(approved ? 'APPROVED' : 'DECLINED');
+      expect(after.refunds).toHaveLength(approved ? 1 : 0);
+      expect(after).toMatchObject({ generation: 1, status: 'CONFIRMED', paymentStatus: 'PAID' });
+      expect(after.payments).toEqual(before.payments);
+      expect(after.history).toEqual(before.history);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      await expect(decide(approved ? 'DECLINE' : 'APPROVE')).rejects.toBeInstanceOf(ConflictException);
+      expect(await state(f.registration.id)).toEqual(after);
+    });
+
+    it('T29/T33/T34 settles cash once across two admins and safely races re-registration', async () => {
+      const f = await paid();
+      const second = await createAdmin(f.club.id, 'SECOND_ADMIN');
+      const member = await addActiveMembership(f.club.id, f.student.student.id);
+      const { refund, withdrawal } = await approved(f);
+      const invitation = await invite(f.event.id, f.registration.id, f.registration.generation);
+      const settle = (actorId: string) => refunds.confirmCashRefund(f.event.id, refund.id, actorId);
+      const before = await state(f.registration.id);
+      const [first, other, registration] = await Promise.allSettled([
+        settle(f.admin.account.id), settle(second.account.id),
+        registrationService().register(f.event.id, f.student.account.id),
+      ]);
+      expect(first.status).toBe('fulfilled');
+      expect(other.status).toBe('fulfilled');
+      if (first.status !== 'fulfilled' || other.status !== 'fulfilled') throw new Error('Expected both refund calls to return');
+      const completionResults = [
+        first.value.alreadyCompleted,
+        other.value.alreadyCompleted,
+      ];
+
+      expect(completionResults.filter(value => value === true)).toHaveLength(1);
+      expect(completionResults.filter(value => value === false)).toHaveLength(1);
+      const winner = first.value.alreadyCompleted ? second.account.id : f.admin.account.id;
+      const completedAt = first.value.completedAt;
+      expect(completedAt).toBeInstanceOf(Date);
+      expect(other.value.completedAt).toEqual(completedAt);
+      expect(first.value.completedById).toBe(winner);
+      expect(other.value.completedById).toBe(winner);
+      const after = await state(f.registration.id);
+      expect(after.refunds).toEqual([expect.objectContaining({
+        id: refund.id, status: 'COMPLETED', completedById: winner, completedAt,
+      })]);
+      expect(after.withdrawalRequests).toEqual([expect.objectContaining({
+        id: withdrawal.id, status: 'COMPLETED', completedAt,
+      })]);
+      expect(after.payments).toEqual([expect.objectContaining({ id: f.payment.id, status: 'REFUNDED' })]);
+      expect(after.invitations).toEqual([expect.objectContaining({ id: invitation.id, revokedAt: completedAt })]);
+      expect(after.history).toEqual(expect.arrayContaining(before.history));
+      expect(after.history.filter(row => row.kind === 'CANCELLED')).toEqual([
+        expect.objectContaining({ generation: 1, actorId: winner, reason: 'VOLUNTARY_WITHDRAWAL' }),
+      ]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+      if (registration.status === 'fulfilled') {
+        // An early register call may return the still-confirmed first generation.
+        expect(registration.value.id).toBe(f.registration.id);
+      } else {
+        expect(registration.reason).toBeInstanceOf(ConflictException);
+      }
+      const next = await registrationService().register(f.event.id, f.student.account.id);
+      expect(next).toMatchObject({ id: f.registration.id, generation: 2, status: 'PENDING_PAYMENT', amountDue: '10.00' });
+      const newState = await state(f.registration.id);
+      expect(await settle(second.account.id)).toMatchObject({ alreadyCompleted: true, completedById: winner, completedAt });
+      expect(await state(f.registration.id)).toEqual(newState);
+      expect(await prisma.membership.findUniqueOrThrow({ where: { id: member.id } })).toEqual(member);
+    });
+
+    it.each(['amount', 'method', 'deadline'] as const)(
+      'T29 refuses a refund with invalid %s evidence and reports it as uncollectable',
+      async field => {
+        const f = await paid();
+        const { refund } = await approved(f);
+        const beforeList = await refunds.listRefunds(f.event.id, f.admin.account.id, {
+          page: 1, limit: 1, status: 'REQUIRED', method: 'IN_PERSON',
+        });
+        expect(beforeList.refunds).toEqual([expect.objectContaining({ id: refund.id, canConfirmCash: true })]);
+        if (field === 'deadline') {
+          await moveEventPaymentDeadline(f.event.id, new Date(Date.now() - 1000));
+        } else {
+          const data = { amount: { amount: '19.00' }, method: { method: 'ONLINE' as const } };
+          await prisma.eventRefund.update({ where: { id: refund.id }, data: data[field] });
+        }
+        const before = await state(f.registration.id);
+        await expect(refunds.confirmCashRefund(f.event.id, refund.id, f.admin.account.id)).rejects.toBeInstanceOf(ConflictException);
+        expect(await state(f.registration.id)).toEqual(before);
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+        const listing = await refunds.listRefunds(f.event.id, f.admin.account.id, { page: 1, limit: 1 });
+        expect(listing.refunds).toEqual([expect.objectContaining({ id: refund.id, canConfirmCash: false })]);
+      },
+    );
+
+    describe('authenticated HTTP', () => {
+      let app: INestApplication;
+      const authorization = async (accountId: string, role = 'STUDENT') => {
+        const secret = app.get(ConfigService).getOrThrow<string>('JWT_ACCESS_SECRET');
+        const token = await new JwtService().signAsync(
+          { sub: accountId, role, purpose: 'access' }, { secret, expiresIn: '5m' },
+        );
+        return `Bearer ${token}`;
+      };
+      const http = () => request(app.getHttpServer());
+
+      beforeAll(async () => {
+        const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+        app = module.createNestApplication({ logger: false });
+        app.useGlobalPipes(new ValidationPipe({
+          whitelist: true, forbidNonWhitelisted: true, transform: true,
+        }));
+        await app.init();
+      });
+
+      afterAll(async () => {
+        await app?.close();
+      });
+
+      it('enforces authentication, role, ownership and request validation on all six Sprint 9E routes', async () => {
+        const f = await paid();
+        const { refund, withdrawal } = await approved(f);
+        const unrelated = await createStudent();
+        const student = await authorization(f.student.account.id);
+        const admin = await authorization(f.admin.account.id);
+        const outsider = await authorization(unrelated.account.id);
+        const staff = await authorization(f.admin.deanship.id, 'DEANSHIP');
+        const base = `/events/${f.event.id}`;
+        const registration = `/event-registrations/${f.registration.id}`;
+        const decision = `${base}/withdrawals/${withdrawal.id}/decision`;
+        const confirm = `${base}/refunds/${refund.id}/confirm-cash`;
+        const routes = [
+          () => http().post(`${registration}/cancel`).send({}),
+          () => http().post(`${registration}/withdrawals`).send({}),
+          () => http().get(`${base}/withdrawals`),
+          () => http().patch(decision).send({ decision: 'APPROVE' }),
+          () => http().get(`${base}/refunds`),
+          () => http().post(confirm).send({ confirmed: true }),
+        ];
+        const before = await state(f.registration.id);
+        for (const route of routes) {
+          await route().expect(401);
+          await route().set('Authorization', 'Bearer invalid').expect(401);
+          await route().set('Authorization', staff).expect(403);
+        }
+        for (const [index, route] of routes.entries()) {
+          await route().set('Authorization', outsider).expect(index < 2 ? 404 : 403);
+        }
+
+        await http().post('/event-registrations/bad/cancel').set('Authorization', student).send({}).expect(400);
+        await http().post('/event-registrations/bad/withdrawals').set('Authorization', student).send({}).expect(400);
+        await http().patch(`${base}/withdrawals/bad/decision`).set('Authorization', admin).send({ decision: 'APPROVE' }).expect(400);
+        await http().post(`${base}/refunds/bad/confirm-cash`).set('Authorization', admin).send({ confirmed: true }).expect(400);
+        await http().get('/events/bad/withdrawals').set('Authorization', admin).expect(400);
+        await http().get('/events/bad/refunds').set('Authorization', admin).expect(400);
+
+        await http().post(`${registration}/cancel`).set('Authorization', student).send({ actorId: unrelated.account.id }).expect(400);
+        for (const body of [{ generation: 2 }, { reason: 'x'.repeat(1001) }]) {
+          await http().post(`${registration}/withdrawals`).set('Authorization', student).send(body).expect(400);
+        }
+        for (const body of [
+          { decision: 'MAYBE' }, { decision: 'APPROVE', note: 'x'.repeat(1001) },
+          { decision: 'APPROVE', decidedById: unrelated.account.id },
+        ]) {
+          await http().patch(decision).set('Authorization', admin).send(body).expect(400);
+        }
+        for (const body of [{}, { confirmed: false }, { confirmed: 'true' }, { confirmed: true, amount: '0.01' }]) {
+          await http().post(confirm).set('Authorization', admin).send(body).expect(400);
+        }
+        for (const resource of ['withdrawals', 'refunds']) {
+          for (const query of [{ status: 'BAD' }, { page: '0' }, { limit: '101' }, { includePrivate: 'true' }]) {
+            await http().get(`${base}/${resource}`).set('Authorization', admin).query(query).expect(400);
+          }
+        }
+        await http().get(`${base}/refunds`).set('Authorization', admin).query({ method: 'BAD' }).expect(400);
+        expect(await state(f.registration.id)).toEqual(before);
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      });
+
+      it('T28/T29 lists filtered, paginated and event-scoped records without provider evidence', async () => {
+        const f = await paid();
+        const unrelated = await paid();
+        const { refund, withdrawal } = await approved(f);
+        const foreign = await approved(unrelated);
+        const providerRef = randomUUID();
+        const idempotencyKey = randomUUID();
+        await prisma.eventRefund.update({
+          where: { id: refund.id }, data: { providerRefundRef: providerRef, idempotencyKey },
+        });
+        const auth = await authorization(f.admin.account.id);
+        const base = `/events/${f.event.id}`;
+        const listed = await http().get(`${base}/withdrawals`).set('Authorization', auth)
+          .query({ status: 'APPROVED', page: 1, limit: 1 }).expect(200);
+        expect(listed.body).toMatchObject({
+          page: 1, limit: 1, total: 1, withdrawals: [{ id: withdrawal.id, generation: 1 }],
+        });
+        expect(listed.text).not.toContain(foreign.withdrawal.id);
+        const listedRefunds = await http().get(`${base}/refunds`).set('Authorization', auth)
+          .query({ status: 'REQUIRED', method: 'IN_PERSON', page: 1, limit: 1 }).expect(200);
+        expect(listedRefunds.body).toMatchObject({
+          page: 1, limit: 1, total: 1, refunds: [{ id: refund.id, canConfirmCash: true }],
+        });
+        for (const response of [listed, listedRefunds]) {
+          expect(response.text).not.toContain(providerRef);
+          expect(response.text).not.toContain(idempotencyKey);
+          expect(response.text).not.toContain(foreign.refund.id);
+        }
+        for (const [collection, filter] of [
+          ['refunds', { status: 'REQUIRED', method: 'IN_PERSON' }],
+          ['withdrawals', { status: 'APPROVED' }],
+        ] as const) {
+          const response = await http().get(`${base}/${collection}`).set('Authorization', auth)
+            .query({ ...filter, page: 2, limit: 1 }).expect(200);
+          expect(response.body).toMatchObject({ page: 2, limit: 1, total: 1, [collection]: [] });
+        }
+        const before = await state(f.registration.id);
+        const foreignBefore = await state(unrelated.registration.id);
+        await http().post(`${base}/refunds/${foreign.refund.id}/confirm-cash`)
+          .set('Authorization', auth).send({ confirmed: true }).expect(404);
+        expect(await state(f.registration.id)).toEqual(before);
+        expect(await state(unrelated.registration.id)).toEqual(foreignBefore);
+      });
+
+      it('D-04 confirms a real cash payment only through its authorized event route', async () => {
+        const f = await registrationFixture();
+        const foreign = await registrationFixture();
+        const { student, registration, payment } = await createPendingCashAttendee(f.event.id);
+        const outsider = await createStudent();
+        const disabled = await createAdmin(f.club.id, 'SECOND_ADMIN');
+        const adminAuth = await authorization(f.admin.account.id);
+        const disabledAuth = await authorization(disabled.account.id);
+        const outsiderAuth = await authorization(outsider.account.id);
+        const foreignAuth = await authorization(foreign.admin.account.id);
+        const route = `/events/${f.event.id}/payments/${payment.id}/confirm-cash`;
+        const before = await state(registration.id);
+        await http().post(route).set('Authorization', outsiderAuth).send({}).expect(403);
+        await http().post(route).set('Authorization', foreignAuth).send({}).expect(403);
+        await http().post(`/events/${foreign.event.id}/payments/${payment.id}/confirm-cash`)
+          .set('Authorization', foreignAuth).send({}).expect(404);
+        await http().post(route).set('Authorization', adminAuth)
+          .send({ amount: '0.01', actorId: outsider.account.id, accountId: student.account.id }).expect(400);
+        await prisma.account.update({ where: { id: disabled.account.id }, data: { status: 'DISABLED' } });
+        await http().post(route).set('Authorization', disabledAuth).send({}).expect(401);
+        await prisma.account.update({ where: { id: disabled.account.id }, data: { status: 'ACTIVE' } });
+        await prisma.clubAdminAssignment.update({
+          where: { id: disabled.assignment.id }, data: { revokedAt: new Date(), revokedById: f.admin.deanship.id },
+        });
+        await http().post(route).set('Authorization', disabledAuth).send({}).expect(403);
+        const membershipRoute = await http().post(`/clubs/${f.club.id}/admin/payments/${payment.id}/confirm-cash`)
+          .set('Authorization', adminAuth).send({});
+        expect([400, 404, 409]).toContain(membershipRoute.status);
+        expect(await state(registration.id)).toEqual(before);
+        await http().post(route).set('Authorization', adminAuth).send({}).expect(201);
+        expect(await state(registration.id)).toMatchObject({
+          status: 'CONFIRMED', paymentStatus: 'PAID',
+          payments: [{ id: payment.id, status: 'CONFIRMED', confirmedByAccountId: f.admin.account.id }],
+        });
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+        expect(await prisma.membership.count({ where: { studentId: student.student.id } })).toBe(0);
+      });
+
+      it('D-05 completes HTTP initiation using the actual scheduled simulator and verified callback', async () => {
+        const f = await registrationFixture({ capacity: 1 });
+        const student = await createStudent();
+        const registration = await registrationService().register(f.event.id, student.account.id);
+        const auth = await authorization(student.account.id);
+        const simulator = app.get(AutomaticPaymentSimulationService);
+        const config = app.get(ConfigService);
+        const flags = {
+          NODE_ENV: 'development', ENABLE_PAYMENT_SIMULATION: 'true', ENABLE_AUTOMATIC_PAYMENT_SIMULATION: 'true',
+        };
+        const original = Object.keys(flags).map(key => [key, process.env[key]] as const);
+        const route = `/event-registrations/${registration.id}/payments/online`;
+        try {
+          for (const [key, value] of Object.entries(flags)) config.set(key, value);
+          for (const [key, value] of Object.entries({
+            NODE_ENV: 'production', ENABLE_PAYMENT_SIMULATION: 'false', ENABLE_AUTOMATIC_PAYMENT_SIMULATION: 'false',
+          })) {
+            config.set(key, value);
+            expect(simulator.isEnabled()).toBe(false);
+            expect(simulator.schedule(randomUUID())).toBe(false);
+            config.set(key, flags[key as keyof typeof flags]);
+          }
+          expect(simulator.isEnabled()).toBe(true);
+          const initiated = await http().post(route).set('Authorization', auth).send({}).expect(201);
+          const attemptId = initiated.body.attemptId as string;
+          const paymentId = initiated.body.paymentId as string;
+          expect(simulator.schedule(attemptId)).toBe(false);
+          const duplicate = await http().post(route).set('Authorization', auth).send({}).expect(201);
+          expect(duplicate.body).toMatchObject({ attemptId, existingAttempt: true });
+
+          const until = Date.now() + 8000;
+          let payment = await prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
+          while (payment.status !== 'CONFIRMED' && Date.now() < until) {
+            await new Promise<void>(resolve => setTimeout(resolve, 100));
+            payment = await prisma.payment.findUniqueOrThrow({ where: { id: paymentId } });
+          }
+          expect(payment.status).toBe('CONFIRMED');
+          expect(await state(registration.id)).toMatchObject({
+            generation: 1, status: 'CONFIRMED', paymentStatus: 'PAID',
+            payments: [{ id: paymentId, attempts: [{ id: attemptId, status: 'SUCCEEDED' }] }],
+          });
+          expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+          expect(await prisma.paymentProviderEvent.count({ where: { paymentAttemptId: attemptId, outcome: 'SUCCEEDED' } })).toBe(1);
+          await simulator.complete(attemptId);
+          expect(await prisma.paymentProviderEvent.count({ where: { paymentAttemptId: attemptId } })).toBe(1);
+          expect(await prisma.membership.count({ where: { studentId: student.student.id } })).toBe(0);
+        } finally {
+          for (const [key, value] of original) {
+            config.set(key, value);
+            if (value === undefined) delete process.env[key];
+          }
+        }
+      }, 15000);
+    });
+
+
+    it('T28 rejects withdrawal for free, unpaid, organizer and non-owner participants', async () => {
+      const f = await registrationFixture({ memberFee: '0.00' });
+      const member = await createStudent();
+      await addActiveMembership(f.club.id, member.student.id);
+      const free = await registrationService().register(f.event.id, member.account.id);
+      const unpaid = await createPendingCashAttendee(f.event.id);
+      const organizer = await prisma.eventRegistration.findFirstOrThrow({
+        where: { eventId: f.event.id, accountId: f.admin.account.id, participationType: 'ORGANIZER' },
+      });
+      for (const [id, owner] of [
+        [free.id, member.account.id], [unpaid.registration.id, unpaid.student.account.id],
+        [organizer.id, f.admin.account.id],
+      ]) {
+        const before = await state(id);
+        await expect(withdrawals.requestWithdrawal(id, owner)).rejects.toBeInstanceOf(ConflictException);
+        expect(await state(id)).toEqual(before);
+      }
+      const captured = await paid();
+      const before = await state(captured.registration.id);
+      await expect(withdrawals.requestWithdrawal(captured.registration.id, member.account.id))
+        .rejects.toBeInstanceOf(NotFoundException);
+      expect(await state(captured.registration.id)).toEqual(before);
+    });
+
+    it('T28/T29 settles an organizer-conversion refund while preserving newer participation', async () => {
+      const f = await paid();
+      const withdrawal = await withdrawals.requestWithdrawal(f.registration.id, f.student.account.id);
+      await addActiveMembership(f.club.id, f.student.student.id);
+      const appointment = await prisma.boardAppointment.create({
+        data: {
+          clubId: f.club.id, studentId: f.student.student.id, position: 'Board Member',
+          startDate: new Date(Date.now() - DAY_MS), endDate: new Date(Date.now() + 180 * DAY_MS),
+        },
+      });
+      await adminService.assignAdmin(f.club.id, { boardAppointmentId: appointment.id, position: 'SECOND_ADMIN' }, f.admin.deanship.id);
+      await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
+      const organizer = await state(f.registration.id);
+      expect(organizer).toMatchObject({
+        status: 'CONFIRMED', generation: 2, participationType: 'ORGANIZER', paymentStatus: 'NOT_REQUIRED',
+        refunds: [{ reason: 'ORGANIZER_CONVERSION', generation: 1, status: 'REQUIRED' }],
+      });
+      await expect(withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, 'APPROVE'))
+        .rejects.toBeInstanceOf(ConflictException);
+      await expect(refunds.confirmCashRefund(f.event.id, organizer.refunds[0].id, f.student.account.id))
+        .rejects.toMatchObject({ response: expect.objectContaining({ code: 'SELF_CONFIRMATION_FORBIDDEN' }) });
+      expect(await state(f.registration.id)).toEqual(organizer);
+      await refunds.confirmCashRefund(f.event.id, organizer.refunds[0].id, f.admin.account.id);
+      expect(await state(f.registration.id)).toEqual({
+        ...organizer,
+        payments: [expect.objectContaining({ id: f.payment.id, eventRegistrationGeneration: 1, status: 'REFUNDED' })],
+        refunds: [expect.objectContaining({ id: organizer.refunds[0].id, generation: 1, status: 'COMPLETED' })],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('D-03 reconciles expired membership and event payments through global timeout reconciliation', async () => {
+      const f = await registrationFixture();
+      const { online, provider, callbacks } = eventOnlinePaymentServices();
+      const member = await createStudent();
+      const fee = await prisma.clubMembershipFeeVersion.findFirstOrThrow({ where: { clubId: f.club.id } });
+      const [clock] = await prisma.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+      const deadline = new Date(clock.now.getTime() + DAY_MS);
+      const grace = new Date(deadline.getTime() + 30 * 60_000);
+      const expired = new Date(clock.now.getTime() - 180_000);
+      const application = await prisma.membershipApplication.create({
+        data: {
+          clubId: f.club.id, studentId: member.student.id, feeVersionId: fee.id,
+          feeType: 'FIRST_TIME', quotedAmount: '30.00', status: 'PAYMENT_PROCESSING',
+          registrationModeAtSubmission: 'ALWAYS_OPEN',
+          paymentDeadlineAt: deadline, originalDeadlineAt: deadline, processingGraceEndsAt: grace,
+        },
+      });
+      const membershipPayment = await prisma.payment.create({
+        data: {
+          membershipApplicationId: application.id, method: 'ONLINE', provider: 'SIMULATED',
+          status: 'PROCESSING', amount: '30.00', currency: 'ILS',
+        },
+      });
+      const membershipAttempt = await prisma.paymentAttempt.create({
+        data: {
+          paymentId: membershipPayment.id, status: 'PROCESSING', provider: 'SIMULATED',
+          providerAttemptRef: `s9e-timeout-${randomUUID()}`, idempotencyKey: randomUUID(),
+          initiatedAt: expired, nominalDeadlineAt: deadline, processingGraceEndsAt: grace,
+        },
+      });
+      const student = await createStudent();
+      const other = await createStudent();
+      const registration = await registrationService().register(f.event.id, student.account.id);
+      const activeRegistration = await registrationService().register(f.event.id, other.account.id);
+      const pending = await online.initiateOnlinePayment(student.account.id, registration.id);
+      const active = await online.initiateOnlinePayment(other.account.id, activeRegistration.id);
+      await prisma.paymentAttempt.update({ where: { id: pending.attemptId }, data: { initiatedAt: expired } });
+      const activeBefore = await state(activeRegistration.id);
+      const timeout = new SimulatedPaymentTimeoutService(prisma, new ConfigService(), provider, callbacks);
+      await timeout.reconcileTimedOutAttempts();
+      const rows = () => prisma.paymentAttempt.findMany({
+        where: { id: { in: [pending.attemptId, membershipAttempt.id] } },
+        orderBy: { id: 'asc' }, include: { payment: true, providerEvents: true },
+      });
+      const reconciled = await rows();
+      expect(reconciled).toHaveLength(2);
+      for (const attempt of reconciled) {
+        expect(attempt).toMatchObject({
+          status: 'FAILED', failureCode: 'SIMULATED_PAYMENT_TIMEOUT',
+          payment: { status: 'FAILED' }, providerEvents: [{ outcome: 'FAILED', status: 'APPLIED' }],
+        });
+      }
+      expect(reconciled.find(row => row.id === membershipAttempt.id)?.payment).toMatchObject({
+        membershipApplicationId: application.id, eventRegistrationId: null,
+      });
+      expect(reconciled.find(row => row.id === pending.attemptId)?.payment).toMatchObject({
+        membershipApplicationId: null, eventRegistrationId: registration.id,
+      });
+      expect(await prisma.membershipApplication.findUniqueOrThrow({ where: { id: application.id } }))
+        .toMatchObject({ status: 'PENDING_PAYMENT', paidAt: null });
+      expect(await state(registration.id)).toMatchObject({ status: 'PENDING_PAYMENT', paymentStatus: 'FAILED' });
+      expect(await state(activeRegistration.id)).toEqual(activeBefore);
+      expect(await prisma.paymentProviderEvent.count({ where: { paymentAttemptId: active.attemptId } })).toBe(0);
+      expect(await prisma.membership.count({ where: { studentId: { in: [student.student.id, member.student.id] } } })).toBe(0);
+      await timeout.reconcileTimedOutAttempts();
+      expect(await rows()).toEqual(reconciled);
+      expect(await state(activeRegistration.id)).toEqual(activeBefore);
+    }, 30000);
+
+
+    it('T27 blocks ordinary cancellation with an unresolved old-generation refund', async () => {
+      const f = await registrationFixture();
+      const attendee = await createPendingCashAttendee(f.event.id);
+      const { registration, student, payment } = attendee;
+      await prisma.payment.update({
+        where: { id: payment.id }, data: { status: 'EXPIRED' },
+      });
+      const old = await prisma.payment.create({
+        data: {
+          eventRegistrationId: registration.id, eventRegistrationGeneration: registration.generation,
+          status: 'REFUND_REQUIRED', method: 'IN_PERSON', provider: 'MANUAL',
+          amount: '20.00', currency: 'ILS', confirmedAt: new Date(),
+        },
+      });
+      await prisma.eventRefund.create({
+        data: {
+          paymentId: old.id, registrationId: registration.id, generation: registration.generation,
+          reason: 'LATE_CAPTURE', status: 'REQUIRED', method: 'IN_PERSON',
+          amount: '20.00', currency: 'ILS', idempotencyKey: randomUUID(),
+        },
+      });
+      await prisma.eventRegistration.update({
+        where: { id: registration.id }, data: { generation: registration.generation + 1 },
+      });
+      const before = await state(registration.id);
+      await expect(withdrawals.cancelRegistration(registration.id, student.account.id))
+        .rejects.toMatchObject({ response: expect.objectContaining({ code: 'PREVIOUS_REFUND_UNRESOLVED' }) });
+      expect(await state(registration.id)).toEqual(before);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('T33 blocks a new generation while a previous withdrawal is unresolved', async () => {
+      const f = await paid();
+      await withdrawals.requestWithdrawal(f.registration.id, f.student.account.id);
+      await prisma.payment.update({ where: { id: f.payment.id }, data: { status: 'REFUNDED' } });
+      await prisma.eventRegistration.update({
+        where: { id: f.registration.id },
+        data: { status: 'CANCELLED', paymentStatus: 'REFUNDED', cancelledAt: new Date(), endReason: 'VOLUNTARY_WITHDRAWAL' },
+      });
+      const before = await state(f.registration.id);
+      await expect(registrationService().register(f.event.id, f.student.account.id))
+        .rejects.toMatchObject({ response: expect.objectContaining({ code: 'PREVIOUS_WITHDRAWAL_UNRESOLVED' }) });
+      expect(await state(f.registration.id)).toEqual(before);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('T34 serializes ordinary cancellation against original cash payment confirmation', async () => {
+      const f = await registrationFixture({ capacity: 1 });
+      const { registration, student, payment } = await createPendingCashAttendee(f.event.id);
+      const [cancelled, paid] = await Promise.allSettled([
+        withdrawals.cancelRegistration(registration.id, student.account.id),
+        eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, payment.id),
+      ]);
+      expect([cancelled, paid].filter(result => result.status === 'fulfilled')).toHaveLength(1);
+      expect([cancelled, paid]).toContainEqual({ status: 'rejected', reason: expect.any(ConflictException) });
+      const after = await state(registration.id);
+      const cancellationWon = cancelled.status === 'fulfilled';
+      expect(after).toMatchObject({
+        generation: 1, status: cancellationWon ? 'CANCELLED' : 'CONFIRMED',
+        paymentStatus: cancellationWon ? 'FAILED' : 'PAID', refunds: [],
+        payments: [{ id: payment.id, status: cancellationWon ? 'EXPIRED' : 'CONFIRMED' }],
+      });
+      expect(after.history.filter(row => row.kind === 'CANCELLED')).toHaveLength(cancellationWon ? 1 : 0);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(cancellationWon ? 0 : 1);
+    });
+
+    it('T29 denies collaborator, supervisor and revoked primary administrator refund mutations', async () => {
+      const f = await paid();
+      const { refund } = await approved(f);
+      const collaborator = await createClub();
+      const collaboratorAdmin = await createAdmin(collaborator.id);
+      await prisma.eventClub.create({
+        data: {
+          eventId: f.event.id, clubId: collaborator.id, status: 'ACCEPTED',
+          invitedByAccountId: f.admin.account.id, respondedByAccountId: collaboratorAdmin.account.id,
+          respondedAt: new Date(), acceptedRevision: 1,
+        },
+      });
+      const second = await createAdmin(f.club.id, 'SECOND_ADMIN');
+      await prisma.clubAdminAssignment.update({ where: { id: second.assignment.id }, data: { revokedAt: new Date(), revokedById: f.admin.deanship.id } });
+      await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
+      const before = await state(f.registration.id);
+      for (const account of [collaboratorAdmin.account, f.reviewer.account, second.account]) {
+        await expect(refunds.confirmCashRefund(f.event.id, refund.id, account.id))
+          .rejects.toBeInstanceOf(ForbiddenException);
+        expect(await state(f.registration.id)).toEqual(before);
+      }
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it('T29 rejects non-ILS refund evidence at the database constraint', async () => {
+      const f = await paid();
+      const { refund } = await approved(f);
+      const before = await state(f.registration.id);
+      await expect(prisma.eventRefund.update({
+        where: { id: refund.id }, data: { currency: 'USD' },
+      })).rejects.toThrow('s9_refund_currency_ils');
+      expect(await state(f.registration.id)).toEqual(before);
+    });
+
+
+    it('T28 decline retains captured funds and participation and rejects a later approval', async () => {
+      const f = await paid();
+      const withdrawal = await withdrawals.requestWithdrawal(f.registration.id, f.student.account.id);
+      const before = await state(f.registration.id);
+      const decide = (decision: 'APPROVE' | 'DECLINE') =>
+        withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, decision);
+      await decide('DECLINE');
+      const declined = await state(f.registration.id);
+      expect(declined).toMatchObject({
+        status: 'CONFIRMED', generation: 1, paymentStatus: 'PAID', refunds: [],
+        withdrawalRequests: [{ id: withdrawal.id, status: 'DECLINED', decidedById: f.admin.account.id }],
+      });
+      expect(declined.payments).toEqual(before.payments);
+      expect(declined.history).toEqual(before.history);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      await decide('DECLINE');
+      await expect(decide('APPROVE')).rejects.toBeInstanceOf(ConflictException);
+      expect(await state(f.registration.id)).toEqual(declined);
+    });
+
+    it('T34 cash refund settlement racing ordinary cancellation records only voluntary withdrawal', async () => {
+      const f = await paid();
+      const { refund, withdrawal } = await approved(f);
+      const [cancel, settle] = await Promise.allSettled([
+        withdrawals.cancelRegistration(f.registration.id, f.student.account.id),
+        refunds.confirmCashRefund(f.event.id, refund.id, f.admin.account.id),
+      ]);
+      expect(cancel).toEqual({ status: 'rejected', reason: expect.any(ConflictException) });
+      expect(settle).toMatchObject({ status: 'fulfilled', value: { alreadyCompleted: false } });
+      const after = await state(f.registration.id);
+      expect(after).toMatchObject({
+        generation: 1, status: 'CANCELLED', paymentStatus: 'REFUNDED',
+        payments: [{ id: f.payment.id, status: 'REFUNDED' }],
+        refunds: [{ id: refund.id, status: 'COMPLETED' }],
+        withdrawalRequests: [{ id: withdrawal.id, status: 'COMPLETED' }],
+      });
+      expect(after.history.filter(row => row.kind === 'CANCELLED')).toEqual([
+        expect.objectContaining({ generation: 1, reason: 'VOLUNTARY_WITHDRAWAL', actorId: f.admin.account.id }),
+      ]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+  });
+
+
+  describe('Sprint 9E-C - online refund settlement', () => {
+    const secret = 'sprint-9e-c-integration-simulator-signing-secret';
+    const callbackRoute = '/payments/provider-events/simulated-refunds';
+    const flags = {
+      NODE_ENV: 'test',
+      ENABLE_PAYMENT_SIMULATION: 'true',
+      SIMULATED_PAYMENT_WEBHOOK_SECRET: secret,
+    };
+    let app: INestApplication;
+    let config: ConfigService;
+    let provider: SimulatedPaymentProvider;
+    let withdrawals: EventWithdrawalsService;
+    let onlineRefunds: EventOnlineRefundsService;
+    const http = () => request(app.getHttpServer());
+    const clock = async () => (await prisma.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`)[0].now;
+
+    async function authorization(accountId: string, role = 'STUDENT') {
+      const token = await new JwtService().signAsync({ sub: accountId, role, purpose: 'access' }, {
+        secret: config.getOrThrow<string>('JWT_ACCESS_SECRET'),
+        expiresIn: '5m',
+      });
+      return `Bearer ${token}`;
+    }
+
+    beforeAll(async () => {
+      const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      app = module.createNestApplication({ logger: false });
+      app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+      const previous = Object.entries(flags).map(([key]) => [key, process.env[key]] as const);
+      config = app.get(ConfigService);
+      try {
+        for (const [key, value] of Object.entries(flags)) config.set(key, value);
+        await app.init();
+      } finally {
+        for (const [key, value] of previous) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+      provider = app.get(SimulatedPaymentProvider);
+      withdrawals = app.get(EventWithdrawalsService);
+      onlineRefunds = app.get(EventOnlineRefundsService);
+    });
+
+    afterAll(async () => {
+      await app?.close();
+    });
+
+    async function captured() {
+      const f = await registrationFixture({ capacity: 1 });
+      const student = await createStudent();
+      const registration = await registrationService().register(f.event.id, student.account.id);
+      const { online, provider, callbacks } = eventOnlinePaymentServices();
+      const payment = await online.initiateOnlinePayment(student.account.id, registration.id);
+      const signed = await createEventProviderCallback(provider, payment.attemptId, 'SUCCEEDED');
+      const capture = await callbacks.processSignedEvent(signed);
+      expect(capture).toMatchObject({ eventStatus: 'APPLIED', paymentStatus: 'CONFIRMED' });
+      return { ...f, student, registration, payment, captureEvent: JSON.parse(signed.payload) };
+    }
+
+    type Captured = Awaited<ReturnType<typeof captured>>;
+
+    function participation(f: Captured) {
+      return prisma.eventRegistration.findUniqueOrThrow({
+        where: { id: f.registration.id },
+        include: {
+          payments: { orderBy: { id: 'asc' }, include: { attempts: { orderBy: { id: 'asc' } } } },
+          history: { orderBy: { id: 'asc' } },
+          invitations: { orderBy: { id: 'asc' } },
+          refunds: { orderBy: { id: 'asc' } },
+          withdrawalRequests: { orderBy: { id: 'asc' } },
+        },
+      });
+    }
+
+    const ledger = (f: Captured, outcome: string) => prisma.paymentProviderEvent.findMany({
+      where: { paymentAttemptId: f.payment.attemptId, outcome },
+      orderBy: [{ providerOccurredAt: 'asc' }, { id: 'asc' }],
+    });
+
+    const approve = (f: Captured, id: string) =>
+      withdrawals.decideWithdrawal(f.event.id, id, f.admin.account.id, 'APPROVE');
+
+    async function requested(f: Captured) {
+      return withdrawals.requestWithdrawal(f.registration.id, f.student.account.id, 'Cannot attend');
+    }
+
+    async function getRefund(f: Captured) {
+      return prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: f.payment.paymentId } });
+    }
+
+    async function processing(f: Captured) {
+      const withdrawal = await requested(f);
+      await approve(f, withdrawal.id);
+      const refund = await getRefund(f);
+      expect(refund).toMatchObject({ status: 'PROCESSING', providerRefundRef: expect.any(String) });
+      return { withdrawal, refund };
+    }
+
+    type Refund = Awaited<ReturnType<typeof getRefund>>;
+
+    async function signed(refund: Refund, outcome: 'SUCCEEDED' | 'FAILED' | 'UNKNOWN', occurredAt?: Date) {
+      if (!refund.providerRefundRef || !refund.currentOperationId) throw new Error('Expected persisted refund initiation evidence');
+      return provider.createSignedRefundEvent({
+        providerRefundRef: refund.providerRefundRef, operationId: refund.currentOperationId,
+        amount: refund.amount.toFixed(2),
+        currency: refund.currency, outcome, occurredAt: occurredAt ?? await clock(),
+      });
+    }
+
+    const callback = (event: { payload: string; signature: string }) => http().post(callbackRoute).send(event);
+
+    const sign = (payload: string) => ({
+      payload, signature: createHmac('sha256', secret).update(payload, 'utf8').digest('hex'),
+    });
+
+    const retry = (f: Captured, refund: Refund) => onlineRefunds.initiateOrRetryRefund(f.event.id, refund.id, f.admin.account.id);
+    const retryPath = (eventId: string, refundId: string) => `/events/${eventId}/refunds/${refundId}/retry-online`;
+    const simulationPath = (refundId: string) => `/payments/simulation/refunds/${refundId}/outcome`;
+
+    it('T30 approves and automatically initiates one refund, then atomically settles a signed success', async () => {
+      const f = await captured();
+      const membership = await addActiveMembership(f.club.id, f.student.student.id);
+      const withdrawal = await requested(f);
+      const invitation = await prisma.eventInvitation.create({ data: {
+        eventId: f.event.id, registrationId: f.registration.id, generation: 1, revision: 1,
+        kind: 'QR', tokenDigest: randomUUID(),
+      } });
+      const before = await participation(f);
+      expect(before).toMatchObject({
+        status: 'CONFIRMED', paymentStatus: 'PAID', refunds: [],
+        withdrawalRequests: [{ id: withdrawal.id, status: 'REQUESTED' }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+
+      await Promise.all([approve(f, withdrawal.id), approve(f, withdrawal.id)]);
+      const refund = await getRefund(f);
+      await Promise.all([retry(f, refund), approve(f, withdrawal.id)]);
+      const retainingSeat = await participation(f);
+      expect(retainingSeat).toMatchObject({
+        status: 'CONFIRMED', paymentStatus: 'PAID', generation: 1,
+        withdrawalRequests: [{ id: withdrawal.id, status: 'APPROVED', decidedById: f.admin.account.id }],
+        refunds: [{ id: refund.id, generation: 1, status: 'PROCESSING', reason: 'VOLUNTARY',
+          withdrawalRequestId: withdrawal.id, paymentId: f.payment.paymentId,
+          amount: before.payments[0].amount, currency: before.payments[0].currency,
+          providerRefundRef: expect.any(String), completedAt: null }],
+      });
+      expect(retainingSeat.payments).toEqual(before.payments);
+      expect(retainingSeat.history).toEqual(before.history);
+      expect(retainingSeat.invitations).toEqual([invitation]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      expect(await ledger(f, 'REFUND_INITIATED')).toEqual([expect.objectContaining({
+        paymentAttemptId: f.payment.attemptId, status: 'APPLIED', providerEventId: expect.stringMatching(/^internal-refund-initiation:/),
+      })]);
+
+      const success = await signed(refund, 'SUCCEEDED');
+      const another = await signed(refund, 'SUCCEEDED');
+      await Promise.all([callback(success).expect(200), callback(success).expect(200), callback(another).expect(200)]);
+      const settled = await participation(f);
+      const completedAt = settled.refunds[0].completedAt;
+      expect(completedAt).toBeInstanceOf(Date);
+      expect(settled).toMatchObject({
+        generation: 1, status: 'CANCELLED', paymentStatus: 'REFUNDED', endReason: 'VOLUNTARY_WITHDRAWAL',
+        cancelledAt: completedAt,
+        refunds: [{ id: refund.id, status: 'COMPLETED', completedAt, completedById: null,
+          providerRefundRef: refund.providerRefundRef, idempotencyKey: refund.idempotencyKey }],
+        withdrawalRequests: [{ id: withdrawal.id, status: 'COMPLETED', completedAt }],
+        payments: [{ id: f.payment.paymentId, status: 'REFUNDED',
+          confirmedAt: before.payments[0].confirmedAt, confirmedByAccountId: before.payments[0].confirmedByAccountId,
+          providerPaymentId: before.payments[0].providerPaymentId,
+          attempts: [{ id: f.payment.attemptId, status: 'REFUNDED', refundReference: refund.providerRefundRef }] }],
+        invitations: [{ id: invitation.id, revokedAt: completedAt }],
+      });
+      expect(settled.history).toEqual(expect.arrayContaining(before.history));
+      expect(settled.history.filter(row => row.kind === 'CANCELLED')).toEqual([
+        expect.objectContaining({ generation: 1, actorId: null, reason: 'VOLUNTARY_WITHDRAWAL' }),
+      ]);
+      const evidence = await ledger(f, 'REFUND_SUCCEEDED');
+      expect(evidence.map(event => event.status).sort()).toEqual(['APPLIED', 'IGNORED']);
+      expect(await ledger(f, 'SUCCEEDED')).toHaveLength(1);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+      expect(await prisma.membership.findUniqueOrThrow({ where: { id: membership.id } })).toEqual(membership);
+      expect(await prisma.membership.count({ where: { studentId: f.student.student.id } })).toBe(1);
+    });
+
+    it('T30 failure and unknown retain the seat, and a retry preserves reference and ignores old outcomes', async () => {
+      const f = await captured();
+      const { refund, withdrawal } = await processing(f);
+      const before = await participation(f);
+      const unknown = await signed(refund, 'UNKNOWN');
+      for (const event of [unknown, unknown, await signed(refund, 'UNKNOWN')]) await callback(event).expect(200);
+      expect(await participation(f)).toEqual({
+        ...before,
+        refunds: [{ ...before.refunds[0], updatedAt: expect.any(Date), lastErrorSafe: expect.any(String) }],
+      });
+      await retry(f, refund);
+      expect(await ledger(f, 'REFUND_INITIATED')).toHaveLength(1);
+
+      const failure = await signed(refund, 'FAILED');
+      await callback(failure).expect(200);
+      await callback(failure).expect(200);
+      const failed = await participation(f);
+      expect(failed).toMatchObject({
+        status: 'CONFIRMED', paymentStatus: 'PAID',
+        refunds: [{ status: 'FAILED', completedAt: null, completedById: null }],
+        withdrawalRequests: [{ id: withdrawal.id, status: 'APPROVED', completedAt: null }],
+      });
+      expect(failed.payments).toEqual(before.payments);
+      expect(failed.history).toEqual(before.history);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      const first = (await ledger(f, 'REFUND_INITIATED'))[0];
+      const oldFailure = await signed(refund, 'FAILED', first.providerOccurredAt);
+      const oldUnknown = await signed(refund, 'UNKNOWN', first.providerOccurredAt);
+      const oldSuccess = await signed(refund, 'SUCCEEDED', first.providerOccurredAt);
+      const auth = await authorization(f.admin.account.id);
+      await Promise.all([
+        http().post(retryPath(f.event.id, refund.id)).set('Authorization', auth).send({}).expect(201),
+        retry(f, refund),
+      ]);
+      const current = await getRefund(f);
+      expect(current).toMatchObject({
+        id: refund.id, idempotencyKey: refund.idempotencyKey, providerRefundRef: refund.providerRefundRef, status: 'PROCESSING',
+        currentOperationId: expect.any(String),
+      });
+      expect(current.currentOperationId).not.toBe(refund.currentOperationId);
+      expect((await ledger(f, 'REFUND_INITIATED')).map(row => row.providerEventId)).toEqual([
+        refund.currentOperationId, current.currentOperationId,
+      ]);
+      for (const event of [oldFailure, oldUnknown]) {
+        expect((await callback(event).expect(200)).body.eventStatus).toBe('IGNORED');
+        expect((await getRefund(f)).status).toBe('PROCESSING');
+      }
+      await callback(oldSuccess).expect(200);
+      const completed = await participation(f);
+      expect(completed).toMatchObject({ paymentStatus: 'REFUNDED', status: 'CANCELLED', refunds: [{ status: 'COMPLETED' }] });
+      await callback(await signed(refund, 'FAILED')).expect(200);
+      await callback(await signed(refund, 'UNKNOWN')).expect(200);
+      expect(await participation(f)).toEqual(completed);
+    });
+
+    it('T30 callback validates chronology, amount and shared ledger identity against an initiated refund', async () => {
+      const f = await captured();
+      const { refund } = await processing(f);
+      const before = await participation(f);
+      const valid = await signed(refund, 'UNKNOWN');
+      const payload = JSON.parse(valid.payload);
+      const check = async (changes: Record<string, unknown>, status: number) => {
+        await callback(sign(JSON.stringify({ ...payload, ...changes }))).expect(status);
+      };
+      await check({ amount: '0.01' }, 409);
+      await check({ occurredAt: new Date((await clock()).getTime() + DAY_MS).toISOString() }, 400);
+      await check({ occurredAt: new Date(refund.requestedAt.getTime() - 1000).toISOString() }, 400);
+      const initiation = (await ledger(f, 'REFUND_INITIATED'))[0];
+      await check({ occurredAt: new Date(initiation.providerOccurredAt.getTime() - 1).toISOString() }, 400);
+      await check({ providerEventId: f.captureEvent.providerEventId }, 409);
+      await check({ operationId: undefined }, 400);
+      await check({ operationId: `internal-refund-initiation:${randomUUID()}` }, 409);
+      const unrelated = await processing(await captured());
+      await check({ operationId: unrelated.refund.currentOperationId }, 409);
+      expect(await participation(f)).toEqual(before);
+      expect(await ledger(f, 'REFUND_UNKNOWN')).toHaveLength(0);
+      await callback(valid).expect(200);
+      await callback(valid).expect(200);
+      await check({ outcome: 'SUCCEEDED' }, 409);
+      expect(await ledger(f, 'REFUND_UNKNOWN')).toHaveLength(1);
+      expect(await participation(f)).toEqual({
+        ...before,
+        refunds: [{ ...before.refunds[0], updatedAt: expect.any(Date), lastErrorSafe: expect.any(String) }],
+      });
+    });
+
+    it.each(['registration deadline', 'event start'])('T32 settles initiated refunds after %s', async boundary => {
+      const f = await captured();
+      const { refund } = await processing(f);
+      const elapsed = new Date((await clock()).getTime() - 1000);
+      await moveEventPaymentDeadline(f.event.id, elapsed);
+      if (boundary === 'event start') {
+        await prisma.event.update({ where: { id: f.event.id }, data: { startsAt: elapsed } });
+      }
+      const outstanding = await getRefund(f);
+      expect(outstanding).toMatchObject({ status: 'PROCESSING', completedAt: null });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      await callback(await signed(refund, 'SUCCEEDED')).expect(200);
+      const after = await participation(f);
+      expect(after).toMatchObject({ status: 'CANCELLED', paymentStatus: 'REFUNDED', refunds: [{ status: 'COMPLETED' }] });
+      await retry(f, refund);
+      expect(await participation(f)).toEqual(after);
+      expect(await ledger(f, 'REFUND_INITIATED')).toHaveLength(1);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it.each(['before cutoff', 'at cutoff', 'after deadline', 'after event start'] as const)(
+      'T32 recovers a timely approval after failed initiation %s', async timing => {
+      const f = await captured();
+      const withdrawal = await requested(f);
+      const payment = await prisma.payment.findUniqueOrThrow({ where: { id: f.payment.paymentId } });
+      await prisma.payment.update({ where: { id: payment.id }, data: { providerPaymentId: `invalid-${randomUUID()}` } });
+      await approve(f, withdrawal.id);
+      const obligation = await getRefund(f);
+      expect(obligation).toMatchObject({ status: 'REQUIRED', providerRefundRef: null, completedAt: null });
+      expect(await participation(f)).toMatchObject({
+        status: 'CONFIRMED', paymentStatus: 'PAID', withdrawalRequests: [{ status: 'APPROVED' }],
+      });
+      expect(await ledger(f, 'REFUND_INITIATED')).toHaveLength(0);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      await prisma.payment.update({ where: { id: payment.id }, data: { providerPaymentId: payment.providerPaymentId } });
+      const elapsed = new Date((await clock()).getTime() - 1000);
+      if (timing === 'after deadline' || timing === 'after event start') {
+        await moveEventPaymentDeadline(f.event.id, elapsed);
+      }
+      if (timing === 'after event start') {
+        await prisma.event.update({ where: { id: f.event.id }, data: { startsAt: elapsed } });
+      }
+      const beforeRetry = await participation(f);
+      const unrelated = await createStudent();
+      await expect(onlineRefunds.initiateOrRetryRefund(f.event.id, obligation.id, unrelated.account.id))
+        .rejects.toBeInstanceOf(ForbiddenException);
+      expect(await participation(f)).toEqual(beforeRetry);
+      const exactCutoff = await clock();
+      if (timing === 'at cutoff') {
+        await prisma.eventWithdrawalRequest.update({ where: { id: withdrawal.id }, data: { deadlineAt: exactCutoff } });
+      }
+      const time = timing === 'at cutoff'
+        ? jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(exactCutoff)
+        : undefined;
+      try {
+        await retry(f, obligation);
+      } finally {
+        time?.mockRestore();
+      }
+      const active = await getRefund(f);
+      expect(active).toMatchObject({ id: obligation.id, status: 'PROCESSING', currentOperationId: expect.any(String) });
+      expect(await ledger(f, 'REFUND_INITIATED')).toEqual([expect.objectContaining({ providerEventId: active.currentOperationId })]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      const outcome = await signed(active, 'SUCCEEDED');
+      await callback(outcome).expect(200);
+      await callback(outcome).expect(200);
+      expect(await participation(f)).toMatchObject({
+        generation: 1, status: 'CANCELLED', paymentStatus: 'REFUNDED',
+        refunds: [{ id: obligation.id, status: 'COMPLETED' }],
+      });
+      expect(await ledger(f, 'REFUND_SUCCEEDED')).toEqual([expect.objectContaining({ status: 'APPLIED' })]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('T32 permits retry after cutoff for an earlier initiated and definitively failed refund', async () => {
+      const f = await captured();
+      const { refund } = await processing(f);
+      await callback(await signed(refund, 'FAILED')).expect(200);
+      await moveEventPaymentDeadline(f.event.id, new Date((await clock()).getTime() - 1000));
+      await retry(f, refund);
+      expect(await ledger(f, 'REFUND_INITIATED')).toHaveLength(2);
+      expect(await getRefund(f)).toMatchObject({ status: 'PROCESSING', providerRefundRef: refund.providerRefundRef });
+      const current = await getRefund(f);
+      await callback(await signed(current, 'SUCCEEDED')).expect(200);
+      expect(await participation(f)).toMatchObject({ status: 'CANCELLED', paymentStatus: 'REFUNDED', refunds: [{ status: 'COMPLETED' }] });
+    });
+
+    async function appoint(f: Captured, administrator = false) {
+      await addActiveMembership(f.club.id, f.student.student.id);
+      const appointment = await prisma.boardAppointment.create({ data: {
+        clubId: f.club.id, studentId: f.student.student.id, position: 'Board Member',
+        startDate: new Date(Date.now() - DAY_MS), endDate: new Date(Date.now() + 90 * DAY_MS),
+      } });
+      if (administrator) {
+        await adminService.assignAdmin(f.club.id, { boardAppointmentId: appointment.id, position: 'SECOND_ADMIN' }, f.admin.deanship.id);
+      }
+    }
+
+    it.each(['REQUESTED', 'PROCESSING', 'FAILED'] as const)(
+      'T30 organizer conversion and settlement preserve the organizer generation after %s',
+      async stage => {
+        const f = await captured();
+        const withdrawal = await requested(f);
+        let prior: Refund | undefined;
+        if (stage !== 'REQUESTED') {
+          await approve(f, withdrawal.id);
+          prior = await getRefund(f);
+          if (stage === 'FAILED') {
+            await callback(await signed(prior, 'FAILED')).expect(200);
+            prior = await getRefund(f);
+          }
+        }
+        await appoint(f);
+        await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
+        const converted = await participation(f);
+        const refund = await getRefund(f);
+        expect(converted).toMatchObject({
+          generation: 2, status: 'CONFIRMED', participationType: 'ORGANIZER', paymentStatus: 'NOT_REQUIRED',
+          withdrawalRequests: [{ id: withdrawal.id, status: 'SUPERSEDED' }],
+          refunds: [{ id: refund.id, generation: 1, paymentId: f.payment.paymentId, reason: 'ORGANIZER_CONVERSION',
+            status: stage === 'REQUESTED' ? 'REQUIRED' : stage }],
+        });
+        if (prior) expect(refund).toMatchObject({
+          id: prior.id, idempotencyKey: prior.idempotencyKey, amount: prior.amount, currency: prior.currency,
+          providerRefundRef: prior.providerRefundRef,
+        });
+        const replacement = await createStudent();
+        const occupying = await registrationService().register(f.event.id, replacement.account.id);
+        const { online, provider, callbacks } = eventOnlinePaymentServices();
+        const payment = await online.initiateOnlinePayment(replacement.account.id, occupying.id);
+        await callbacks.processSignedEvent(await createEventProviderCallback(provider, payment.attemptId, 'SUCCEEDED'));
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+        await retry(f, refund);
+        const current = await getRefund(f);
+        await callback(await signed(current, 'SUCCEEDED')).expect(200);
+        expect(await participation(f)).toEqual({
+          ...converted,
+          payments: [expect.objectContaining({ id: f.payment.paymentId, status: 'REFUNDED' })],
+          refunds: [expect.objectContaining({ id: refund.id, generation: 1, status: 'COMPLETED' })],
+        });
+        await retry(f, current);
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+        expect((await getRefund(f)).status).toBe('COMPLETED');
+      },
+    );
+
+    it.each(['LATE_CAPTURE', 'CAPACITY'] as const)('T30 settles a %s obligation from a verified late capture', async reason => {
+      const isCapacity = reason === 'CAPACITY';
+      const f = await registrationFixture({ capacity: 1, memberFee: '0.00' });
+      const student = await createStudent();
+      const registration = await registrationService().register(f.event.id, student.account.id);
+      const { online, provider, callbacks } = eventOnlinePaymentServices();
+      const payment = await online.initiateOnlinePayment(student.account.id, registration.id);
+      if (isCapacity) {
+        const free = await createStudent();
+        await addActiveMembership(f.club.id, free.student.id);
+        await registrationService().register(f.event.id, free.account.id);
+      } else {
+        const deadline = new Date((await clock()).getTime() - 31 * 60_000);
+        await moveEventPaymentDeadline(f.event.id, deadline);
+        await prisma.paymentAttempt.update({ where: { id: payment.attemptId }, data: {
+          initiatedAt: new Date(deadline.getTime() - 60_000), nominalDeadlineAt: deadline,
+          processingGraceEndsAt: new Date(deadline.getTime() + 30 * 60_000),
+        } });
+        expect(await eventPaymentExpirationService().expireRegistration(registration.id)).toBe(true);
+      }
+      await callbacks.processSignedEvent(await createEventProviderCallback(provider, payment.attemptId, 'SUCCEEDED'));
+      const obligation = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: payment.paymentId } });
+      const original = await prisma.payment.findUniqueOrThrow({ where: { id: payment.paymentId } });
+      expect(obligation).toMatchObject({ reason, status: 'REQUIRED', generation: 1, registrationId: registration.id });
+      expect(original).toMatchObject({ confirmedAt: null, status: 'REFUND_REQUIRED' });
+      const attempts = () => prisma.paymentAttempt.findUniqueOrThrow({ where: { id: payment.attemptId } });
+      expect(await attempts()).toMatchObject({ status: 'LATE_SUCCESS_REFUND_REQUIRED' });
+      await onlineRefunds.initiateOrRetryRefund(f.event.id, obligation.id, f.admin.account.id);
+      const initiated = await prisma.eventRefund.findUniqueOrThrow({ where: { id: obligation.id } });
+      await callback(await signed(initiated, 'SUCCEEDED')).expect(200);
+      expect(await attempts()).toMatchObject({ status: 'REFUNDED', refundReference: initiated.providerRefundRef });
+      expect(await prisma.payment.findUniqueOrThrow({ where: { id: original.id } })).toMatchObject({
+        status: 'REFUNDED', confirmedAt: null,
+      });
+      expect(await prisma.eventRegistration.findUniqueOrThrow({ where: { id: registration.id } })).toMatchObject({
+        generation: 1, status: isCapacity ? 'CANCELLED' : 'EXPIRED', paymentStatus: 'REFUNDED',
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(isCapacity ? 1 : 0);
+    });
+
+    it('T30 HTTP retry is idempotent after verified completion', async () => {
+      const f = await captured();
+      const { refund } = await processing(f);
+      const admin = await authorization(f.admin.account.id);
+      await callback(await signed(refund, 'SUCCEEDED')).expect(200);
+      const completed = await participation(f);
+      await http().post(retryPath(f.event.id, refund.id)).set('Authorization', admin).send({}).expect(201);
+      expect(await participation(f)).toEqual(completed);
+      expect(await ledger(f, 'REFUND_INITIATED')).toHaveLength(1);
+    });
+
+    it('T30 Deanship simulation applies all three outcomes through signed callbacks', async () => {
+      const f = await captured();
+      const { refund } = await processing(f);
+      const staff = await authorization(f.admin.deanship.id, 'DEANSHIP');
+      const path = simulationPath(refund.id);
+      await http().post(path).set('Authorization', staff).send({ outcome: 'UNKNOWN' }).expect(201);
+      expect(await ledger(f, 'REFUND_UNKNOWN')).toEqual([expect.objectContaining({ status: 'APPLIED' })]);
+      await http().post(path).set('Authorization', staff).send({ outcome: 'FAILED' }).expect(201);
+      expect(await ledger(f, 'REFUND_FAILED')).toEqual([expect.objectContaining({ status: 'APPLIED' })]);
+      await http().post(path).set('Authorization', staff).send({ outcome: 'SUCCEEDED' }).expect(409);
+      await retry(f, refund);
+      await http().post(path).set('Authorization', staff).send({ outcome: 'SUCCEEDED' }).expect(201);
+      expect(await ledger(f, 'REFUND_SUCCEEDED')).toEqual([expect.objectContaining({ status: 'APPLIED' })]);
+      expect(await participation(f)).toMatchObject({ status: 'CANCELLED', paymentStatus: 'REFUNDED' });
+      await http().post(path).set('Authorization', staff).send({ outcome: 'SUCCEEDED' }).expect(409);
+    });
+
+    it('T30 racing a failure, retry and duplicate success cannot reopen repayment', async () => {
+      const f = await captured();
+      const { refund } = await processing(f);
+      const failure = await signed(refund, 'FAILED');
+      const success = await signed(refund, 'SUCCEEDED');
+      await Promise.all([
+        callback(failure).expect(200), callback(success).expect(200),
+        callback(success).expect(200), retry(f, refund),
+      ]);
+      expect(await participation(f)).toMatchObject({
+        status: 'CANCELLED', generation: 1, paymentStatus: 'REFUNDED',
+        refunds: [{ id: refund.id, status: 'COMPLETED' }],
+        payments: [{ status: 'REFUNDED', attempts: [{ status: 'REFUNDED' }] }],
+      });
+      expect(await ledger(f, 'REFUND_SUCCEEDED')).toEqual([expect.objectContaining({ status: 'APPLIED' })]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('T30 replays the same verified repayment once a reconciliation blocker is corrected', async () => {
+      const f = await captured();
+      const { refund, withdrawal } = await processing(f);
+      await prisma.eventWithdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: 'SUPERSEDED' } });
+      const success = await signed(refund, 'SUCCEEDED');
+      const blocked = await callback(success).expect(200);
+      expect(blocked.body).toMatchObject({ eventStatus: 'RECONCILIATION_REQUIRED', refundStatus: 'PROCESSING' });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      const [original] = await ledger(f, 'REFUND_SUCCEEDED');
+      expect(original.status).toBe('RECONCILIATION_REQUIRED');
+      const pending = await callback(success).expect(200);
+      expect(pending.body.eventStatus).toBe('RECONCILIATION_REQUIRED');
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      const altered = sign(JSON.stringify({ ...JSON.parse(success.payload), failureCode: 'ALTERED' }));
+      await callback(altered).expect(409);
+      await prisma.eventWithdrawalRequest.update({ where: { id: withdrawal.id }, data: { status: 'APPROVED' } });
+      await Promise.all([callback(success).expect(200), callback(success).expect(200)]);
+      expect(await participation(f)).toMatchObject({
+        status: 'CANCELLED', paymentStatus: 'REFUNDED', refunds: [{ id: refund.id, status: 'COMPLETED' }],
+      });
+      expect(await ledger(f, 'REFUND_SUCCEEDED')).toEqual([expect.objectContaining({
+        id: original.id, receivedAt: original.receivedAt, status: 'APPLIED',
+      })]);
+      const settled = await participation(f);
+      expect(settled.history.filter(row => row.kind === 'CANCELLED')).toHaveLength(1);
+      await callback(success).expect(200);
+      expect(await participation(f)).toEqual(settled);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('T30 an old failure or unknown with the retry timestamp cannot affect the new operation', async () => {
+      const f = await captured();
+      const { refund } = await processing(f);
+      const failure = await signed(refund, 'FAILED');
+      await callback(failure).expect(200);
+      await retry(f, refund);
+      const initiations = await ledger(f, 'REFUND_INITIATED');
+      expect(initiations).toHaveLength(2);
+      const occurredAt = initiations[1].providerOccurredAt;
+      // Model the provider and application recording events in the same millisecond.
+      // The old delivery still uses the same logical reference across both operations.
+      const current = await getRefund(f);
+      expect(current.currentOperationId).not.toBe(refund.currentOperationId);
+      for (const outcome of ['FAILED', 'UNKNOWN'] as const) {
+        const oldDelivery = await signed(refund, outcome, occurredAt);
+        const result = await callback(oldDelivery).expect(200);
+        expect(result.body).toMatchObject({ eventStatus: 'IGNORED', refundStatus: 'PROCESSING' });
+      }
+      expect(await getRefund(f)).toMatchObject({ status: 'PROCESSING', completedAt: null });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it('T30 organizer conversion racing success retains organizer participation and one settlement', async () => {
+      const f = await captured();
+      const { refund } = await processing(f);
+      await appoint(f);
+      const success = await signed(refund, 'SUCCEEDED');
+      await Promise.all([
+        eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id),
+        callback(success).expect(200),
+      ]);
+      const after = await participation(f);
+      expect(after).toMatchObject({
+        status: 'CONFIRMED', participationType: 'ORGANIZER', paymentStatus: 'NOT_REQUIRED', generation: 2,
+        refunds: [{ id: refund.id, status: 'COMPLETED', generation: 1 }],
+        payments: [{ id: f.payment.paymentId, status: 'REFUNDED' }],
+      });
+      expect(await ledger(f, 'REFUND_SUCCEEDED')).toEqual([expect.objectContaining({ status: 'APPLIED' })]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('T30 rejects cash obligations on both online refund entry points and keeps reclassified cash settlement valid', async () => {
+      const f = await registrationFixture();
+      const attendee = await createPendingCashAttendee(f.event.id);
+      await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, attendee.payment.id);
+      const request = await withdrawals.requestWithdrawal(attendee.registration.id, attendee.student.account.id);
+      await withdrawals.decideWithdrawal(f.event.id, request.id, f.admin.account.id, 'APPROVE');
+      const refund = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: attendee.payment.id } });
+      const auth = await authorization(f.admin.account.id);
+      await http().post(retryPath(f.event.id, refund.id)).set('Authorization', auth).send({}).expect(409);
+      await http().post(simulationPath(refund.id)).set('Authorization', await authorization(f.admin.deanship.id, 'DEANSHIP'))
+        .send({ outcome: 'SUCCEEDED' }).expect(409);
+      expect(await prisma.eventRefund.findUniqueOrThrow({ where: { id: refund.id } })).toEqual(refund);
+      await addActiveMembership(f.club.id, attendee.student.student.id);
+      await prisma.boardAppointment.create({ data: {
+        clubId: f.club.id, studentId: attendee.student.student.id, position: 'Board Member',
+        startDate: new Date(Date.now() - DAY_MS), endDate: new Date(Date.now() + 90 * DAY_MS),
+      } });
+      await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
+      const registration = () => prisma.eventRegistration.findUniqueOrThrow({ where: { id: attendee.registration.id } });
+      const organizer = await registration();
+      expect(organizer).toMatchObject({ generation: 2, status: 'CONFIRMED', participationType: 'ORGANIZER' });
+      await http().post(`/events/${f.event.id}/refunds/${refund.id}/confirm-cash`).set('Authorization', auth)
+        .send({ confirmed: true }).expect(201);
+      expect(await registration()).toEqual(organizer);
+      expect(await prisma.eventRefund.findUniqueOrThrow({ where: { id: refund.id } })).toMatchObject({
+        reason: 'ORGANIZER_CONVERSION', status: 'COMPLETED', completedById: f.admin.account.id,
+        idempotencyKey: refund.idempotencyKey, generation: 1,
+      });
+    });
+
+    it('T30 callback rejects invalid envelopes and cross-protocol submissions before any refund lookup', async () => {
+      const f = await captured();
+      const before = await participation(f);
+      const valid = provider.createSignedRefundEvent({
+        providerRefundRef: `unrecognized-${randomUUID()}`, operationId: `internal-refund-initiation:${randomUUID()}`, amount: '20.00',
+        currency: 'ILS', outcome: 'SUCCEEDED', occurredAt: await clock(),
+      });
+      const payload = JSON.parse(valid.payload);
+      expect(provider.verifyRefundEvent(valid)).toMatchObject({
+        providerRefundRef: payload.providerRefundRef, outcome: 'SUCCEEDED', amount: '20.00', currency: 'ILS',
+      });
+      await callback(valid).expect(404);
+      await callback({ ...valid, signature: '0'.repeat(64) }).expect(401);
+      await callback({ ...valid, payload: JSON.stringify({ ...payload, amount: '0.01' }) }).expect(401);
+      await callback(sign('{')).expect(400);
+      for (const changes of [
+        { eventType: 'PAYMENT' }, { eventType: undefined }, { outcome: 'PENDING' },
+        { currency: 'USD' }, { occurredAt: 'not-a-timestamp' },
+        { providerEventId: 'internal-refund-initiation:reserved' },
+      ]) {
+        await callback(sign(JSON.stringify({ ...payload, ...changes }))).expect(400);
+      }
+      await callback(sign(JSON.stringify(f.captureEvent))).expect(400);
+      await http().post('/payments/provider-events/simulated').send(valid).expect(400);
+      expect(await participation(f)).toEqual(before);
+      expect(await ledger(f, 'SUCCEEDED')).toHaveLength(1);
+    });
+
+    it('T30 retry and simulation reject unauthorized HTTP requests without relying on refund initiation', async () => {
+      const f = await captured();
+      const withdrawal = await requested(f);
+      const previous = process.env.ENABLE_PAYMENT_SIMULATION;
+      try {
+        config.set('ENABLE_PAYMENT_SIMULATION', 'false');
+        await approve(f, withdrawal.id);
+      } finally {
+        config.set('ENABLE_PAYMENT_SIMULATION', 'true');
+        if (previous === undefined) delete process.env.ENABLE_PAYMENT_SIMULATION;
+        else process.env.ENABLE_PAYMENT_SIMULATION = previous;
+      }
+      const refund = await getRefund(f);
+      expect(refund.status).toBe('REQUIRED');
+      const unrelated = await registrationFixture();
+      const collaborator = await createClub();
+      const collaboratorAdmin = await createAdmin(collaborator.id);
+      await prisma.eventClub.create({ data: {
+        eventId: f.event.id, clubId: collaborator.id, status: 'ACCEPTED', invitedByAccountId: f.admin.account.id,
+        respondedByAccountId: collaboratorAdmin.account.id, respondedAt: await clock(), acceptedRevision: 1,
+      } });
+      const revoked = await createAdmin(f.club.id, 'SECOND_ADMIN');
+      const revokedToken = await authorization(revoked.account.id);
+      await prisma.account.update({ where: { id: revoked.account.id }, data: { status: 'DISABLED' } });
+      const path = retryPath(f.event.id, refund.id);
+      const simulation = simulationPath(refund.id);
+      await http().post(path).set('Authorization', revokedToken).send({}).expect(401);
+      await prisma.account.update({ where: { id: revoked.account.id }, data: { status: 'ACTIVE' } });
+      await prisma.clubAdminAssignment.update({ where: { id: revoked.assignment.id }, data: {
+        revokedAt: await clock(), revokedById: f.admin.deanship.id,
+      } });
+      await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
+      const snapshot = await participation(f);
+      const staff = await authorization(f.admin.deanship.id, 'DEANSHIP');
+      const primary = await authorization(f.admin.account.id);
+      const otherPrimary = await authorization(unrelated.admin.account.id);
+      const supervisor = await authorization(f.reviewer.account.id, 'SUPERVISOR');
+      for (const route of [path, simulation]) {
+        await http().post(route).send({}).expect(401);
+        await http().post(route).set('Authorization', 'Bearer invalid').send({}).expect(401);
+      }
+      for (const token of [staff, supervisor, revokedToken, otherPrimary, await authorization(collaboratorAdmin.account.id)]) {
+        await http().post(path).set('Authorization', token).send({}).expect(403);
+      }
+      await http().post(retryPath(unrelated.event.id, refund.id)).set('Authorization', otherPrimary).send({}).expect(404);
+      await http().post(retryPath(f.event.id, 'bad')).set('Authorization', primary).send({}).expect(400);
+      for (const body of [{ amount: '0.01' }, { currency: 'USD' }, { paymentId: randomUUID() }, { providerRefundRef: 'extra' }]) {
+        await http().post(path).set('Authorization', primary).send(body).expect(400);
+      }
+      for (const token of [primary, supervisor, await authorization(f.student.account.id)]) {
+        await http().post(simulation).set('Authorization', token).send({ outcome: 'SUCCEEDED' }).expect(403);
+      }
+      await prisma.account.update({ where: { id: f.admin.deanship.id }, data: { status: 'DISABLED' } });
+      await http().post(simulation).set('Authorization', staff).send({ outcome: 'SUCCEEDED' }).expect(401);
+      await prisma.account.update({ where: { id: f.admin.deanship.id }, data: { status: 'ACTIVE' } });
+      for (const body of [{}, { outcome: 'REFUNDED' }, { outcome: 'SUCCEEDED', amount: '0.01' }]) {
+        await http().post(simulation).set('Authorization', staff).send(body).expect(400);
+      }
+      await http().post(simulation).set('Authorization', staff).send({ outcome: 'SUCCEEDED' }).expect(409);
+      const callback = provider.createSignedRefundEvent({
+        providerRefundRef: randomUUID(), operationId: `internal-refund-initiation:${randomUUID()}`,
+        outcome: 'SUCCEEDED', amount: '20.00', currency: 'ILS', occurredAt: await clock(),
+      });
+      for (const [key, value, restored] of [
+        ['NODE_ENV', 'production', 'test'], ['ENABLE_PAYMENT_SIMULATION', 'false', 'true'],
+      ]) {
+        const original = process.env[key];
+        try {
+          config.set(key, value);
+          await http().post(simulation).set('Authorization', staff).send({ outcome: 'SUCCEEDED' }).expect(404);
+          await http().post(path).set('Authorization', primary).send({}).expect(404);
+          const result = await http().post(callbackRoute).send(callback).expect(404);
+          expect(result.body.message).toBe('Refund simulation is unavailable.');
+        } finally {
+          config.set(key, restored);
+          if (original === undefined) delete process.env[key];
+          else process.env[key] = original;
+        }
+      }
+      expect(await participation(f)).toEqual(snapshot);
+      await appoint(f, true);
+      await http().post(path).set('Authorization', await authorization(f.student.account.id)).send({}).expect(403);
+      expect(await ledger(f, 'REFUND_INITIATED')).toHaveLength(0);
+    });
+
+    it('T30 isolates two captured historical obligations and blocks re-registration until both settle', async () => {
+      const f = await registrationFixture();
+      const student = await createStudent();
+      const registration = await registrationService().register(f.event.id, student.account.id);
+      const { online, provider, callbacks } = eventOnlinePaymentServices();
+      const first = await online.initiateOnlinePayment(student.account.id, registration.id);
+      await callbacks.processSignedEvent(await createEventProviderCallback(provider, first.attemptId, 'FAILED'));
+      const second = await online.initiateOnlinePayment(student.account.id, registration.id);
+      await callbacks.processSignedEvent(await createEventProviderCallback(provider, second.attemptId, 'FAILED'));
+      await withdrawals.cancelRegistration(registration.id, student.account.id);
+      for (const payment of [first, second]) {
+        await callbacks.processSignedEvent(await createEventProviderCallback(provider, payment.attemptId, 'SUCCEEDED'));
+      }
+      const refundQuery = () => prisma.eventRefund.findMany({
+        where: { registrationId: registration.id }, orderBy: { paymentId: 'asc' },
+      });
+      const obligations = await refundQuery();
+      expect(obligations.map(row => row.paymentId).sort()).toEqual([first.paymentId, second.paymentId].sort());
+      const registrationQuery = () => prisma.eventRegistration.findUniqueOrThrow({ where: { id: registration.id } });
+      await expect(registrationService().register(f.event.id, student.account.id)).rejects.toBeInstanceOf(ConflictException);
+      const before = await registrationQuery();
+      expect(before).toMatchObject({ status: 'CANCELLED', generation: 1 });
+      for (const [index, refund] of obligations.entries()) {
+        await onlineRefunds.initiateOrRetryRefund(f.event.id, refund.id, f.admin.account.id);
+        const initiated = await prisma.eventRefund.findUniqueOrThrow({ where: { id: refund.id } });
+        await callback(await signed(initiated, 'SUCCEEDED')).expect(200);
+        expect((await refundQuery()).map(row => row.status)).toEqual(index === 0 ? ['COMPLETED', 'REQUIRED'] : ['COMPLETED', 'COMPLETED']);
+        if (index === 0) {
+          expect(await registrationQuery()).toEqual(before);
+          await expect(registrationService().register(f.event.id, student.account.id)).rejects.toBeInstanceOf(ConflictException);
+        }
+      }
+      expect(await registrationQuery()).toMatchObject({ status: 'CANCELLED', generation: 1, paymentStatus: 'REFUNDED' });
+      expect(await registrationService().register(f.event.id, student.account.id)).toMatchObject({
+        id: registration.id, generation: 2, status: 'PENDING_PAYMENT',
+      });
+      const newer = await registrationQuery();
+      const old = await prisma.eventRefund.findUniqueOrThrow({ where: { id: obligations[0].id } });
+      await callback(await signed(old, 'SUCCEEDED')).expect(200);
+      expect(await registrationQuery()).toEqual(newer);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it.each(['registration deadline', 'event start'] as const)(
+      'rejects ordinary cancellation at exact %s equality',
+      async boundary => {
+        const f = await registrationFixture({ isFree: true });
+        const student = await createStudent();
+        const registration = await registrationService().register(f.event.id, student.account.id);
+        const record = () => prisma.eventRegistration.findUniqueOrThrow({
+          where: { id: registration.id }, include: { history: { orderBy: { id: 'asc' } } },
+        });
+        const before = await record();
+        const at = new Date((await clock()).getTime() + DAY_MS);
+        await prisma.event.update({ where: { id: f.event.id }, data: boundary === 'event start'
+          ? { startsAt: at } : { registrationDeadlineAt: at },
+        });
+        // Control only the time returned to the locked transaction.
+        const time = jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(at);
+        try {
+          await expect(withdrawals.cancelRegistration(registration.id, student.account.id)).rejects.toMatchObject({
+            response: expect.objectContaining({ code: 'REGISTRATION_DEADLINE_PASSED' }),
+          });
+        } finally {
+          time.mockRestore();
+        }
+        expect(await record()).toEqual(before);
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      },
+    );
+
+    it('rejects a withdrawal decision at exact cutoff equality', async () => {
+      const f = await captured();
+      const withdrawal = await requested(f);
+      const before = await participation(f);
+      const time = jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(withdrawal.deadlineAt);
+      try {
+        await expect(approve(f, withdrawal.id)).rejects.toBeInstanceOf(ConflictException);
+      } finally {
+        time.mockRestore();
+      }
+      expect(await participation(f)).toEqual({
+        ...before,
+        withdrawalRequests: [{ ...before.withdrawalRequests[0], status: 'EXPIRED', updatedAt: expect.any(Date) }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it('rejects cash refund collection at exact cutoff equality', async () => {
+      const f = await registrationFixture();
+      const { student, registration, payment } = await createPendingCashAttendee(f.event.id);
+      await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, payment.id);
+      const withdrawal = await withdrawals.requestWithdrawal(registration.id, student.account.id);
+      await withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, 'APPROVE');
+      const refund = () => prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: payment.id } });
+      const before = await refund();
+      const refundService = app.get(EventRefundsService);
+      const time = jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(withdrawal.deadlineAt);
+      try {
+        await expect(refundService.confirmCashRefund(f.event.id, before.id, f.admin.account.id))
+          .rejects.toBeInstanceOf(ConflictException);
+        const listing = await refundService.listRefunds(f.event.id, f.admin.account.id, { page: 1, limit: 1 });
+        expect(listing.refunds).toEqual([expect.objectContaining({ id: before.id, canConfirmCash: false })]);
+      } finally {
+        time.mockRestore();
+      }
+      expect(await refund()).toEqual({ ...before, status: 'EXPIRED', updatedAt: expect.any(Date) });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it('T32 denies new withdrawals and decisions after cutoff while preserving timely requests', async () => {
+      const existing = await captured();
+      const withdrawal = await requested(existing);
+      const newcomer = await captured();
+      const elapsed = new Date((await clock()).getTime() - 1000);
+      await moveEventPaymentDeadline(existing.event.id, elapsed);
+      await moveEventPaymentDeadline(newcomer.event.id, elapsed);
+      const before = await participation(existing);
+      const newBefore = await participation(newcomer);
+      await expect(approve(existing, withdrawal.id)).rejects.toBeInstanceOf(ConflictException);
+      await expect(requested(newcomer)).rejects.toBeInstanceOf(ConflictException);
+      expect(await participation(existing)).toEqual({
+        ...before,
+        withdrawalRequests: [{ ...before.withdrawalRequests[0], status: 'EXPIRED', updatedAt: expect.any(Date) }],
+      });
+      expect(await participation(newcomer)).toEqual(newBefore);
+    });
+
+    it('T32 denies recovery when the recorded approval was at its deadline', async () => {
+      const f = await captured();
+      const withdrawal = await requested(f);
+      const payment = await prisma.payment.findUniqueOrThrow({ where: { id: f.payment.paymentId } });
+      await prisma.payment.update({ where: { id: payment.id }, data: { providerPaymentId: `invalid-${randomUUID()}` } });
+      await approve(f, withdrawal.id);
+      await prisma.payment.update({ where: { id: payment.id }, data: { providerPaymentId: payment.providerPaymentId } });
+      const refund = await getRefund(f);
+      expect(refund).toMatchObject({ status: 'REQUIRED', currentOperationId: null });
+      await prisma.eventWithdrawalRequest.update({
+        where: { id: withdrawal.id }, data: { deadlineAt: refund.requestedAt, decidedAt: refund.requestedAt },
+      });
+      await moveEventPaymentDeadline(f.event.id, new Date((await clock()).getTime() - 1000));
+      const before = await participation(f);
+      await expect(retry(f, refund)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: 'REFUND_NOT_DUE' }),
+      });
+      expect(await participation(f)).toEqual(before);
+      expect(await ledger(f, 'REFUND_INITIATED')).toHaveLength(0);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it('T30 recovers a legacy processing refund from its single persisted operation', async () => {
+      const f = await captured();
+      const { refund } = await processing(f);
+      const event = await signed(refund, 'SUCCEEDED');
+      const legacyEnvelope = JSON.parse(event.payload);
+      delete legacyEnvelope.operationId;
+      await prisma.eventRefund.update({ where: { id: refund.id }, data: { currentOperationId: null } });
+      const before = await participation(f);
+      await callback(sign(JSON.stringify(legacyEnvelope))).expect(400);
+      await http().post(simulationPath(refund.id)).set('Authorization', await authorization(f.admin.deanship.id, 'DEANSHIP'))
+        .send({ outcome: 'SUCCEEDED' }).expect(409);
+      expect(await retry(f, refund)).toMatchObject({ status: 'PROCESSING', existingRefund: true });
+      const recovered = await participation(f);
+      expect(recovered).toEqual({
+        ...before,
+        refunds: [{ ...before.refunds[0], currentOperationId: refund.currentOperationId, updatedAt: expect.any(Date) }],
+      });
+      expect(await ledger(f, 'REFUND_INITIATED')).toHaveLength(1);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      await http().post(simulationPath(refund.id)).set('Authorization', await authorization(f.admin.deanship.id, 'DEANSHIP'))
+        .send({ outcome: 'SUCCEEDED' }).expect(201);
+      expect(await participation(f)).toMatchObject({
+        status: 'CANCELLED', paymentStatus: 'REFUNDED', refunds: [{ id: refund.id, status: 'COMPLETED' }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+  });
+
+  describe('Sprint 9E-D - recovery, expiration and cash receipts', () => {
+    let app: INestApplication;
+    let withdrawals: EventWithdrawalsService;
+    let refunds: EventRefundsService;
+    let expiration: EventWithdrawalExpirationService;
+    let onlineRefunds: EventOnlineRefundsService;
+    let config: ConfigService;
+    const now = async () => (await prisma.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`)[0].now;
+    const http = () => request(app.getHttpServer());
+
+    beforeAll(async () => {
+      const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      app = module.createNestApplication({ logger: false });
+      app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+      config = app.get(ConfigService);
+      const previous = process.env.ENABLE_PAYMENT_SIMULATION;
+      config.set('ENABLE_PAYMENT_SIMULATION', 'true');
+      if (previous === undefined) delete process.env.ENABLE_PAYMENT_SIMULATION;
+      else process.env.ENABLE_PAYMENT_SIMULATION = previous;
+      await app.init();
+      withdrawals = app.get(EventWithdrawalsService);
+      refunds = app.get(EventRefundsService);
+      expiration = app.get(EventWithdrawalExpirationService);
+      onlineRefunds = app.get(EventOnlineRefundsService);
+    });
+
+    afterAll(async () => { await app?.close(); });
+
+    const state = (id: string) => prisma.eventRegistration.findUniqueOrThrow({
+      where: { id },
+      include: {
+        history: { orderBy: { id: 'asc' } },
+        invitations: { orderBy: { id: 'asc' } },
+        payments: { orderBy: { id: 'asc' }, include: { attempts: { orderBy: { id: 'asc' } } } },
+        refunds: { orderBy: { id: 'asc' } },
+        withdrawalRequests: { orderBy: { id: 'asc' } },
+      },
+    });
+
+    async function auth(id: string, role = 'STUDENT') {
+      const token = await new JwtService().signAsync({ sub: id, role, purpose: 'access' }, {
+        secret: config.getOrThrow('JWT_ACCESS_SECRET'), expiresIn: '5m',
+      });
+      return `Bearer ${token}`;
+    }
+
+    async function cash(approve = true) {
+      const f = await registrationFixture({ capacity: 1 });
+      const attendee = await createPendingCashAttendee(f.event.id);
+      await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, attendee.payment.id);
+      const withdrawal = await withdrawals.requestWithdrawal(attendee.registration.id, attendee.student.account.id);
+      if (approve) await withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, 'APPROVE');
+      const invitation = await prisma.eventInvitation.create({ data: {
+        eventId: f.event.id, registrationId: attendee.registration.id, generation: 1,
+        revision: 1, kind: 'QR', tokenDigest: randomUUID(),
+      } });
+      return { ...f, ...attendee, withdrawal, invitation };
+    }
+
+    async function close(eventId: string) {
+      await moveEventPaymentDeadline(eventId, new Date((await now()).getTime() - 1000));
+    }
+
+    async function onlineApproval() {
+      const f = await registrationFixture({ capacity: 1 });
+      const student = await createStudent();
+      const registration = await registrationService().register(f.event.id, student.account.id);
+      const { online, provider, callbacks } = eventOnlinePaymentServices();
+      const payment = await online.initiateOnlinePayment(student.account.id, registration.id);
+      await callbacks.processSignedEvent(await createEventProviderCallback(provider, payment.attemptId, 'SUCCEEDED'));
+      const withdrawal = await withdrawals.requestWithdrawal(registration.id, student.account.id);
+      const original = await prisma.payment.findUniqueOrThrow({ where: { id: payment.paymentId } });
+      await prisma.payment.update({ where: { id: original.id }, data: { providerPaymentId: `invalid-${randomUUID()}` } });
+      await withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, 'APPROVE');
+      await prisma.payment.update({ where: { id: original.id }, data: { providerPaymentId: original.providerPaymentId } });
+      const refund = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: original.id } });
+      expect(refund).toMatchObject({ status: 'REQUIRED', providerRefundRef: null, currentOperationId: null });
+      return { ...f, student, registration, payment, withdrawal, refund };
+    }
+
+    async function prioritize(f: Awaited<ReturnType<typeof onlineApproval>>) {
+      // Put only this run's fixture ahead of accumulated rows in the global worker.
+      const [oldest] = await prisma.$queryRaw<{ at: Date }[]>`
+        SELECT coalesce(min("requestedAt"), clock_timestamp()) - interval '1 day' AS at FROM "EventRefund"
+      `;
+      await prisma.eventWithdrawalRequest.update({
+        where: { id: f.withdrawal.id }, data: { requestedAt: oldest.at, decidedAt: oldest.at },
+      });
+      await prisma.eventRefund.update({ where: { id: f.refund.id }, data: { requestedAt: oldest.at } });
+    }
+
+    it('T31 expires an uncollected cash obligation exactly at the earliest cutoff, once across workers', async () => {
+      const f = await cash();
+      const earlier = new Date((await now()).getTime() + DAY_MS);
+      await moveEventPaymentDeadline(f.event.id, earlier);
+      const before = await state(f.registration.id);
+      const time = jest.spyOn(eventClock, 'getEventTransactionTime')
+        .mockResolvedValue(new Date(earlier.getTime() - 1));
+      try {
+        expect(await expiration.expireEventWithdrawals(f.event.id)).toBe(0);
+        time.mockResolvedValue(earlier);
+        const counts = await Promise.all([
+          expiration.expireEventWithdrawals(f.event.id), expiration.expireEventWithdrawals(f.event.id),
+        ]);
+        expect(counts.sort()).toEqual([0, 1]);
+      } finally { time.mockRestore(); }
+      const after = await state(f.registration.id);
+      expect(after).toEqual({
+        ...before,
+        refunds: [{ ...before.refunds[0], status: 'EXPIRED', updatedAt: expect.any(Date) }],
+        withdrawalRequests: [{ ...before.withdrawalRequests[0], status: 'EXPIRED', updatedAt: expect.any(Date) }],
+      });
+      expect(after).toMatchObject({
+        status: 'CONFIRMED', generation: 1, paymentStatus: 'PAID',
+        refunds: [{ completedAt: null, completedById: null }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it.each(['withdrawal list', 'refund list', 'student detail', 'student multi-event list'] as const)(
+      'T31 lazily expires due withdrawals on %s',
+      async route => {
+        const f = await cash(route === 'refund list');
+        const second = await registrationFixture({ isFree: true });
+        const secondRegistration = await registrationService().register(second.event.id, f.student.account.id);
+        const earlier = await state(f.registration.id);
+        await close(f.event.id);
+        if (route === 'withdrawal list') {
+          const result = await withdrawals.listWithdrawals(f.event.id, f.admin.account.id, { page: 1, limit: 10 });
+          expect(result.withdrawals).toEqual([expect.objectContaining({ status: 'EXPIRED' })]);
+        } else if (route === 'refund list') {
+          const result = await refunds.listRefunds(f.event.id, f.admin.account.id, { page: 1, limit: 10, status: 'EXPIRED' });
+          expect(result.refunds).toEqual([expect.objectContaining({ status: 'EXPIRED', canConfirmCash: false })]);
+        } else if (route === 'student detail') {
+          const result = await http().get(`/event-registrations/${f.registration.id}`)
+            .set('Authorization', await auth(f.student.account.id)).expect(200);
+          expect(result.body).toMatchObject({ withdrawalSummary: { status: 'EXPIRED' }, canRequestWithdrawal: false });
+        } else {
+          const result = await http().get('/students/me/registrations')
+            .set('Authorization', await auth(f.student.account.id)).expect(200);
+          expect(result.body).toEqual(expect.arrayContaining([
+            expect.objectContaining({ id: f.registration.id, withdrawalSummary: expect.objectContaining({ status: 'EXPIRED' }) }),
+            expect.objectContaining({ id: secondRegistration.id, status: 'CONFIRMED' }),
+          ]));
+        }
+        const after = await state(f.registration.id);
+        expect(after).toMatchObject({ status: 'CONFIRMED', paymentStatus: 'PAID',
+          withdrawalRequests: [{ id: f.withdrawal.id, status: 'EXPIRED', completedAt: null }],
+        });
+        expect(after.payments).toEqual(earlier.payments);
+        expect(after.invitations).toEqual(earlier.invitations);
+        expect(after.history).toEqual(earlier.history);
+      },
+    );
+
+    it('T31 persists authorized late-decision expiration even when the decision is rejected', async () => {
+      const f = await cash(false);
+      await close(f.event.id);
+      await expect(withdrawals.decideWithdrawal(f.event.id, f.withdrawal.id, f.admin.account.id, 'APPROVE'))
+        .rejects.toBeInstanceOf(ConflictException);
+      expect(await state(f.registration.id)).toMatchObject({
+        status: 'CONFIRMED', paymentStatus: 'PAID', refunds: [],
+        withdrawalRequests: [{ id: f.withdrawal.id, status: 'EXPIRED' }],
+      });
+    });
+
+    it('T31 unauthorized decisions cannot mutate another event withdrawal', async () => {
+      const f = await cash(false);
+      const unrelated = await createStudent();
+      await close(f.event.id);
+      const before = await state(f.registration.id);
+      await http().patch(`/events/${f.event.id}/withdrawals/${f.withdrawal.id}/decision`)
+        .set('Authorization', await auth(unrelated.account.id)).send({ decision: 'APPROVE' }).expect(403);
+      expect(await state(f.registration.id)).toEqual(before);
+    });
+
+    it('T31 keeps material-change and historical-generation requests outside ordinary expiration', async () => {
+      for (const kind of ['MATERIAL_CHANGE', 'HISTORICAL'] as const) {
+        const f = await cash(false);
+        if (kind === 'MATERIAL_CHANGE') {
+          await prisma.eventWithdrawalRequest.update({ where: { id: f.withdrawal.id }, data: { kind } });
+        } else {
+          await prisma.eventRegistration.update({ where: { id: f.registration.id }, data: { generation: 2 } });
+        }
+        await close(f.event.id);
+        const before = await state(f.registration.id);
+        expect(await expiration.expireEventWithdrawals(f.event.id)).toBe(0);
+        expect(await state(f.registration.id)).toEqual(before);
+      }
+    });
+
+    it('T31 expires cash rather than recording repayment when expiration races late confirmation', async () => {
+      const f = await cash();
+      const before = await state(f.registration.id);
+      await close(f.event.id);
+      const [settle, worker] = await Promise.allSettled([
+        refunds.confirmCashRefund(f.event.id, before.refunds[0].id, f.admin.account.id),
+        expiration.expireEventWithdrawals(f.event.id),
+      ]);
+      expect(settle).toEqual({ status: 'rejected', reason: expect.any(ConflictException) });
+      expect(worker).toEqual({ status: 'fulfilled', value: 1 });
+      const after = await state(f.registration.id);
+      expect(after).toMatchObject({
+        status: 'CONFIRMED', paymentStatus: 'PAID',
+        refunds: [{ status: 'EXPIRED', completedAt: null }],
+        withdrawalRequests: [{ status: 'EXPIRED' }],
+      });
+      expect(after.payments).toEqual(before.payments);
+      expect(after.history).toEqual(before.history);
+    });
+
+    it('T31 organizer conversion racing expiration keeps one payable conversion refund', async () => {
+      const f = await cash();
+      const before = await state(f.registration.id);
+      await close(f.event.id);
+      await addActiveMembership(f.club.id, f.student.student.id);
+      await prisma.boardAppointment.create({ data: {
+        clubId: f.club.id, studentId: f.student.student.id, position: 'Board Member',
+        startDate: new Date(Date.now() - DAY_MS), endDate: new Date(Date.now() + 60 * DAY_MS),
+      } });
+      await Promise.all([
+        expiration.expireEventWithdrawals(f.event.id),
+        eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id),
+      ]);
+      const after = await state(f.registration.id);
+      expect(after).toMatchObject({
+        status: 'CONFIRMED', participationType: 'ORGANIZER', generation: 2, paymentStatus: 'NOT_REQUIRED',
+        refunds: [{ id: before.refunds[0].id, reason: 'ORGANIZER_CONVERSION', status: 'REQUIRED',
+          amount: before.refunds[0].amount, generation: 1, idempotencyKey: before.refunds[0].idempotencyKey }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('E-C07 recovers committed online approvals after cutoff and serializes recovery with a manual retry', async () => {
+      const recovered = await onlineApproval();
+      await prioritize(recovered);
+      await close(recovered.event.id);
+      expect(await expiration.expireEventWithdrawals(recovered.event.id)).toBe(0);
+      expect(await onlineRefunds.recoverApprovedRefunds(1)).toBe(1);
+      const racing = await onlineApproval();
+      await prioritize(racing);
+      await close(racing.event.id);
+      await Promise.all([
+        onlineRefunds.recoverApprovedRefunds(1), onlineRefunds.recoverApprovedRefunds(1),
+        onlineRefunds.initiateOrRetryRefund(racing.event.id, racing.refund.id, racing.admin.account.id),
+      ]);
+      for (const f of [recovered, racing]) {
+        const after = await state(f.registration.id);
+        expect(after).toMatchObject({
+          status: 'CONFIRMED', paymentStatus: 'PAID', payments: [{ status: 'CONFIRMED' }],
+          refunds: [{ id: f.refund.id, status: 'PROCESSING', completedAt: null, currentOperationId: expect.any(String) }],
+          withdrawalRequests: [{ status: 'APPROVED' }],
+        });
+        const events = await prisma.paymentProviderEvent.findMany({
+          where: { paymentAttemptId: f.payment.attemptId, outcome: { startsWith: 'REFUND_' } },
+        });
+        expect(events).toEqual([expect.objectContaining({
+          outcome: 'REFUND_INITIATED', providerEventId: after.refunds[0].currentOperationId,
+        })]);
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      }
+    });
+
+    it('E-C07 a revoked approver at the oldest batch position does not prevent a later eligible recovery', async () => {
+      const later = await onlineApproval();
+      await prioritize(later);
+      const blocked = await onlineApproval();
+      await prioritize(blocked);
+      await prisma.clubAdminAssignment.update({ where: { id: blocked.admin.assignment.id }, data: {
+        revokedAt: await now(), revokedById: blocked.admin.deanship.id,
+      } });
+      const before = await state(later.registration.id);
+      const blockedBefore = await state(blocked.registration.id);
+      const worker = new EventOnlineRefundsService(
+        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+      );
+      const findMany = prisma.eventRefund.findMany.bind(prisma.eventRefund);
+      const query = jest.spyOn(prisma.eventRefund, 'findMany').mockImplementation(args =>
+        findMany({ ...args, where: { AND: [args?.where ?? {}, { id: { in: [blocked.refund.id, later.refund.id] } }] } }),
+      );
+      try {
+        expect(await worker.recoverApprovedRefunds(1)).toBe(0);
+        expect(await state(blocked.registration.id)).toEqual(blockedBefore);
+        expect(await worker.recoverApprovedRefunds(1)).toBe(1);
+        const recovered = await state(later.registration.id);
+        expect(recovered).toEqual({
+          ...before,
+          refunds: [{ ...before.refunds[0], status: 'PROCESSING', updatedAt: expect.any(Date),
+            currentOperationId: expect.any(String), providerRefundRef: expect.any(String) }],
+        });
+        expect(await state(blocked.registration.id)).toEqual(blockedBefore);
+        expect(await worker.recoverApprovedRefunds(1)).toBe(0);
+        const replacement = await createAdmin(blocked.club.id, 'SECOND_ADMIN');
+        await onlineRefunds.initiateOrRetryRefund(blocked.event.id, blocked.refund.id, replacement.account.id);
+        expect(await worker.recoverApprovedRefunds(1)).toBe(0);
+        expect(await state(later.registration.id)).toEqual(recovered);
+      } finally {
+        query.mockRestore();
+        // Keep test data from taking the first position in later single-row runs.
+        await prisma.eventRefund.update({ where: { id: blocked.refund.id }, data: { requestedAt: await now() } });
+      }
+    });
+
+    it('D-01 records exactly one acknowledged cash receipt and capacity refund when two payments race for the last seat', async () => {
+      const f = await registrationFixture({ capacity: 1 });
+      const attendees = await Promise.all([createPendingCashAttendee(f.event.id), createPendingCashAttendee(f.event.id)]);
+      const authorization = await auth(f.admin.account.id);
+      const submit = (id: string, body: object = { cashReceived: true }) => http()
+        .post(`/events/${f.event.id}/payments/${id}/confirm-cash`).set('Authorization', authorization).send(body);
+      for (const body of [{ cashReceived: false }, { cashReceived: 'true' }, { cashReceived: true, amount: '0.01' }, []]) {
+        await submit(attendees[0].payment.id, body).expect(400);
+      }
+      const results = await Promise.all(attendees.map(a => submit(a.payment.id).expect(201)));
+      const loserIndex = results.findIndex(result => result.body.refundRequired === true);
+      expect(loserIndex).toBeGreaterThanOrEqual(0);
+      const loser = attendees[loserIndex];
+      const winner = attendees[1 - loserIndex];
+      const received = await state(loser.registration.id);
+      expect(received).toMatchObject({
+        status: 'CANCELLED', generation: 1, paymentStatus: 'FAILED', endReason: 'CAPACITY_FILLED',
+        payments: [{ id: loser.payment.id, status: 'REFUND_REQUIRED', confirmedAt: expect.any(Date),
+          confirmedByAccountId: f.admin.account.id, currency: 'ILS' }],
+        refunds: [{ paymentId: loser.payment.id, status: 'REQUIRED', reason: 'CAPACITY', method: 'IN_PERSON', currency: 'ILS' }],
+      });
+      expect(received.refunds[0].amount).toEqual(received.payments[0].amount);
+      expect(received.payments[0].amount.toFixed(2)).toBe(loser.payment.amount);
+      expect(await state(winner.registration.id)).toMatchObject({
+        status: 'CONFIRMED', paymentStatus: 'PAID', payments: [{ status: 'CONFIRMED' }], refunds: [],
+      });
+      const receipts = await Promise.all([submit(loser.payment.id).expect(201), submit(loser.payment.id).expect(201)]);
+      expect(receipts.map(result => result.body.refundId)).toEqual([received.refunds[0].id, received.refunds[0].id]);
+      expect(await state(loser.registration.id)).toEqual(received);
+      await refunds.confirmCashRefund(f.event.id, received.refunds[0].id, f.admin.account.id);
+      expect(await state(loser.registration.id)).toMatchObject({
+        status: 'CANCELLED', generation: 1, paymentStatus: 'REFUNDED',
+        payments: [{ status: 'REFUNDED', confirmedAt: received.payments[0].confirmedAt }],
+        refunds: [{ id: received.refunds[0].id, status: 'COMPLETED' }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      const repeat = await submit(loser.payment.id).expect(201);
+      expect(repeat.body).toMatchObject({ refundId: received.refunds[0].id, refundRequired: false });
+      expect(await prisma.membership.count({ where: { studentId: {
+        in: attendees.map(a => a.student.student.id),
+      } } })).toBe(0);
+    });
+
+    it('D-01 retains explicitly acknowledged cash when a separate cancellation wins first', async () => {
+      const f = await registrationFixture();
+      const attendee = await createPendingCashAttendee(f.event.id);
+      await withdrawals.cancelRegistration(attendee.registration.id, attendee.student.account.id);
+      await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, attendee.payment.id, true);
+      expect(await state(attendee.registration.id)).toMatchObject({
+        status: 'CANCELLED', payments: [{ status: 'REFUND_REQUIRED', confirmedAt: expect.any(Date) }],
+        refunds: [{ paymentId: attendee.payment.id, status: 'REQUIRED' }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('E-C06 rejects missing or ambiguous legacy initiation evidence and retries a failed legacy refund', async () => {
+      for (const mode of ['missing', 'ambiguous', 'failed'] as const) {
+        const f = await onlineApproval();
+        const initiate = () => onlineRefunds.initiateOrRetryRefund(f.event.id, f.refund.id, f.admin.account.id);
+        await initiate();
+        const read = () => prisma.eventRefund.findUniqueOrThrow({ where: { id: f.refund.id } });
+        const first = await read();
+        const provider = app.get(SimulatedPaymentProvider);
+        const callbacks = app.get(EventRefundProviderEventsService);
+        if (mode !== 'missing') {
+          if (!first.currentOperationId || !first.providerRefundRef) throw new Error('Missing initiation');
+          await callbacks.processSignedEvent(provider.createSignedRefundEvent({
+            operationId: first.currentOperationId, providerRefundRef: first.providerRefundRef,
+            outcome: 'FAILED', amount: first.amount.toFixed(2), currency: first.currency, occurredAt: await now(),
+          }));
+          expect((await read()).status).toBe('FAILED');
+          if (mode === 'ambiguous') await initiate();
+        } else {
+          await prisma.paymentProviderEvent.updateMany({
+            where: { paymentAttemptId: f.payment.attemptId, outcome: 'REFUND_INITIATED' }, data: { status: 'IGNORED' },
+          });
+        }
+        await prisma.eventRefund.update({ where: { id: f.refund.id }, data: { currentOperationId: null } });
+        const before = await state(f.registration.id);
+        if (mode === 'failed') {
+          await initiate();
+          expect(await read()).toMatchObject({
+            status: 'PROCESSING', providerRefundRef: first.providerRefundRef, idempotencyKey: first.idempotencyKey,
+          });
+          expect((await read()).currentOperationId).not.toBe(first.currentOperationId);
+          expect((await read()).currentOperationId).not.toBeNull();
+        } else {
+          await expect(initiate()).rejects.toMatchObject({
+            response: expect.objectContaining({ code: 'REFUND_RECONCILIATION_REQUIRED' }),
+          });
+          expect(await state(f.registration.id)).toEqual(before);
+        }
+      }
+    });
+
+    it('T31 does not expire nonvoluntary cash or failed and processing online obligations', async () => {
+      const cashFixture = await cash();
+      const cashState = await state(cashFixture.registration.id);
+      await prisma.eventRefund.update({ where: { id: cashState.refunds[0].id }, data: { reason: 'CAPACITY' } });
+      const onlineFixture = await onlineApproval();
+      const { refund } = onlineFixture;
+      await onlineRefunds.initiateOrRetryRefund(onlineFixture.event.id, refund.id, onlineFixture.admin.account.id);
+      const active = await prisma.eventRefund.findUniqueOrThrow({ where: { id: refund.id } });
+      if (!active.currentOperationId || !active.providerRefundRef) throw new Error('Missing initiation');
+      for (const f of [cashFixture, onlineFixture]) {
+        await close(f.event.id);
+        const before = await state(f.registration.id);
+        expect(await expiration.expireEventWithdrawals(f.event.id)).toBe(0);
+        expect(await state(f.registration.id)).toEqual(before);
+      }
+      const signed = app.get(SimulatedPaymentProvider).createSignedRefundEvent({
+        operationId: active.currentOperationId, providerRefundRef: active.providerRefundRef,
+        amount: active.amount.toFixed(2), currency: active.currency, outcome: 'FAILED', occurredAt: await now(),
+      });
+      await app.get(EventRefundProviderEventsService).processSignedEvent(signed);
+      const failed = await state(onlineFixture.registration.id);
+      expect(failed).toMatchObject({ refunds: [{ status: 'FAILED' }], withdrawalRequests: [{ status: 'APPROVED' }] });
+      expect(await expiration.expireEventWithdrawals(onlineFixture.event.id)).toBe(0);
+      expect(await state(onlineFixture.registration.id)).toEqual(failed);
+    });
+
+    it('E-C07 scheduler disables test background work, prevents overlap, and waits at shutdown', async () => {
+      jest.useFakeTimers();
+      let release: (value: number) => void = () => {};
+      const expire = jest.spyOn(expiration, 'expireDueWithdrawals').mockResolvedValue(0)
+        .mockImplementationOnce(() => new Promise<number>(resolve => { release = resolve; }));
+      const recover = jest.spyOn(onlineRefunds, 'recoverApprovedRefunds').mockResolvedValue(0);
+      const disabled = new EventWithdrawalRecoveryScheduler(expiration, onlineRefunds, new ConfigService({ NODE_ENV: 'test' }));
+      const enabled = new EventWithdrawalRecoveryScheduler(expiration, onlineRefunds, new ConfigService({ NODE_ENV: 'development' }));
+      try {
+        disabled.onApplicationBootstrap();
+        await jest.advanceTimersByTimeAsync(20_000);
+        expect(expire).not.toHaveBeenCalled();
+        expect(recover).not.toHaveBeenCalled();
+        enabled.onApplicationBootstrap();
+        expect(expire).toHaveBeenCalledTimes(1);
+        await jest.advanceTimersByTimeAsync(30_000);
+        expect(expire).toHaveBeenCalledTimes(1);
+        let stopped = false;
+        const shutdown = enabled.onModuleDestroy().then(() => { stopped = true; });
+        await Promise.resolve();
+        expect(stopped).toBe(false);
+        release(0);
+        await shutdown;
+        expect(stopped).toBe(true);
+        expect(recover).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(20_000);
+        expect(expire).toHaveBeenCalledTimes(1);
+      } finally {
+        release(0);
+        await enabled.onModuleDestroy();
+        await disabled.onModuleDestroy();
+        expire.mockRestore();
+        recover.mockRestore();
+        jest.useRealTimers();
+      }
+    });
+
+    it('D-03 orders the global timeout batch by timestamp and ID before limiting to 100', async () => {
+      const modulePrisma = app.get(PrismaService);
+      const candidates = jest.spyOn(modulePrisma.paymentAttempt, 'findMany').mockResolvedValueOnce([]);
+      try {
+        await app.get(SimulatedPaymentTimeoutService).reconcileTimedOutAttempts();
+        expect(candidates).toHaveBeenCalledWith(expect.objectContaining({
+          orderBy: [{ initiatedAt: 'asc' }, { id: 'asc' }], take: 100,
+        }));
+      } finally { candidates.mockRestore(); }
+    });
+
+    it('T31 expired cash refund evidence does not hide an otherwise eligible withdrawal action', async () => {
+      const f = await cash();
+      await close(f.event.id);
+      expect(await expiration.expireEventWithdrawals(f.event.id)).toBe(1);
+      await moveEventPaymentDeadline(f.event.id, new Date((await now()).getTime() + DAY_MS));
+      const response = await http().get(`/event-registrations/${f.registration.id}`)
+        .set('Authorization', await auth(f.student.account.id)).expect(200);
+      expect(response.body).toMatchObject({
+        canRequestWithdrawal: true, canPay: false, canCancel: false, withdrawalSummary: { status: 'EXPIRED' },
+      });
+      const fresh = await withdrawals.requestWithdrawal(f.registration.id, f.student.account.id);
+      expect(fresh).toMatchObject({ status: 'REQUESTED' });
+      expect(fresh.id).not.toBe(f.withdrawal.id);
+      const [old] = (await state(f.registration.id)).refunds;
+      await expect(refunds.confirmCashRefund(f.event.id, old.id, f.admin.account.id)).rejects.toBeInstanceOf(ConflictException);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it('rejects an internal quote currency mismatch without storing invalid currency', async () => {
+      const f = await registrationFixture();
+      const attendee = await createPendingCashAttendee(f.event.id);
+      const registration = await prisma.eventRegistration.findUniqueOrThrow({ where: { id: attendee.registration.id } });
+      const payment = await prisma.payment.findUniqueOrThrow({ where: { id: attendee.payment.id } });
+      expect(() => assertEventPaymentMatchesQuote(registration, payment)).not.toThrow();
+      expect(() => assertEventPaymentMatchesQuote(registration, { ...payment, currency: 'USD' }))
+        .toThrow(expect.objectContaining({ response: expect.objectContaining({ code: 'PAYMENT_QUOTE_MISMATCH' }) }));
+    });
+
+    it('E-C07 global recovery guards preserve an approved obligation when simulation is disabled', async () => {
+      const f = await onlineApproval();
+      await prioritize(f);
+      const before = await state(f.registration.id);
+      for (const [key, value, restore] of [
+        ['NODE_ENV', 'production', 'test'], ['ENABLE_PAYMENT_SIMULATION', 'false', 'true'],
+      ]) {
+        const previous = process.env[key];
+        try {
+          config.set(key, value);
+          expect(await onlineRefunds.recoverApprovedRefunds(1)).toBe(0);
+          expect(await state(f.registration.id)).toEqual(before);
+        } finally {
+          config.set(key, restore);
+          if (previous === undefined) delete process.env[key];
+          else process.env[key] = previous;
+        }
+      }
+      await onlineRefunds.initiateOrRetryRefund(f.event.id, f.refund.id, f.admin.account.id);
+    });
+
+    it('E-D01 disabled and revoked administrators cannot expire due withdrawals', async () => {
+      const f = await cash(false);
+      const subject = await createAdmin(f.club.id, 'SECOND_ADMIN');
+      const token = await auth(subject.account.id);
+      await close(f.event.id);
+      const before = await state(f.registration.id);
+      const decision = () => http().patch(`/events/${f.event.id}/withdrawals/${f.withdrawal.id}/decision`)
+        .set('Authorization', token).send({ decision: 'DECLINE' });
+      await prisma.account.update({ where: { id: subject.account.id }, data: { status: 'DISABLED' } });
+      await decision().expect(401);
+      expect(await state(f.registration.id)).toEqual(before);
+      await prisma.account.update({ where: { id: subject.account.id }, data: { status: 'ACTIVE' } });
+      await prisma.clubAdminAssignment.update({ where: { id: subject.assignment.id }, data: {
+        revokedAt: await now(), revokedById: f.admin.deanship.id,
+      } });
+      await decision().expect(403);
+      expect(await state(f.registration.id)).toEqual(before);
+    });
+
+    it('E-C07 a replacement administrator recovers without changing the approval or assigning a seat', async () => {
+      const f = await onlineApproval();
+      const before = await state(f.registration.id);
+      await createAdmin(f.club.id, 'SECOND_ADMIN');
+      await prisma.clubAdminAssignment.update({ where: { id: f.admin.assignment.id }, data: {
+        revokedAt: await now(), revokedById: f.admin.deanship.id,
+      } });
+      await prioritize(f);
+      const evidence = await state(f.registration.id);
+      const worker = new EventOnlineRefundsService(
+        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+      );
+      expect(await worker.recoverApprovedRefunds(1)).toBe(1);
+      const after = await state(f.registration.id);
+      expect(after.withdrawalRequests).toEqual(evidence.withdrawalRequests);
+      expect(after.withdrawalRequests[0].decidedById).toBe(before.withdrawalRequests[0].decidedById);
+      expect(after.payments).toEqual(before.payments);
+      expect(after).toMatchObject({
+        status: 'CONFIRMED', paymentStatus: 'PAID',
+        refunds: [{ id: f.refund.id, status: 'PROCESSING', completedAt: null, currentOperationId: expect.any(String) }],
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+    });
+
+    it('E-C07 continues with the immediate next eligible row after the cursor row leaves the batch', async () => {
+      const later = await onlineApproval();
+      const first = await onlineApproval();
+      await prioritize(later);
+      await prioritize(first);
+      const worker = new EventOnlineRefundsService(
+        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+      );
+      const findMany = prisma.eventRefund.findMany.bind(prisma.eventRefund);
+      // Keep the real PostgreSQL cursor query, limited to the two fixtures in this test.
+      const query = jest.spyOn(prisma.eventRefund, 'findMany').mockImplementation(args =>
+        findMany({ ...args, where: { AND: [args?.where ?? {}, { id: { in: [first.refund.id, later.refund.id] } }] } }),
+      );
+      try {
+        expect(await worker.recoverApprovedRefunds(1)).toBe(1);
+        expect(await state(first.registration.id)).toMatchObject({ refunds: [{ status: 'PROCESSING' }] });
+        expect(await worker.recoverApprovedRefunds(1)).toBe(1);
+        expect(await state(later.registration.id)).toMatchObject({ refunds: [{ status: 'PROCESSING' }] });
+        expect(await worker.recoverApprovedRefunds(1)).toBe(0);
+        expect(await worker.recoverApprovedRefunds(1)).toBe(0);
+      } finally {
+        query.mockRestore();
+        // Release an outstanding fixture for independent runs when the cursor assertion fails.
+        for (const f of [first, later]) {
+          await onlineRefunds.initiateOrRetryRefund(f.event.id, f.refund.id, f.admin.account.id);
+        }
+      }
+    });
+
+    it.each(['expired', 'new generation', 'organizer', 'freeze'] as const)(
+      'D-01 records and settles acknowledged cash while preserving %s participation',
+      async transition => {
+        const f = await registrationFixture({ capacity: 1 });
+        const attendee = await createPendingCashAttendee(f.event.id);
+        const { registration, student, payment } = attendee;
+        if (transition === 'expired') {
+          await close(f.event.id);
+          await eventPaymentExpirationService().expireRegistration(registration.id);
+        } else if (transition === 'new generation') {
+          await withdrawals.cancelRegistration(registration.id, student.account.id);
+          await prisma.event.update({ where: { id: f.event.id }, data: { nonMemberFee: '27.00' } });
+          expect(await registrationService().register(f.event.id, student.account.id)).toMatchObject({
+            id: registration.id, generation: 2, amountDue: '27.00',
+          });
+        } else if (transition === 'organizer') {
+          await addActiveMembership(f.club.id, student.student.id);
+          await prisma.boardAppointment.create({ data: {
+            clubId: f.club.id, studentId: student.student.id, position: 'Board Member',
+            startDate: new Date(Date.now() - DAY_MS), endDate: new Date(Date.now() + 60 * DAY_MS),
+          } });
+          await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
+        } else {
+          await prisma.event.update({ where: { id: f.event.id }, data: { registrationFrozenAt: await now() } });
+        }
+        const before = await state(registration.id);
+        const acknowledge = () => eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, payment.id, true);
+        const [first, retry] = await Promise.all([acknowledge(), acknowledge()]);
+        const recorded = await state(registration.id);
+        const [obligation] = recorded.refunds;
+        expect(first).toMatchObject({ refundId: obligation.id });
+        expect(retry).toMatchObject({ refundId: obligation.id });
+        expect(recorded.refunds).toEqual([expect.objectContaining({
+          id: obligation.id, paymentId: payment.id, generation: 1, amount: before.payments[0].amount,
+          currency: 'ILS', status: 'REQUIRED', reason: transition === 'organizer' ? 'ORGANIZER_CONVERSION' : 'LATE_CAPTURE',
+        })]);
+        expect(recorded.payments).toEqual([expect.objectContaining({
+          id: payment.id, eventRegistrationGeneration: 1, confirmedAt: expect.any(Date),
+          confirmedByAccountId: f.admin.account.id, amount: before.payments[0].amount, currency: 'ILS',
+          status: 'REFUND_REQUIRED',
+        })]);
+        expect(recorded).toEqual({ ...before, payments: recorded.payments, refunds: recorded.refunds });
+        expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+        await refunds.confirmCashRefund(f.event.id, obligation.id, f.admin.account.id);
+        const settled = await state(registration.id);
+        expect(settled).toMatchObject({
+          status: before.status, participationType: before.participationType, generation: before.generation,
+          paymentStatus: transition === 'expired' ? 'REFUNDED' : before.paymentStatus,
+          refunds: [{ id: obligation.id, status: 'COMPLETED' }],
+          payments: [{ status: 'REFUNDED', confirmedAt: recorded.payments[0].confirmedAt }],
+        });
+        expect(settled.history).toEqual(before.history);
+        expect(await acknowledge()).toMatchObject({ refundId: obligation.id, refundRequired: false });
+        expect(await state(registration.id)).toEqual(settled);
+      },
+    );
+
+    it('D-01 keeps a generation financially outstanding until its last captured cash obligation is settled', async () => {
+      const f = await registrationFixture({ capacity: 1 });
+      const attendee = await createPendingCashAttendee(f.event.id);
+      const { registration, student, payment } = attendee;
+      await withdrawals.cancelRegistration(registration.id, student.account.id);
+      const original = await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } });
+      const historical = await prisma.payment.create({ data: {
+        eventRegistrationId: registration.id, eventRegistrationGeneration: 1,
+        method: 'IN_PERSON', provider: 'MANUAL', status: 'EXPIRED',
+        amount: original.amount, currency: original.currency,
+      } });
+      for (const id of [payment.id, historical.id]) {
+        await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, id, true);
+      }
+      const before = await state(registration.id);
+      expect(before.refunds).toHaveLength(2);
+      await refunds.confirmCashRefund(f.event.id, before.refunds[0].id, f.admin.account.id);
+      const partial = await state(registration.id);
+      expect(partial).toMatchObject({ status: 'CANCELLED', generation: 1, paymentStatus: 'FAILED' });
+      expect(partial.payments.map(p => p.status).sort()).toEqual(['REFUNDED', 'REFUND_REQUIRED']);
+      expect(partial.history).toEqual(before.history);
+      await refunds.confirmCashRefund(f.event.id, before.refunds[1].id, f.admin.account.id);
+      const settled = await state(registration.id);
+      expect(settled).toMatchObject({ status: 'CANCELLED', generation: 1, paymentStatus: 'REFUNDED' });
+      expect(settled.payments.map(p => p.status)).toEqual(['REFUNDED', 'REFUNDED']);
+      expect(settled.history).toEqual(before.history);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
+    });
+
+    it('D-01 rejects unauthorized, self and cross-event acknowledgements and conflicting receipt evidence', async () => {
+      const f = await registrationFixture();
+      const outside = await registrationFixture();
+      const attendee = await createPendingCashAttendee(f.event.id);
+      await withdrawals.cancelRegistration(attendee.registration.id, attendee.student.account.id);
+      const { registration, payment } = attendee;
+      const before = await state(registration.id);
+      const path = (eventId: string) => `/events/${eventId}/payments/${payment.id}/confirm-cash`;
+      const primary = await auth(f.admin.account.id);
+      const other = await auth(outside.admin.account.id);
+      await http().post(path(f.event.id)).set('Authorization', other).send({ cashReceived: true }).expect(403);
+      await http().post(path(outside.event.id)).set('Authorization', other).send({ cashReceived: true }).expect(404);
+      expect(await state(registration.id)).toEqual(before);
+      await addActiveMembership(f.club.id, attendee.student.student.id);
+      const appointment = await prisma.boardAppointment.create({ data: {
+        clubId: f.club.id, studentId: attendee.student.student.id, position: 'Board Member',
+        startDate: new Date(Date.now() - DAY_MS), endDate: new Date(Date.now() + 60 * DAY_MS),
+      } });
+      await adminService.assignAdmin(f.club.id, { boardAppointmentId: appointment.id, position: 'SECOND_ADMIN' }, f.admin.deanship.id);
+      await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
+      const organizer = await state(registration.id);
+      const self = await auth(attendee.student.account.id);
+      const denied = await http().post(path(f.event.id)).set('Authorization', self).send({ cashReceived: true }).expect(403);
+      expect(denied.body.code).toBe('SELF_CONFIRMATION_FORBIDDEN');
+      expect(await state(registration.id)).toEqual(organizer);
+      await http().post(path(f.event.id)).set('Authorization', primary).send({ cashReceived: true }).expect(201);
+      const receipt = await state(registration.id);
+      await prisma.eventRefund.update({ where: { id: receipt.refunds[0].id }, data: { amount: '19.00' } });
+      const mismatched = await state(registration.id);
+      const rejected = await http().post(path(f.event.id)).set('Authorization', primary).send({ cashReceived: true }).expect(409);
+      expect(rejected.body.code).toBe('REFUND_RECONCILIATION_REQUIRED');
+      expect(await state(registration.id)).toEqual(mismatched);
+    });
+
+    it('E-C07 advances past a persistently unauthorized approval and revisits it after wrapping', async () => {
+      const later = await onlineApproval();
+      const blocked = await onlineApproval();
+      await prioritize(later);
+      await prioritize(blocked);
+      const receipt = await state(blocked.registration.id);
+      await prisma.clubAdminAssignment.update({ where: { id: blocked.admin.assignment.id }, data: {
+        revokedAt: await now(), revokedById: blocked.admin.deanship.id,
+      } });
+      const worker = new EventOnlineRefundsService(
+        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+      );
+      const findMany = prisma.eventRefund.findMany.bind(prisma.eventRefund);
+      const query = jest.spyOn(prisma.eventRefund, 'findMany').mockImplementation(args =>
+        findMany({ ...args, where: { AND: [args?.where ?? {}, { id: { in: [blocked.refund.id, later.refund.id] } }] } }),
+      );
+      try {
+        expect(await worker.recoverApprovedRefunds(1)).toBe(0);
+        expect(await state(blocked.registration.id)).toEqual(receipt);
+        expect(await worker.recoverApprovedRefunds(1)).toBe(1);
+        expect(await state(later.registration.id)).toMatchObject({ refunds: [{ status: 'PROCESSING' }] });
+        expect(await worker.recoverApprovedRefunds(1)).toBe(0);
+        await createAdmin(blocked.club.id, 'SECOND_ADMIN');
+        expect(await worker.recoverApprovedRefunds(1)).toBe(1);
+        const recovered = await state(blocked.registration.id);
+        expect(recovered.withdrawalRequests).toEqual(receipt.withdrawalRequests);
+        expect(recovered).toMatchObject({
+          status: 'CONFIRMED', paymentStatus: 'PAID', refunds: [{ status: 'PROCESSING', completedAt: null }],
+        });
+      } finally {
+        query.mockRestore();
+      }
+    });
+
+    it('E-C07 uses refund UUID order when eligible approvals have the same requestedAt', async () => {
+      const rows = [await onlineApproval(), await onlineApproval()]
+        .sort((left, right) => left.refund.id.localeCompare(right.refund.id));
+      const requestedAt = await now();
+      await prisma.eventRefund.updateMany({
+        where: { id: { in: rows.map(row => row.refund.id) } },
+        data: { requestedAt },
+      });
+      const worker = new EventOnlineRefundsService(
+        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+      );
+      const findMany = prisma.eventRefund.findMany.bind(prisma.eventRefund);
+      const query = jest.spyOn(prisma.eventRefund, 'findMany').mockImplementation(args =>
+        findMany({ ...args, where: { AND: [args?.where ?? {}, { id: { in: rows.map(row => row.refund.id) } }] } }),
+      );
+      try {
+        expect(await worker.recoverApprovedRefunds(1)).toBe(1);
+        expect(await state(rows[0].registration.id)).toMatchObject({ refunds: [{ status: 'PROCESSING' }] });
+        expect(await state(rows[1].registration.id)).toMatchObject({ refunds: [{ status: 'REQUIRED' }] });
+        expect(await worker.recoverApprovedRefunds(1)).toBe(1);
+        expect(await state(rows[1].registration.id)).toMatchObject({ refunds: [{ status: 'PROCESSING' }] });
+        expect(await worker.recoverApprovedRefunds(1)).toBe(0);
+      } finally {
+        query.mockRestore();
+      }
+    });
+
+    it('D-01 preserves historical cash when its acknowledgement races a newer online capture', async () => {
+      const f = await registrationFixture({ capacity: 1 });
+      const { registration, student, payment } = await createPendingCashAttendee(f.event.id);
+      await withdrawals.cancelRegistration(registration.id, student.account.id);
+      expect(await registrationService().register(f.event.id, student.account.id))
+        .toMatchObject({ id: registration.id, generation: 2, status: 'PENDING_PAYMENT' });
+      const { online, provider, callbacks } = eventOnlinePaymentServices();
+      const current = await online.initiateOnlinePayment(student.account.id, registration.id);
+      const callback = await createEventProviderCallback(provider, current.attemptId, 'SUCCEEDED');
+      const [receipt, capture] = await Promise.all([
+        eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, payment.id, true),
+        callbacks.processSignedEvent(callback),
+      ]);
+      expect(receipt).toMatchObject({ refundRequired: true });
+      expect(capture).toMatchObject({ eventStatus: 'APPLIED', paymentStatus: 'CONFIRMED' });
+      const paid = await state(registration.id);
+      expect(paid).toMatchObject({ generation: 2, status: 'CONFIRMED', paymentStatus: 'PAID' });
+      expect(paid.payments).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: payment.id, eventRegistrationGeneration: 1, status: 'REFUND_REQUIRED',
+          confirmedAt: expect.any(Date), confirmedByAccountId: f.admin.account.id, amount: expect.anything(), currency: 'ILS',
+        }),
+        expect.objectContaining({
+          id: current.paymentId, eventRegistrationGeneration: 2, status: 'CONFIRMED',
+          attempts: [expect.objectContaining({ id: current.attemptId, status: 'SUCCEEDED' })],
+        }),
+      ]));
+      expect(paid.payments).toHaveLength(2);
+      const oldCash = paid.payments.find(row => row.id === payment.id);
+      expect(oldCash?.amount.toFixed(2)).toBe(payment.amount);
+      expect(paid.refunds).toEqual([expect.objectContaining({
+        paymentId: payment.id, generation: 1, reason: 'LATE_CAPTURE', status: 'REQUIRED',
+        currency: 'ILS', amount: oldCash?.amount,
+      })]);
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      await refunds.confirmCashRefund(f.event.id, paid.refunds[0].id, f.admin.account.id);
+      const settled = await state(registration.id);
+      expect(settled).toEqual({
+        ...paid,
+        refunds: [expect.objectContaining({ id: paid.refunds[0].id, status: 'COMPLETED' })],
+        payments: paid.payments.map(row => row.id === payment.id
+          ? expect.objectContaining({ id: row.id, status: 'REFUNDED', confirmedAt: row.confirmedAt })
+          : row),
+      });
+      expect(await confirmedAttendeeCount(f.event.id)).toBe(1);
+      expect(await prisma.paymentProviderEvent.count({
+        where: { paymentAttemptId: current.attemptId, outcome: 'SUCCEEDED' },
+      })).toBe(1);
+    });
+  });
 
 });
 

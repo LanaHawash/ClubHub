@@ -331,7 +331,11 @@ export class EventOnlinePaymentsService {
                   registration.id,
 
                 status: {
-                  not: 'COMPLETED',
+                  in: [
+                    'REQUIRED',
+                    'PROCESSING',
+                    'FAILED',
+                  ],
                 },
               },
 

@@ -580,7 +580,7 @@ export class EventPaymentsService {
               };
             }
 
-           
+
 
             assertPendingPaidAttendee(
               registration,
@@ -1050,12 +1050,12 @@ const registrationsWithUnresolvedRefunds =
     ),
   );
 
-  
-  
 
 
 
-  
+
+
+
 
 const rows = payments
         .filter(payment =>
@@ -1068,7 +1068,7 @@ const rows = payments
             payment.eventRegistration!;
 
           let collectable = true;
-        
+
 let blockingReason: string | null = null;
 
 if (

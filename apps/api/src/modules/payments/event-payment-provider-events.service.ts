@@ -418,7 +418,7 @@ export class EventPaymentProviderEventsService {
          * when normal payment rules still allow it.
          */
         if (event.outcome === 'FAILED') {
-            
+
           if (!unresolved) {
             await finishEvent(
               'IGNORED',

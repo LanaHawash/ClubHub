@@ -149,7 +149,7 @@ describe('Event nominal registration deadline', () => {
     });
   });
 
-  
+
 
 
 describe('Frozen event payment deadline', () => {

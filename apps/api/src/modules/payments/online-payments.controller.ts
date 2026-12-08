@@ -5,10 +5,7 @@ import {
   Post,
   Req,
   UseGuards,
-  Logger,
 } from '@nestjs/common';
-
-import { ConfigService } from '@nestjs/config';
 
 import {
   AccountRole,
@@ -35,35 +32,17 @@ import {
 } from './online-payments.service';
 
 import {
-  SimulatedPaymentProvider,
-} from './providers/simulated-payment.provider';
-
-import {
-  PaymentProviderEventsService,
-} from './payment-provider-events.service';
-
-import {
-  PrismaService,
-} from '../../shared/prisma/prisma.service';
+  AutomaticPaymentSimulationService,
+} from './automatic-payment-simulation.service';
 
 @Controller()
 export class OnlinePaymentsController {
-  private readonly logger =
-    new Logger(OnlinePaymentsController.name);
-
   constructor(
     private readonly onlinePaymentsService:
       OnlinePaymentsService,
 
-    private readonly config: ConfigService,
-
-    private readonly prisma: PrismaService,
-
-    private readonly simulatedProvider:
-      SimulatedPaymentProvider,
-
-    private readonly providerEventsService:
-      PaymentProviderEventsService,
+    private readonly automaticSimulation:
+      AutomaticPaymentSimulationService,
   ) {}
 
   @Post(
@@ -82,95 +61,24 @@ export class OnlinePaymentsController {
     request: AuthenticatedRequest,
   ) {
     const result =
-      await this.onlinePaymentsService.initiateOnlinePayment(
-        request.user.id,
-        applicationId,
-      );
+      await this.onlinePaymentsService
+        .initiateOnlinePayment(
+          request.user.id,
 
-    const automaticSimulationEnabled =
-      this.config.get<string>('NODE_ENV') ===
-        'development' &&
-      this.config.get<string>(
-        'ENABLE_PAYMENT_SIMULATION',
-      ) === 'true' &&
-      this.config.get<string>(
-        'ENABLE_AUTOMATIC_PAYMENT_SIMULATION',
-      ) === 'true';
+          applicationId,
+        );
 
     if (
-      automaticSimulationEnabled &&
-      result.payment.provider === 'SIMULATED' &&
+      result.payment.provider ===
+        'SIMULATED' &&
+
       !result.existingAttempt
     ) {
-      const timer = setTimeout(() => {
-        void this.completeSimulatedPayment(
-          result.attempt.id,
-        ).catch((error: unknown) => {
-          this.logger.error(
-            'Automatic simulated payment confirmation failed.',
-            error instanceof Error
-              ? error.stack
-              : undefined,
-          );
-        });
-      }, 2500);
-
-      timer.unref();
+      this.automaticSimulation.schedule(
+        result.attempt.id,
+      );
     }
 
     return result;
-  }
-
-  private async completeSimulatedPayment(
-    attemptId: string,
-  ): Promise<void> {
-    const attempt =
-      await this.prisma.paymentAttempt.findUnique({
-        where: {
-          id: attemptId,
-        },
-
-        include: {
-          payment: true,
-        },
-      });
-
-    if (
-      !attempt ||
-      attempt.provider !== 'SIMULATED' ||
-      attempt.status !== 'PROCESSING' ||
-      attempt.payment.provider !== 'SIMULATED' ||
-      attempt.payment.method !== 'ONLINE' ||
-      attempt.payment.status !== 'PROCESSING' ||
-      !attempt.providerAttemptRef
-    ) {
-      return;
-    }
-
-    const clock =
-      await this.prisma.$queryRaw<{ now: Date }[]>`
-        SELECT clock_timestamp() AS now
-      `;
-
-    const event =
-      this.simulatedProvider.createSignedEvent({
-        providerAttemptRef:
-          attempt.providerAttemptRef,
-
-        outcome: 'SUCCEEDED',
-
-        amount:
-          attempt.payment.amount.toFixed(2),
-
-        currency:
-          attempt.payment.currency,
-
-        occurredAt:
-          clock[0].now,
-      });
-
-    await this.providerEventsService.processSignedEvent(
-      event,
-    );
   }
 }

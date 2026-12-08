@@ -9,10 +9,26 @@ import { ClubsModule } from '../clubs/clubs.module';
 import {
   EventCoreModule,
 } from '../events/event-core.module';
+import {
+  AutomaticPaymentSimulationService,
+} from './automatic-payment-simulation.service';
+
+import {
+  EventPaymentExpirationService,
+} from './event-payment-expiration.service';
+
+import {
+  EventPaymentExpirationScheduler,
+} from './event-payment-expiration.scheduler';
+
 
 import {
   PaymentsController,
 } from './payments.controller';
+
+import {
+  EventPaymentProviderEventsService,
+} from './event-payment-provider-events.service';
 
 import {
   PaymentsService,
@@ -53,6 +69,10 @@ import {
 } from './payment-simulation.service';
 
 import {
+  EventPaymentConfirmationService,
+} from './event-payment-confirmation.service';
+
+import {
   BoardPaymentsController,
 } from './board-payments.controller';
 
@@ -66,6 +86,20 @@ import {
 import {
   SimulatedPaymentTimeoutService,
 } from './simulated-payment-timeout.service';
+
+import {
+  EventPaymentsService,
+} from './event-payments.service';
+
+import {
+  EventPaymentsController,
+} from './event-payments.controller';
+
+import {
+  EventOnlinePaymentsService,
+} from './event-online-payments.service';
+
+
 @Module({
   imports: [
     AuthModule,
@@ -80,6 +114,7 @@ import {
   PaymentProviderEventsController,
   PaymentSimulationController,
   BoardPaymentsController,
+  EventPaymentsController,
 ],
 
   providers: [
@@ -89,9 +124,18 @@ import {
   SimulatedPaymentProvider,
   PaymentProviderEventsService,
   PaymentSimulationService,
+  EventPaymentProviderEventsService,
   SimulatedPaymentTimeoutService,
+  AutomaticPaymentSimulationService,
   BoardPaymentsService,
   BoardPaymentConfirmationService,
+  EventPaymentConfirmationService,
+  EventPaymentsService,
+  EventOnlinePaymentsService,
+  EventPaymentExpirationService,
+  EventPaymentExpirationScheduler,
+
+
 
   {
     provide: ONLINE_PAYMENT_PROVIDER,
@@ -108,6 +152,10 @@ import {
 
   BoardPaymentsService,
   BoardPaymentConfirmationService,
+  EventPaymentConfirmationService,
+  EventPaymentsService,
+  EventOnlinePaymentsService,
+  EventPaymentExpirationService,
 ],
 })
 export class PaymentsModule {}

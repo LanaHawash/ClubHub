@@ -116,8 +116,9 @@ export class SimulatedPaymentTimeoutService
       });
   }
 
-  async reconcileTimedOutAttempts(
+ async reconcileTimedOutAttempts(
   applicationId?: string,
+  eventRegistrationId?: string,
 ): Promise<void> {
     const clock =
       await this.prisma.$queryRaw<{ now: Date }[]>`
@@ -150,22 +151,44 @@ export class SimulatedPaymentTimeoutService
           },
 
           payment: {
-            method: 'ONLINE',
+      method: 'ONLINE',
 
-            provider: 'SIMULATED',
+      provider: 'SIMULATED',
 
-            status: 'PROCESSING',
+      status: 'PROCESSING',
 
-            membershipApplication: {
-  is: {
-    status: 'PAYMENT_PROCESSING',
+      OR: [
+        ...(!eventRegistrationId
+          ? [
+              {
+                membershipApplication: {
+                  is: {
+                    status:
+                      'PAYMENT_PROCESSING' as const,
 
-    ...(applicationId
-      ? { id: applicationId }
-      : {}),
-  },
-},
+                    ...(applicationId
+                      ? { id: applicationId }
+                      : {}),
+                  },
+                },
+              },
+        ]
+      : []),
+
+    ...(!applicationId
+      ? [
+          {
+            membershipApplicationId: null,
+
+            eventRegistrationId:
+              eventRegistrationId
+                ? eventRegistrationId
+                : { not: null },
           },
+        ]
+      : []),
+  ],
+},
         },
 
         select: {
@@ -208,32 +231,60 @@ export class SimulatedPaymentTimeoutService
           id: attemptId,
         },
 
-        include: {
+       include: {
           payment: {
             include: {
               membershipApplication: true,
+
+              eventRegistration: true,
             },
           },
         },
       });
 
-    if (
-      !attempt ||
-      attempt.provider !== 'SIMULATED' ||
-      !attempt.providerAttemptRef ||
-      ![
-        'INITIATED',
-        'PROCESSING',
-        'UNKNOWN',
-      ].includes(attempt.status) ||
-      attempt.payment.method !== 'ONLINE' ||
-      attempt.payment.provider !== 'SIMULATED' ||
-      attempt.payment.status !== 'PROCESSING' ||
-      attempt.payment.membershipApplication?.status !==
-        'PAYMENT_PROCESSING'
-    ) {
-      return;
-    }
+   if (
+  !attempt ||
+
+  attempt.provider !== 'SIMULATED' ||
+
+  !attempt.providerAttemptRef ||
+
+  ![
+    'INITIATED',
+    'PROCESSING',
+    'UNKNOWN',
+  ].includes(attempt.status) ||
+
+  attempt.payment.method !== 'ONLINE' ||
+
+  attempt.payment.provider !== 'SIMULATED' ||
+
+  attempt.payment.status !== 'PROCESSING'
+      ) {
+        return;
+      }
+
+      const membershipTarget =
+        attempt.payment.membershipApplicationId !== null &&
+
+        attempt.payment.eventRegistrationId === null &&
+
+        attempt.payment.membershipApplication?.status ===
+          'PAYMENT_PROCESSING';
+
+      const eventTarget =
+        attempt.payment.membershipApplicationId === null &&
+
+        attempt.payment.eventRegistrationId !== null &&
+
+        attempt.payment.eventRegistration !== null;
+
+      if (
+        !membershipTarget &&
+        !eventTarget
+      ) {
+        return;
+      }
 
     const clock =
       await this.prisma.$queryRaw<{ now: Date }[]>`

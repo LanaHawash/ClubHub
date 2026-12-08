@@ -3,6 +3,10 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 
+import { JwtService } from '@nestjs/jwt';
+
+import { ConfigService } from '@nestjs/config';
+
 import {
   Test,
 } from '@nestjs/testing';
@@ -27,6 +31,88 @@ describe('Sprint 8 - Event HTTP security', () => {
   let prisma: PrismaService;
 
   const unknownId = randomUUID();
+  async function createAccessToken(
+  accountId: string,
+
+  role: string,
+
+  purpose = 'access',
+): Promise<string> {
+  const config =
+    app.get(ConfigService);
+
+  const jwt =
+    new JwtService();
+
+  return jwt.signAsync(
+    {
+      sub: accountId,
+
+      role,
+
+      purpose,
+    },
+
+    {
+      secret:
+        config.getOrThrow<string>(
+          'JWT_ACCESS_SECRET',
+        ),
+
+      expiresIn: '5m',
+    },
+  );
+}
+
+async function getActiveStudentAccount() {
+  return prisma.account.findFirstOrThrow({
+    where: {
+      role: 'STUDENT',
+
+      status: 'ACTIVE',
+
+      universityStudentId: {
+        not: null,
+      },
+    },
+  });
+}
+
+async function getActiveDeanshipAccount() {
+  return prisma.account.findFirstOrThrow({
+    where: {
+      role: 'DEANSHIP',
+
+      status: 'ACTIVE',
+    },
+  });
+}
+
+async function getAttendeeWithOwner() {
+  return prisma.eventRegistration.findFirstOrThrow({
+    where: {
+      participationType: 'ATTENDEE',
+
+      account: {
+        role: 'STUDENT',
+
+        status: 'ACTIVE',
+
+        universityStudentId: {
+          not: null,
+        },
+      },
+    },
+
+    include: {
+      account: true,
+    },
+
+    orderBy: {
+      id: 'asc',
+    },
+  });
+}
 
   beforeAll(async () => {
     const databaseUrl =
@@ -327,6 +413,494 @@ it('allows anonymous availability retrieval without exposing private participant
 
   });
 
+  describe('Sprint 9D - Authenticated event payment security', () => {
+  it('allows an active student to retrieve their own event payment history', async () => {
+    const registration =
+      await getAttendeeWithOwner();
+
+    const token =
+      await createAccessToken(
+        registration.accountId,
+        'STUDENT',
+      );
+
+    const response =
+      await request(app.getHttpServer())
+        .get(
+          `/event-registrations/${registration.id}/payments`,
+        )
+        .set(
+          'Authorization',
+          `Bearer ${token}`,
+        )
+        .expect(200);
+
+    expect(
+      Array.isArray(response.body.payments),
+    ).toBe(true);
+
+    for (const payment of response.body.payments) {
+      expect(payment)
+        .not.toHaveProperty('providerPayloadDigest');
+
+      expect(payment)
+        .not.toHaveProperty('idempotencyKey');
+
+      for (const attempt of payment.attempts ?? []) {
+        expect(attempt)
+          .not.toHaveProperty('providerPayloadDigest');
+
+        expect(attempt)
+          .not.toHaveProperty('idempotencyKey');
+
+        expect(attempt)
+          .not.toHaveProperty('providerAttemptRef');
+      }
+    }
+  });
+
+  it('rejects payment history access by another student', async () => {
+    const registration =
+      await getAttendeeWithOwner();
+
+    const outsider =
+      await prisma.account.findFirstOrThrow({
+        where: {
+          id: {
+            not: registration.accountId,
+          },
+
+          role: 'STUDENT',
+
+          status: 'ACTIVE',
+
+          universityStudentId: {
+            not: null,
+          },
+        },
+      });
+
+    const token =
+      await createAccessToken(
+        outsider.id,
+        'STUDENT',
+      );
+
+    await request(app.getHttpServer())
+      .get(
+        `/event-registrations/${registration.id}/payments`,
+      )
+      .set(
+        'Authorization',
+        `Bearer ${token}`,
+      )
+      .expect(404);
+  });
+
+  it.each([
+    'cash',
+    'online',
+  ])(
+    'rejects %s payment initiation for another student registration',
+
+    async method => {
+      const registration =
+        await getAttendeeWithOwner();
+
+      const outsider =
+        await prisma.account.findFirstOrThrow({
+          where: {
+            id: {
+              not: registration.accountId,
+            },
+
+            role: 'STUDENT',
+
+            status: 'ACTIVE',
+
+            universityStudentId: {
+              not: null,
+            },
+          },
+        });
+
+      const token =
+        await createAccessToken(
+          outsider.id,
+          'STUDENT',
+        );
+
+      const before =
+        await prisma.payment.count({
+          where: {
+            eventRegistrationId:
+              registration.id,
+          },
+        });
+
+      await request(app.getHttpServer())
+        .post(
+          `/event-registrations/${registration.id}/payments/${method}`,
+        )
+        .set(
+          'Authorization',
+          `Bearer ${token}`,
+        )
+        .send({})
+        .expect(404);
+
+      expect(
+        await prisma.payment.count({
+          where: {
+            eventRegistrationId:
+              registration.id,
+          },
+        }),
+      ).toBe(before);
+    },
+  );
+
+  it.each([
+    ['cash', { amount: '0.01' }],
+
+    ['online', { amount: '0.01' }],
+
+    ['cash', { currency: 'USD' }],
+
+    ['online', { currency: 'USD' }],
+
+    ['cash', { accountId: unknownId }],
+
+    ['online', { accountId: unknownId }],
+
+    ['cash', { status: 'CONFIRMED' }],
+
+    ['online', { status: 'CONFIRMED' }],
+
+    ['cash', { paymentStatus: 'PAID' }],
+
+    ['online', { paymentStatus: 'PAID' }],
+  ] as const)(
+    'rejects manipulated %s payment request body %j',
+
+    async (method, body) => {
+      const registration =
+        await getAttendeeWithOwner();
+
+      const token =
+        await createAccessToken(
+          registration.accountId,
+          'STUDENT',
+        );
+
+      const before =
+        await prisma.payment.count({
+          where: {
+            eventRegistrationId:
+              registration.id,
+          },
+        });
+
+      await request(app.getHttpServer())
+        .post(
+          `/event-registrations/${registration.id}/payments/${method}`,
+        )
+        .set(
+          'Authorization',
+          `Bearer ${token}`,
+        )
+        .send(body)
+        .expect(400);
+
+      expect(
+        await prisma.payment.count({
+          where: {
+            eventRegistrationId:
+              registration.id,
+          },
+        }),
+      ).toBe(before);
+    },
+  );
+
+  it.each([
+    ['get', '/event-registrations/not-a-uuid/payments'],
+
+    ['post', '/event-registrations/not-a-uuid/payments/cash'],
+
+    ['post', '/event-registrations/not-a-uuid/payments/online'],
+
+    ['get', '/events/not-a-uuid/payments/cash'],
+
+    [
+      'post',
+      `/events/${unknownId}/payments/not-a-uuid/confirm-cash`,
+    ],
+  ] as const)(
+    'rejects malformed authenticated payment route %s %s',
+
+    async (method, path) => {
+      const student =
+        await getActiveStudentAccount();
+
+      const token =
+        await createAccessToken(
+          student.id,
+          'STUDENT',
+        );
+
+      const response =
+        request(app.getHttpServer())
+          [method](path)
+          .set(
+            'Authorization',
+            `Bearer ${token}`,
+          );
+
+      if (method === 'post') {
+        response.send({});
+      }
+
+      await response.expect(400);
+    },
+  );
+
+  it('rejects a signed token with an incorrect purpose', async () => {
+    const student =
+      await getActiveStudentAccount();
+
+    const token =
+      await createAccessToken(
+        student.id,
+        'STUDENT',
+        'refresh',
+      );
+
+    await request(app.getHttpServer())
+      .get(
+        `/event-registrations/${unknownId}/payments`,
+      )
+      .set(
+        'Authorization',
+        `Bearer ${token}`,
+      )
+      .expect(401);
+  });
+
+  it('rejects a validly signed access token belonging to a nonexistent account', async () => {
+    const token =
+      await createAccessToken(
+        randomUUID(),
+        'STUDENT',
+      );
+
+    await request(app.getHttpServer())
+      .get(
+        `/event-registrations/${unknownId}/payments`,
+      )
+      .set(
+        'Authorization',
+        `Bearer ${token}`,
+      )
+      .expect(401);
+  });
+
+it('rejects a Deanship account attempting to confirm event cash payment', async () => {
+  const deanship =
+    await getActiveDeanshipAccount();
+
+  const token =
+    await createAccessToken(
+      deanship.id,
+      'DEANSHIP',
+    );
+
+  await request(app.getHttpServer())
+    .post(
+      `/events/${unknownId}/payments/${unknownId}/confirm-cash`,
+    )
+    .set(
+      'Authorization',
+      `Bearer ${token}`,
+    )
+    .send({})
+    .expect(403);
+});
+
+it('uses the database role instead of a manipulated JWT role', async () => {
+  const deanship =
+    await getActiveDeanshipAccount();
+
+  const token =
+    await createAccessToken(
+      deanship.id,
+
+      // Intentionally different from
+      // the actual database role.
+      'STUDENT',
+    );
+
+  await request(app.getHttpServer())
+    .post(
+      `/events/${unknownId}/payments/${unknownId}/confirm-cash`,
+    )
+    .set(
+      'Authorization',
+      `Bearer ${token}`,
+    )
+    .send({})
+    .expect(403);
+});
+
+it('rejects cash confirmation requests containing client-controlled financial fields', async () => {
+  const student =
+    await getActiveStudentAccount();
+
+  const token =
+    await createAccessToken(
+      student.id,
+      'STUDENT',
+    );
+
+  await request(app.getHttpServer())
+    .post(
+      `/events/${unknownId}/payments/${unknownId}/confirm-cash`,
+    )
+    .set(
+      'Authorization',
+      `Bearer ${token}`,
+    )
+    .send({
+      amount: '0.01',
+
+      confirmedByAccountId:
+        student.id,
+
+      status: 'CONFIRMED',
+    })
+    .expect(400);
+});
+
+it('rejects an unrelated active student attempting to access event cash collection records', async () => {
+  const registration =
+    await getAttendeeWithOwner();
+
+  const event =
+    await prisma.event.findUniqueOrThrow({
+      where: {
+        id: registration.eventId,
+      },
+    });
+
+  const outsider =
+    await prisma.account.findFirstOrThrow({
+      where: {
+        role: 'STUDENT',
+
+        status: 'ACTIVE',
+
+        universityStudentId: {
+          not: null,
+        },
+
+        id: {
+          not: registration.accountId,
+        },
+      },
+
+      orderBy: {
+        id: 'asc',
+      },
+    });
+
+  const primaryClubMembership =
+    await prisma.membership.findFirst({
+      where: {
+        clubId: event.clubId,
+
+        studentId:
+          outsider.universityStudentId!,
+      },
+    });
+
+  expect(primaryClubMembership)
+    .toBeNull();
+
+  const token =
+    await createAccessToken(
+      outsider.id,
+      'STUDENT',
+    );
+
+  await request(app.getHttpServer())
+    .get(
+      `/events/${event.id}/payments/cash`,
+    )
+    .set(
+      'Authorization',
+      `Bearer ${token}`,
+    )
+    .expect(403);
+});
+
+
+it('rejects a previously issued access token after the student account is disabled', async () => {
+  const student =
+    await getActiveStudentAccount();
+
+  const token =
+    await createAccessToken(
+      student.id,
+      'STUDENT',
+    );
+
+  try {
+    await prisma.account.update({
+      where: {
+        id: student.id,
+      },
+
+      data: {
+        status: 'DISABLED',
+      },
+    });
+
+    await request(app.getHttpServer())
+      .post(
+        `/event-registrations/${unknownId}/payments/online`,
+      )
+      .set(
+        'Authorization',
+        `Bearer ${token}`,
+      )
+      .send({})
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .post(
+        `/event-registrations/${unknownId}/payments/cash`,
+      )
+      .set(
+        'Authorization',
+        `Bearer ${token}`,
+      )
+      .send({})
+      .expect(401);
+  } finally {
+    await prisma.account.update({
+      where: {
+        id: student.id,
+      },
+
+      data: {
+        status: student.status,
+      },
+    });
+  }
+});
+
+});
+
   describe('Authentication boundaries', () => {
     it.each([
       ['get', `/events/${unknownId}/manage`],
@@ -370,13 +944,21 @@ it('allows anonymous availability retrieval without exposing private participant
       ['post', `/clubs/${unknownId}/event-images/upload`],
       ['post', `/events/${unknownId}/registrations`],
 
-['get', '/students/me/registrations'],
+      ['get', '/students/me/registrations'],
 
-['get', `/event-registrations/${unknownId}`],
+      ['get', `/event-registrations/${unknownId}`],
 
-['get', `/events/${unknownId}/registrations`],
+      ['get', `/events/${unknownId}/registrations`],
 
-['get', `/events/${unknownId}/registrations/export`],
+      ['get', `/events/${unknownId}/registrations/export`],
+      ['post', `/event-registrations/${unknownId}/payments/cash`],
+
+      ['get', `/event-registrations/${unknownId}/payments`],
+
+      ['get', `/events/${unknownId}/payments/cash`],
+
+      ['post', `/events/${unknownId}/payments/${unknownId}/confirm-cash`],
+      ['post', `/event-registrations/${unknownId}/payments/online`],
     ] as const)(
       'requires authentication for %s %s',
 

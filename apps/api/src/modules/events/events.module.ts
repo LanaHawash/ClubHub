@@ -75,10 +75,16 @@ import {
   EventRegistrationsController,
 } from './event-registrations.controller';
 
+import {
+  PaymentsModule,
+} from '../payments/payments.module';
+
 @Module({
 imports: [
   AuthModule,
   ClubsModule,
+  PaymentsModule,
+
   EventCoreModule,
   JwtModule.register({}),
 ],

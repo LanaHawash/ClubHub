@@ -50,20 +50,33 @@ import {
   EventRegistrationLifecycleService,
 } from './event-registration-lifecycle.service';
 
+import {
+  EventPaymentExpirationService,
+} from '../payments/event-payment-expiration.service';
+
+
 @Injectable()
 export class EventRegistrationsService {
   constructor(
-    private readonly prisma: PrismaService,
+  private readonly prisma: PrismaService,
 
-    private readonly eligibility:
-      EventEligibilityService,
+  private readonly eligibility:
+    EventEligibilityService,
 
-    private readonly organizerParticipation:
-      EventOrganizerParticipationService,
+  private readonly organizerParticipation:
+    EventOrganizerParticipationService,
 
-    private readonly lifecycle:
-      EventRegistrationLifecycleService,
-  ) {}
+  private readonly lifecycle:
+    EventRegistrationLifecycleService,
+
+  private readonly expiration:
+    EventPaymentExpirationService =
+      new EventPaymentExpirationService(
+        prisma,
+        lifecycle,
+        organizerParticipation,
+      ),
+) {}
 
   private conflict(
     code: string,
@@ -461,6 +474,34 @@ async findOwnRegistration(
 
   accountId: string,
 ) {
+
+    await this.assertActiveStudent(
+  this.prisma,
+  accountId,
+);
+
+const ownedRegistration =
+  await this.prisma.eventRegistration.findFirst({
+    where: {
+      id: registrationId,
+      accountId,
+
+      participationType: 'ATTENDEE',
+
+      status: 'PENDING_PAYMENT',
+    },
+
+    select: {
+      id: true,
+    },
+  });
+
+if (ownedRegistration) {
+  await this.expiration.expireRegistration(
+    ownedRegistration.id,
+  );
+}
+
   return this.prisma.$transaction(
     async tx => {
       await this.assertActiveStudent(
@@ -494,20 +535,23 @@ async findOwnRegistration(
 
         initial.eventId,
       );
-        await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id"
-        FROM "Account"
-        WHERE "id" = ${accountId}::uuid
-        FOR UPDATE
-        `;
-
-
       await this.organizerParticipation
-        .synchronizeOrganizers(
-          tx,
+  .synchronizeOrganizers(
+    tx,
+    initial.eventId,
+  );
 
-          initial.eventId,
-        );
+await tx.$queryRaw<{ id: string }[]>`
+  SELECT "id"
+  FROM "Account"
+  WHERE "id" = ${accountId}::uuid
+  FOR UPDATE
+`;
+
+await this.assertActiveStudent(
+  tx,
+  accountId,
+);
 
       const registration =
         await tx.eventRegistration.findFirst({
@@ -569,6 +613,61 @@ await this.organizerParticipation
 
     accountId,
   );
+
+
+  const reconciliationTime =
+  await getEventTransactionTime(
+    this.prisma,
+  );
+
+const dueRegistrations =
+  await this.prisma.eventRegistration.findMany({
+    where: {
+      accountId,
+
+      participationType: 'ATTENDEE',
+
+      status: 'PENDING_PAYMENT',
+
+      OR: [
+        {
+          paymentDeadlineAt: {
+            lte: reconciliationTime,
+          },
+        },
+
+        {
+          event: {
+            registrationDeadlineAt: {
+              lte: reconciliationTime,
+            },
+          },
+        },
+
+        {
+          event: {
+            startsAt: {
+              lte: reconciliationTime,
+            },
+          },
+        },
+      ],
+    },
+
+    select: {
+      id: true,
+    },
+
+    orderBy: {
+      id: 'asc',
+    },
+  });
+
+for (const registration of dueRegistrations) {
+  await this.expiration.expireRegistration(
+    registration.id,
+  );
+}
 
   return this.prisma.$transaction(
     async tx => {
@@ -845,11 +944,33 @@ private async withTransactionRetry<T>(
  const result = await this.withTransactionRetry(
   () => this.prisma.$transaction(
       async tx => {
-        await lockEventWithClubs(
-          tx,
+       await lockEventWithClubs(
+  tx,
+  eventId,
+);
 
-          eventId,
-        );
+await this.assertActiveStudent(
+  tx,
+  accountId,
+);
+
+await this.organizerParticipation
+  .synchronizeOrganizers(
+    tx,
+    eventId,
+  );
+
+await tx.$queryRaw<{ id: string }[]>`
+  SELECT "id"
+  FROM "Account"
+  WHERE "id" = ${accountId}::uuid
+  FOR UPDATE
+`;
+
+await this.assertActiveStudent(
+  tx,
+  accountId,
+);
 
         /*
          * Check active student identity
@@ -904,7 +1025,7 @@ private async withTransactionRetry<T>(
                     };
             }
 
-        const existing =
+        let existing =
           await tx.eventRegistration.findUnique({
             where: {
               eventId_accountId: {
@@ -914,6 +1035,40 @@ private async withTransactionRetry<T>(
               },
             },
           });
+
+          if (
+  existing?.participationType ===
+    'ATTENDEE' &&
+
+  existing.status ===
+    'PENDING_PAYMENT'
+) {
+  await this.expiration.expireUnderEventLock(
+    tx,
+    existing.id,
+  );
+
+  existing =
+    await tx.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId,
+          accountId,
+        },
+      },
+    });
+
+  if (existing?.status === 'EXPIRED') {
+    const reconciledAt =
+      await getEventTransactionTime(tx);
+
+    return this.buildOwnRegistrationView(
+      tx,
+      existing,
+      reconciledAt,
+    );
+  }
+}
 
         /*
          * Repeated registration requests must

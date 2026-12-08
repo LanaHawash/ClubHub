@@ -68,6 +68,14 @@ import {
   assertBoardNominationPayable,
 } from '../../shared/membership/board-nomination-payable';
 
+import {
+  EventPaymentProviderEventsService,
+} from './event-payment-provider-events.service';
+
+import {
+  EventPaymentConfirmationService,
+} from './event-payment-confirmation.service';
+
 @Injectable()
 export class PaymentProviderEventsService {
 
@@ -97,7 +105,20 @@ export class PaymentProviderEventsService {
         new EventRegistrationLifecycleService(),
     ),
 
-      ) {}
+    private readonly eventPaymentEvents:
+    EventPaymentProviderEventsService =
+      new EventPaymentProviderEventsService(
+        prisma,
+        organizerParticipation,
+        new EventRegistrationLifecycleService(),
+        new EventPaymentConfirmationService(
+          new EventRegistrationLifecycleService(),
+        ),
+      ),
+
+
+
+  ) {}
 
   async processSignedEvent(
     signedEvent: SignedProviderPaymentEvent,
@@ -146,34 +167,63 @@ export class PaymentProviderEventsService {
         'This provider event ID has already been used with a different payload.',
     });
     }
-    const initialAttempt =
-      await this.prisma.paymentAttempt.findUnique({
-        where: {
-          provider_providerAttemptRef: {
-            provider: event.provider,
+   const initialAttempt =
+  await this.prisma.paymentAttempt.findUnique({
+    where: {
+      provider_providerAttemptRef: {
+        provider: event.provider,
 
-            providerAttemptRef:
-              event.providerAttemptRef,
-          },
-        },
+        providerAttemptRef:
+          event.providerAttemptRef,
+      },
+    },
 
+    include: {
+      payment: {
         include: {
-          payment: {
-            include: {
-              membershipApplication: true,
-            },
-          },
-        },
-      });
+          membershipApplication: true,
 
-    if (
-      !initialAttempt ||
-      !initialAttempt.payment.membershipApplication
-    ) {
-      throw new NotFoundException(
-        'Payment attempt not found.',
-      );
-    }
+          eventRegistration: true,
+        },
+      },
+    },
+  });
+
+if (!initialAttempt) {
+  throw new NotFoundException(
+    'Payment attempt not found.',
+  );
+}
+
+/*
+ * Event payment callback dispatch.
+ */
+if (
+  initialAttempt.payment.eventRegistration &&
+  initialAttempt.payment.membershipApplicationId === null
+) {
+  return this.eventPaymentEvents
+    .processVerifiedEvent(
+      event,
+
+      payloadDigest,
+
+      receivedAt,
+
+      initialAttempt.id,
+
+      initialAttempt.payment.eventRegistration.eventId,
+    );
+}
+
+/*
+ * Existing membership payment validation.
+ */
+if (!initialAttempt.payment.membershipApplication) {
+  throw new NotFoundException(
+    'Payment attempt not found.',
+  );
+}
 
     const initialApplication =
       initialAttempt.payment.membershipApplication;

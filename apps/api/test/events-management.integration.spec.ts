@@ -5,6 +5,41 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+
+
+
+import { ConfigService } from '@nestjs/config';
+
+import {
+  SimulatedPaymentTimeoutService,
+} from '../src/modules/payments/simulated-payment-timeout.service';
+import {
+  AutomaticPaymentSimulationService,
+} from '../src/modules/payments/automatic-payment-simulation.service';
+import {
+  EventPaymentExpirationService,
+} from '../src/modules/payments/event-payment-expiration.service';
+
+import {
+  EventOnlinePaymentsService,
+} from '../src/modules/payments/event-online-payments.service';
+
+import {
+  SimulatedPaymentProvider,
+} from '../src/modules/payments/providers/simulated-payment.provider';
+
+import {
+  PaymentProviderEventsService,
+} from '../src/modules/payments/payment-provider-events.service';
+
+import {
+  PaymentConfirmationService,
+} from '../src/modules/payments/payment-confirmation.service';
+
+import type {
+  ProviderPaymentOutcome,
+} from '../src/modules/payments/providers/payment-provider.interface';
+
 import {
   EventRosterService,
 } from '../src/modules/events/event-roster.service';
@@ -32,7 +67,10 @@ import {
   getLocalBoardDate,
 } from '../src/shared/membership/board-term';
 
-import { randomUUID } from 'node:crypto';
+import {
+  randomUUID,
+  createHmac,
+} from 'node:crypto';
 
 import {
   PrismaService,
@@ -91,6 +129,14 @@ import {
 import {
   EventRegistrationLifecycleService,
 } from '../src/modules/events/event-registration-lifecycle.service';
+
+import {
+  EventPaymentsService,
+} from '../src/modules/payments/event-payments.service';
+
+import {
+  EventPaymentConfirmationService,
+} from '../src/modules/payments/event-payment-confirmation.service';
 
 
 function createOrganizerParticipationService() {
@@ -5736,6 +5782,177 @@ describe('Sprint 9C - Student registration', () => {
     );
   }
 
+  function eventPaymentsService() {
+  const lifecycle =
+    new EventRegistrationLifecycleService();
+
+  const organizer =
+    new EventOrganizerParticipationService(
+      lifecycle,
+    );
+
+  return new EventPaymentsService(
+    prisma,
+    new ClubAdminAssignmentsService(prisma),
+    organizer,
+    lifecycle,
+    new EventPaymentConfirmationService(
+      lifecycle,
+    ),
+  );
+}
+
+function eventOnlinePaymentServices() {
+  const provider =
+    new SimulatedPaymentProvider(
+      new ConfigService({
+        SIMULATED_PAYMENT_WEBHOOK_SECRET:
+          'integration-test-only-payment-secret-32-characters',
+      }),
+    );
+
+  const online =
+    new EventOnlinePaymentsService(
+      prisma,
+      createOrganizerParticipationService(),
+      provider,
+    );
+
+  const callbacks =
+    new PaymentProviderEventsService(
+      prisma,
+      new ClubEligibilityService(prisma),
+      new PaymentConfirmationService(),
+      provider,
+    );
+
+  return {
+    provider,
+    online,
+    callbacks,
+  };
+}
+
+function eventPaymentExpirationService() {
+  return new EventPaymentExpirationService(
+    prisma,
+    new EventRegistrationLifecycleService(),
+    createOrganizerParticipationService(),
+  );
+}
+
+async function moveEventPaymentDeadline(
+  eventId: string,
+
+  deadline: Date,
+) {
+  await prisma.event.update({
+    where: {
+      id: eventId,
+    },
+
+    data: {
+      registrationDeadlineAt: deadline,
+    },
+  });
+
+  await prisma.eventRegistration.updateMany({
+    where: {
+      eventId,
+
+      participationType: 'ATTENDEE',
+
+      status: 'PENDING_PAYMENT',
+    },
+
+    data: {
+      paymentDeadlineAt: deadline,
+    },
+  });
+}
+
+async function createEventProviderCallback(
+  provider: SimulatedPaymentProvider,
+
+  attemptId: string,
+
+  outcome: ProviderPaymentOutcome,
+
+  options: {
+    amount?: string;
+    occurredAt?: Date;
+    failureCode?: string;
+  } = {},
+) {
+  const attempt =
+    await prisma.paymentAttempt.findUniqueOrThrow({
+      where: {
+        id: attemptId,
+      },
+
+      include: {
+        payment: true,
+      },
+    });
+
+  if (!attempt.providerAttemptRef) {
+    throw new Error(
+      'Expected a provider attempt reference.',
+    );
+  }
+
+  const clock =
+    await prisma.$queryRaw<{ now: Date }[]>`
+      SELECT clock_timestamp() AS now
+    `;
+
+  return provider.createSignedEvent({
+    providerAttemptRef:
+      attempt.providerAttemptRef,
+
+    outcome,
+
+    amount:
+      options.amount ??
+      attempt.payment.amount.toFixed(2),
+
+    currency:
+      attempt.payment.currency,
+
+    occurredAt:
+      options.occurredAt ??
+      clock[0].now,
+
+    failureCode:
+      options.failureCode,
+  });
+}
+
+async function createPendingCashAttendee(
+  eventId: string,
+) {
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      eventId,
+      student.account.id,
+    );
+
+  const selected =
+    await eventPaymentsService()
+      .selectCashPayment(
+        student.account.id,
+        registration.id,
+      );
+
+  return {
+    student,
+    registration,
+    payment: selected.payment,
+  };
+}
+
 function rosterService() {
   return new EventRosterService(
     prisma,
@@ -5846,6 +6063,5940 @@ function rosterService() {
       },
     });
   }
+describe('Sprint 9D - Event payment concurrency', () => {
+  it('allows only one free cash or online attendee to claim the final seat concurrently', async () => {
+    const f = await registrationFixture({
+      capacity: 1,
+      memberFee: '0.00',
+      nonMemberFee: '20.00',
+    });
+
+    const cashAttendee =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const onlineStudent =
+      await createStudent();
+
+    const freeStudent =
+      await createStudent();
+
+    await addActiveMembership(
+      f.club.id,
+      freeStudent.student.id,
+    );
+
+    const registrations =
+      registrationService();
+
+    const payments =
+      eventPaymentsService();
+
+    const onlineRegistration =
+      await registrations.register(
+        f.event.id,
+        onlineStudent.account.id,
+      );
+
+    const {
+      online,
+      provider,
+      callbacks,
+    } = eventOnlinePaymentServices();
+
+    const initiated =
+      await online.initiateOnlinePayment(
+        onlineStudent.account.id,
+        onlineRegistration.id,
+      );
+
+    const signed =
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'SUCCEEDED',
+      );
+
+    const results =
+      await Promise.allSettled([
+        registrations.register(
+          f.event.id,
+          freeStudent.account.id,
+        ),
+
+        payments.confirmCashPayment(
+          f.admin.account.id,
+          f.event.id,
+          cashAttendee.payment.id,
+        ),
+
+        callbacks.processSignedEvent(
+          signed,
+        ),
+      ]);
+
+    expect(
+      await confirmedAttendeeCount(
+        f.event.id,
+      ),
+    ).toBe(1);
+
+    const confirmed =
+      await prisma.eventRegistration.findMany({
+        where: {
+          eventId: f.event.id,
+
+          participationType: 'ATTENDEE',
+
+          status: 'CONFIRMED',
+        },
+      });
+
+    expect(confirmed)
+      .toHaveLength(1);
+
+    const winner = confirmed[0];
+
+    expect([
+      cashAttendee.student.account.id,
+      onlineStudent.account.id,
+      freeStudent.account.id,
+    ]).toContain(winner.accountId);
+
+    const cashPayment =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: cashAttendee.payment.id,
+        },
+      });
+
+    const onlinePayment =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: initiated.paymentId,
+        },
+      });
+
+    if (
+      winner.accountId ===
+      cashAttendee.student.account.id
+    ) {
+      expect(cashPayment.status)
+        .toBe('CONFIRMED');
+
+      expect(results[1].status)
+        .toBe('fulfilled');
+    } else {
+      expect(cashPayment.status)
+        .not.toBe('CONFIRMED');
+
+      expect(results[1].status)
+        .toBe('rejected');
+
+      const cashRegistration =
+        await prisma.eventRegistration
+          .findUniqueOrThrow({
+            where: {
+              id: cashAttendee.registration.id,
+            },
+          });
+
+      expect(cashRegistration).toMatchObject({
+        status: 'CANCELLED',
+        endReason: 'CAPACITY_FILLED',
+      });
+    }
+
+    if (
+      winner.accountId ===
+      onlineStudent.account.id
+    ) {
+      expect(onlinePayment.status)
+        .toBe('CONFIRMED');
+
+      expect(
+        await prisma.eventRefund.count({
+          where: {
+            paymentId: initiated.paymentId,
+          },
+        }),
+      ).toBe(0);
+    } else {
+      expect(onlinePayment.status)
+        .toBe('REFUND_REQUIRED');
+
+      const refund =
+        await prisma.eventRefund
+          .findUniqueOrThrow({
+            where: {
+              paymentId: initiated.paymentId,
+            },
+          });
+
+      expect(refund).toMatchObject({
+        status: 'REQUIRED',
+        reason: 'CAPACITY',
+      });
+
+      expect(refund.amount.toFixed(2))
+        .toBe('20.00');
+    }
+
+    expect(results[2].status)
+      .toBe('fulfilled');
+
+    if (
+      winner.accountId ===
+      freeStudent.account.id
+    ) {
+      expect(winner.paymentStatus)
+        .toBe('NOT_REQUIRED');
+
+      expect(winner.amountDue.isZero())
+        .toBe(true);
+
+      expect(results[0].status)
+        .toBe('fulfilled');
+
+      expect(
+        await prisma.payment.count({
+          where: {
+            eventRegistrationId: winner.id,
+          },
+        }),
+      ).toBe(0);
+    } else {
+      expect(results[0].status)
+        .toBe('rejected');
+    }
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId: winner.id,
+          generation: winner.generation,
+          kind: 'CONFIRMED',
+        },
+      }),
+    ).toBe(1);
+  });
+});
+
+it('allows only one of two concurrent successful online payments to claim the final seat and refunds the other', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+  });
+
+  const firstStudent =
+    await createStudent();
+
+  const secondStudent =
+    await createStudent();
+
+  const registrations =
+    registrationService();
+
+  const firstRegistration =
+    await registrations.register(
+      f.event.id,
+      firstStudent.account.id,
+    );
+
+  const secondRegistration =
+    await registrations.register(
+      f.event.id,
+      secondStudent.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const first =
+    await online.initiateOnlinePayment(
+      firstStudent.account.id,
+      firstRegistration.id,
+    );
+
+  const second =
+    await online.initiateOnlinePayment(
+      secondStudent.account.id,
+      secondRegistration.id,
+    );
+
+  const firstCallback =
+    await createEventProviderCallback(
+      provider,
+      first.attemptId,
+      'SUCCEEDED',
+    );
+
+  const secondCallback =
+    await createEventProviderCallback(
+      provider,
+      second.attemptId,
+      'SUCCEEDED',
+    );
+
+  const results = await Promise.all([
+    callbacks.processSignedEvent(
+      firstCallback,
+    ),
+
+    callbacks.processSignedEvent(
+      secondCallback,
+    ),
+  ]);
+
+  expect(
+    results.filter(
+      result =>
+        result.eventStatus === 'APPLIED',
+    ),
+  ).toHaveLength(1);
+
+  expect(
+    results.filter(
+      result =>
+        result.eventStatus ===
+          'RECONCILIATION_REQUIRED',
+    ),
+  ).toHaveLength(1);
+
+  const payments =
+    await prisma.payment.findMany({
+      where: {
+        id: {
+          in: [
+            first.paymentId,
+            second.paymentId,
+          ],
+        },
+      },
+    });
+
+  const winner =
+    payments.find(
+      payment =>
+        payment.status === 'CONFIRMED',
+    );
+
+  const loser =
+    payments.find(
+      payment =>
+        payment.status === 'REFUND_REQUIRED',
+    );
+
+  expect(winner).toBeDefined();
+
+  expect(loser).toBeDefined();
+
+  expect(winner!.confirmedAt)
+    .not.toBeNull();
+
+  expect(loser!.confirmedAt)
+    .toBeNull();
+
+  const refund =
+    await prisma.eventRefund
+      .findUniqueOrThrow({
+        where: {
+          paymentId: loser!.id,
+        },
+      });
+
+  expect(refund).toMatchObject({
+    status: 'REQUIRED',
+    reason: 'CAPACITY',
+  });
+
+  expect(refund.amount.toFixed(2))
+    .toBe('20.00');
+
+  const winningRegistration =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: winner!.eventRegistrationId!,
+        },
+      });
+
+  const losingRegistration =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: loser!.eventRegistrationId!,
+        },
+      });
+
+  expect(winningRegistration).toMatchObject({
+    status: 'CONFIRMED',
+    paymentStatus: 'PAID',
+  });
+
+  expect(losingRegistration).toMatchObject({
+    status: 'CANCELLED',
+    endReason: 'CAPACITY_FILLED',
+  });
+
+  await Promise.all([
+    callbacks.processSignedEvent(
+      firstCallback,
+    ),
+
+    callbacks.processSignedEvent(
+      secondCallback,
+    ),
+  ]);
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId: {
+          in: [
+            first.paymentId,
+            second.paymentId,
+          ],
+        },
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+});
+
+
+it('processes concurrent identical provider callbacks exactly once', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+  });
+
+  const student =
+    await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const signed =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'SUCCEEDED',
+    );
+
+  const results =
+    await Promise.all([
+      callbacks.processSignedEvent(signed),
+      callbacks.processSignedEvent(signed),
+      callbacks.processSignedEvent(signed),
+    ]);
+
+  expect(
+    results.filter(
+      result => !result.duplicate,
+    ),
+  ).toHaveLength(1);
+
+  expect(
+    results.filter(
+      result => result.duplicate,
+    ),
+  ).toHaveLength(2);
+
+  for (const result of results) {
+    expect(result.eventStatus)
+      .toBe('APPLIED');
+  }
+
+  expect(
+    await prisma.paymentProviderEvent.count({
+      where: {
+        paymentAttemptId:
+          initiated.attemptId,
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          registration.id,
+
+        generation:
+          registration.generation,
+
+        kind: 'CONFIRMED',
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId:
+          initiated.paymentId,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+});
+
+
+
+
+
+  describe('Sprint 9D - Event payment expiration', () => {
+it('executes bulk expiration against PostgreSQL and preserves future registrations', async () => {
+  const dueEvent =
+    await registrationFixture();
+
+  const futureEvent =
+    await registrationFixture();
+
+  const due =
+    await createPendingCashAttendee(
+      dueEvent.event.id,
+    );
+
+  const future =
+    await createPendingCashAttendee(
+      futureEvent.event.id,
+    );
+
+  await moveEventPaymentDeadline(
+    dueEvent.event.id,
+    new Date('2000-01-01T00:00:00Z'),
+  );
+
+  const expiration =
+    eventPaymentExpirationService();
+
+  const expiredCount =
+    await expiration.expireDueRegistrations(
+      100,
+    );
+
+  expect(expiredCount)
+    .toBeGreaterThanOrEqual(1);
+
+  const dueRegistration =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: due.registration.id,
+        },
+      });
+
+  expect(dueRegistration).toMatchObject({
+    status: 'EXPIRED',
+
+    paymentStatus: 'FAILED',
+
+    endReason:
+      'PAYMENT_DEADLINE_EXPIRED',
+  });
+
+  const duePayment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: due.payment.id,
+      },
+    });
+
+  expect(duePayment.status)
+    .toBe('EXPIRED');
+
+  const futureRegistration =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: future.registration.id,
+        },
+      });
+
+  expect(futureRegistration).toMatchObject({
+    status: 'PENDING_PAYMENT',
+
+    paymentStatus: 'PENDING',
+  });
+
+  const futurePayment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: future.payment.id,
+      },
+    });
+
+  expect(futurePayment.status)
+    .toBe('AWAITING_CASH');
+
+  await expiration.expireDueRegistrations(
+    100,
+  );
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          due.registration.id,
+
+        generation:
+          due.registration.generation,
+
+        kind: 'EXPIRED',
+      },
+    }),
+  ).toBe(1);
+});
+
+it('does not restore an invalidated online payment attempt when organizer conversion reopens capacity', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+  });
+
+  const cashAttendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  const student =
+    await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  await eventPaymentsService()
+    .confirmCashPayment(
+      f.admin.account.id,
+      f.event.id,
+      cashAttendee.payment.id,
+    );
+
+  const invalidated =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.attemptId,
+        },
+      });
+
+  expect(invalidated.eventInvalidatedAt)
+    .not.toBeNull();
+
+  expect(invalidated.eventInvalidationReason)
+    .toBe('CAPACITY_FILLED');
+
+  await addActiveMembership(
+    f.club.id,
+    cashAttendee.student.student.id,
+  );
+
+  await prisma.boardAppointment.create({
+    data: {
+      clubId: f.club.id,
+
+      studentId:
+        cashAttendee.student.student.id,
+
+      position: 'Board Member',
+
+      startDate:
+        new Date(Date.now() - DAY_MS),
+
+      endDate:
+        new Date(Date.now() + 180 * DAY_MS),
+    },
+  });
+
+  await registrationService()
+    .findOwnRegistration(
+      cashAttendee.registration.id,
+      cashAttendee.student.account.id,
+    );
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+
+  const reopened =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.attemptId,
+        },
+      });
+
+  expect(reopened.eventInvalidatedAt)
+    .toEqual(
+      invalidated.eventInvalidatedAt,
+    );
+
+  await expect(
+    online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 409,
+
+    response: {
+      code: 'PAYMENT_ALREADY_PROCESSING',
+    },
+  });
+
+  const result =
+    await callbacks.processSignedEvent(
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'SUCCEEDED',
+      ),
+    );
+
+  expect(result).toMatchObject({
+    eventStatus:
+      'RECONCILIATION_REQUIRED',
+
+    refundRequired: true,
+
+    attemptStatus:
+      'LATE_SUCCESS_REFUND_REQUIRED',
+  });
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(stored).toMatchObject({
+    status: 'CANCELLED',
+
+    endReason: 'CAPACITY_FILLED',
+  });
+
+  const refund =
+    await prisma.eventRefund
+      .findUniqueOrThrow({
+        where: {
+          paymentId:
+            initiated.paymentId,
+        },
+      });
+
+  expect(refund).toMatchObject({
+    status: 'REQUIRED',
+
+    reason: 'CAPACITY',
+  });
+
+  expect(refund.amount.toFixed(2))
+    .toBe('20.00');
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+});
+
+
+it('rejects attendance fulfillment after the event starts even when the expiration job has not executed', async () => {
+  const f = await registrationFixture();
+
+  const student =
+    await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const clock =
+    await prisma.$queryRaw<{ now: Date }[]>`
+      SELECT clock_timestamp() AS now
+    `;
+
+  const now = clock[0].now;
+
+  const startsAt =
+    new Date(
+      now.getTime() - 60_000,
+    );
+
+  const nominalDeadline =
+    new Date(
+      startsAt.getTime() - 60_000,
+    );
+
+  const initiatedAt =
+    new Date(
+      nominalDeadline.getTime() - 60_000,
+    );
+
+  await moveEventPaymentDeadline(
+    f.event.id,
+    nominalDeadline,
+  );
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      startsAt,
+    },
+  });
+
+  await prisma.paymentAttempt.update({
+    where: {
+      id: initiated.attemptId,
+    },
+
+    data: {
+      initiatedAt,
+
+      nominalDeadlineAt:
+        nominalDeadline,
+
+      processingGraceEndsAt:
+        startsAt,
+    },
+  });
+
+  const result =
+    await callbacks.processSignedEvent(
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'SUCCEEDED',
+      ),
+    );
+
+  expect(result).toMatchObject({
+    eventStatus:
+      'RECONCILIATION_REQUIRED',
+
+    refundRequired: true,
+
+    attemptStatus:
+      'LATE_SUCCESS_REFUND_REQUIRED',
+  });
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+ expect(stored).toMatchObject({
+  status: 'EXPIRED',
+
+  paymentStatus: 'FAILED',
+
+  endReason:
+    'PAYMENT_DEADLINE_EXPIRED',
+});
+
+  const payment =
+    await prisma.payment
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.paymentId,
+        },
+      });
+
+  expect(payment).toMatchObject({
+    status: 'REFUND_REQUIRED',
+
+    confirmedAt: null,
+  });
+
+  const refund =
+    await prisma.eventRefund
+      .findUniqueOrThrow({
+        where: {
+          paymentId:
+            initiated.paymentId,
+        },
+      });
+
+  expect(refund).toMatchObject({
+    reason: 'LATE_CAPTURE',
+
+    status: 'REQUIRED',
+  });
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+
+  await eventPaymentExpirationService()
+    .expireRegistration(
+      registration.id,
+    );
+
+  const finalRegistration =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(finalRegistration).toMatchObject({
+    status: 'EXPIRED',
+
+    endReason:
+      'PAYMENT_DEADLINE_EXPIRED',
+  });
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId:
+          initiated.paymentId,
+      },
+    }),
+  ).toBe(1);
+});
+
+
+  it('expires unpaid and pending cash registrations exactly once while preserving confirmed participation', async () => {
+    const f = await registrationFixture({
+      capacity: 5,
+    });
+
+    const unpaidStudent =
+      await createStudent();
+
+    const unpaid =
+      await registrationService().register(
+        f.event.id,
+        unpaidStudent.account.id,
+      );
+
+    const pendingCash =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const confirmedCash =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    await eventPaymentsService()
+      .confirmCashPayment(
+        f.admin.account.id,
+        f.event.id,
+        confirmedCash.payment.id,
+      );
+
+    await moveEventPaymentDeadline(
+      f.event.id,
+      new Date(Date.now() - 60_000),
+    );
+
+    const expiration =
+      eventPaymentExpirationService();
+
+    expect(
+      await expiration.expireRegistration(
+        unpaid.id,
+      ),
+    ).toBe(true);
+
+    expect(
+      await expiration.expireRegistration(
+        pendingCash.registration.id,
+      ),
+    ).toBe(true);
+
+    for (const registrationId of [
+      unpaid.id,
+      pendingCash.registration.id,
+    ]) {
+      expect(
+        await expiration.expireRegistration(
+          registrationId,
+        ),
+      ).toBe(false);
+
+      const stored =
+        await prisma.eventRegistration
+          .findUniqueOrThrow({
+            where: {
+              id: registrationId,
+            },
+          });
+
+      expect(stored).toMatchObject({
+        status: 'EXPIRED',
+
+        paymentStatus: 'FAILED',
+
+        endReason:
+          'PAYMENT_DEADLINE_EXPIRED',
+      });
+
+      expect(
+        await prisma.eventRegistrationHistory.count({
+          where: {
+            registrationId,
+
+            generation:
+              stored.generation,
+
+            kind: 'EXPIRED',
+          },
+        }),
+      ).toBe(1);
+    }
+
+    const cashPayment =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: pendingCash.payment.id,
+        },
+      });
+
+    expect(cashPayment).toMatchObject({
+      status: 'EXPIRED',
+      confirmedAt: null,
+    });
+
+    expect(
+      await expiration.expireRegistration(
+        confirmedCash.registration.id,
+      ),
+    ).toBe(false);
+
+    const confirmed =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            id: confirmedCash.registration.id,
+          },
+        });
+
+    expect(confirmed).toMatchObject({
+      status: 'CONFIRMED',
+      paymentStatus: 'PAID',
+    });
+
+    expect(
+      await confirmedAttendeeCount(
+        f.event.id,
+      ),
+    ).toBe(1);
+
+    const organizer =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            eventId_accountId: {
+              eventId: f.event.id,
+              accountId: f.admin.account.id,
+            },
+          },
+        });
+
+    expect(
+      await expiration.expireRegistration(
+        organizer.id,
+      ),
+    ).toBe(false);
+
+    expect(organizer).toMatchObject({
+      participationType: 'ORGANIZER',
+      status: 'CONFIRMED',
+    });
+  });
+
+  it('does not expire a pending registration before its nominal payment deadline', async () => {
+    const f = await registrationFixture();
+
+    const attendee =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const expiration =
+      eventPaymentExpirationService();
+
+    expect(
+      await expiration.expireRegistration(
+        attendee.registration.id,
+      ),
+    ).toBe(false);
+
+    const stored =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            id: attendee.registration.id,
+          },
+        });
+
+    expect(stored).toMatchObject({
+      status: 'PENDING_PAYMENT',
+      paymentStatus: 'PENDING',
+    });
+
+    const payment =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: attendee.payment.id,
+        },
+      });
+
+    expect(payment.status)
+      .toBe('AWAITING_CASH');
+  });
+
+  it('expires a registration after definitive online failure while preserving failed payment evidence', async () => {
+    const f = await registrationFixture();
+
+    const student = await createStudent();
+
+    const registration =
+      await registrationService().register(
+        f.event.id,
+        student.account.id,
+      );
+
+    const {
+      online,
+      provider,
+      callbacks,
+    } = eventOnlinePaymentServices();
+
+    const initiated =
+      await online.initiateOnlinePayment(
+        student.account.id,
+        registration.id,
+      );
+
+    await callbacks.processSignedEvent(
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'FAILED',
+      ),
+    );
+
+    await moveEventPaymentDeadline(
+      f.event.id,
+      new Date(Date.now() - 60_000),
+    );
+
+    expect(
+      await eventPaymentExpirationService()
+        .expireRegistration(
+          registration.id,
+        ),
+    ).toBe(true);
+
+    const stored =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            id: registration.id,
+          },
+        });
+
+    expect(stored).toMatchObject({
+      status: 'EXPIRED',
+      paymentStatus: 'FAILED',
+      endReason:
+        'PAYMENT_DEADLINE_EXPIRED',
+    });
+
+    const payment =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: initiated.paymentId,
+        },
+      });
+
+    const attempt =
+      await prisma.paymentAttempt
+        .findUniqueOrThrow({
+          where: {
+            id: initiated.attemptId,
+          },
+        });
+
+    expect(payment.status)
+      .toBe('FAILED');
+
+    expect(attempt.status)
+      .toBe('FAILED');
+
+    expect(attempt.resolvedAt)
+      .not.toBeNull();
+
+    expect(
+      await prisma.paymentProviderEvent.count({
+        where: {
+          paymentAttemptId:
+            initiated.attemptId,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await confirmedAttendeeCount(
+        f.event.id,
+      ),
+    ).toBe(0);
+  });
+
+
+it('preserves a qualifying online attempt after the nominal deadline and confirms it during grace', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const clock =
+    await prisma.$queryRaw<{ now: Date }[]>`
+      SELECT clock_timestamp() AS now
+    `;
+
+  const now = clock[0].now;
+
+  const nominalDeadline =
+    new Date(
+      now.getTime() - 60_000,
+    );
+
+  const initiatedAt =
+    new Date(
+      nominalDeadline.getTime() - 60_000,
+    );
+
+  const graceEndsAt =
+    new Date(
+      nominalDeadline.getTime() +
+        30 * 60_000,
+    );
+
+  await moveEventPaymentDeadline(
+    f.event.id,
+    nominalDeadline,
+  );
+
+  await prisma.paymentAttempt.update({
+    where: {
+      id: initiated.attemptId,
+    },
+
+    data: {
+      initiatedAt,
+
+      nominalDeadlineAt:
+        nominalDeadline,
+
+      processingGraceEndsAt:
+        graceEndsAt,
+    },
+  });
+
+  expect(
+    await eventPaymentExpirationService()
+      .expireRegistration(
+        registration.id,
+      ),
+  ).toBe(false);
+
+  const result =
+    await callbacks.processSignedEvent(
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'SUCCEEDED',
+      ),
+    );
+
+  expect(result).toMatchObject({
+    eventStatus: 'APPLIED',
+    registrationStatus: 'CONFIRMED',
+    paymentStatus: 'CONFIRMED',
+    attemptStatus: 'SUCCEEDED',
+  });
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+});
+
+it('expires an online attempt after grace and records a refund without restoring attendance when a late capture arrives', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const clock =
+    await prisma.$queryRaw<{ now: Date }[]>`
+      SELECT clock_timestamp() AS now
+    `;
+
+  const now = clock[0].now;
+
+  const nominalDeadline =
+    new Date(
+      now.getTime() - 31 * 60_000,
+    );
+
+  const initiatedAt =
+    new Date(
+      nominalDeadline.getTime() - 60_000,
+    );
+
+  const graceEndsAt =
+    new Date(
+      nominalDeadline.getTime() +
+        30 * 60_000,
+    );
+
+  await moveEventPaymentDeadline(
+    f.event.id,
+    nominalDeadline,
+  );
+
+  await prisma.paymentAttempt.update({
+    where: {
+      id: initiated.attemptId,
+    },
+
+    data: {
+      initiatedAt,
+
+      nominalDeadlineAt:
+        nominalDeadline,
+
+      processingGraceEndsAt:
+        graceEndsAt,
+    },
+  });
+
+  const expiration =
+    eventPaymentExpirationService();
+
+  expect(
+    await expiration.expireRegistration(
+      registration.id,
+    ),
+  ).toBe(true);
+
+  expect(
+    await expiration.expireRegistration(
+      registration.id,
+    ),
+  ).toBe(false);
+
+  const expiredAttempt =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.attemptId,
+        },
+      });
+
+  expect(expiredAttempt.status)
+    .toBe('EXPIRED');
+
+  const expiredPayment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: initiated.paymentId,
+      },
+    });
+
+  expect(expiredPayment.status)
+    .toBe('EXPIRED');
+
+  const callback =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'SUCCEEDED',
+    );
+
+  const result =
+    await callbacks.processSignedEvent(
+      callback,
+    );
+
+  expect(result).toMatchObject({
+    eventStatus:
+      'RECONCILIATION_REQUIRED',
+
+    refundRequired: true,
+
+    attemptStatus:
+      'LATE_SUCCESS_REFUND_REQUIRED',
+  });
+
+  await callbacks.processSignedEvent(
+    callback,
+  );
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(stored).toMatchObject({
+    status: 'EXPIRED',
+    paymentStatus: 'FAILED',
+    endReason:
+      'PAYMENT_DEADLINE_EXPIRED',
+  });
+
+  const refunds =
+    await prisma.eventRefund.findMany({
+      where: {
+        paymentId: initiated.paymentId,
+      },
+    });
+
+  expect(refunds).toHaveLength(1);
+
+  expect(refunds[0]).toMatchObject({
+    status: 'REQUIRED',
+    reason: 'LATE_CAPTURE',
+    generation: registration.generation,
+  });
+
+  expect(refunds[0].amount.toFixed(2))
+    .toBe('20.00');
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          registration.id,
+
+        kind: 'EXPIRED',
+      },
+    }),
+  ).toBe(1);
+});
+
+it('reconciles a timed-out simulated event payment through a verified failure callback and permits retry', async () => {
+  const f = await registrationFixture();
+
+  const student =
+    await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const first =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const clock =
+    await prisma.$queryRaw<{ now: Date }[]>`
+      SELECT clock_timestamp() AS now
+    `;
+
+  await prisma.paymentAttempt.update({
+    where: {
+      id: first.attemptId,
+    },
+
+    data: {
+      initiatedAt: new Date(
+        clock[0].now.getTime() -
+          180_000,
+      ),
+    },
+  });
+
+  const timeout =
+    new SimulatedPaymentTimeoutService(
+      prisma,
+
+      new ConfigService({
+        NODE_ENV: 'test',
+
+        ENABLE_PAYMENT_SIMULATION:
+          'true',
+
+        ENABLE_AUTOMATIC_PAYMENT_SIMULATION:
+          'true',
+      }),
+
+      provider,
+
+      callbacks,
+    );
+
+  await timeout.reconcileTimedOutAttempts(
+    crypto.randomUUID(),
+  );
+
+  const unaffected =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: first.attemptId,
+        },
+      });
+
+  expect(unaffected.status)
+    .toBe('PROCESSING');
+
+ console.time('First global timeout reconciliation');
+
+await timeout.reconcileTimedOutAttempts(
+  undefined,
+  registration.id,
+);
+
+console.timeEnd('First global timeout reconciliation');
+
+  const attempt =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: first.attemptId,
+        },
+      });
+
+  expect(attempt).toMatchObject({
+    status: 'FAILED',
+
+    failureCode:
+      'SIMULATED_PAYMENT_TIMEOUT',
+  });
+
+  expect(attempt.resolvedAt)
+    .not.toBeNull();
+
+  const payment =
+    await prisma.payment
+      .findUniqueOrThrow({
+        where: {
+          id: first.paymentId,
+        },
+      });
+
+  expect(payment.status)
+    .toBe('FAILED');
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(stored).toMatchObject({
+    status: 'PENDING_PAYMENT',
+
+    paymentStatus: 'FAILED',
+  });
+
+  expect(
+    await prisma.paymentProviderEvent.count({
+      where: {
+        paymentAttemptId:
+          first.attemptId,
+
+        outcome: 'FAILED',
+      },
+    }),
+  ).toBe(1);
+
+  console.time('Second global timeout reconciliation');
+
+await timeout.reconcileTimedOutAttempts(
+  undefined,
+  registration.id,
+);
+
+console.timeEnd('Second global timeout reconciliation');
+
+  expect(
+    await prisma.paymentProviderEvent.count({
+      where: {
+        paymentAttemptId:
+          first.attemptId,
+      },
+    }),
+  ).toBe(1);
+
+  const retry =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  expect(retry.paymentId)
+    .not.toBe(first.paymentId);
+
+  expect(retry.attemptId)
+    .not.toBe(first.attemptId);
+
+  expect(retry.payment.amount)
+    .toBe(first.payment.amount);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+});
+
+it('reconciles expired cash registration when the owner retrieves payment history without waiting for the scheduler', async () => {
+  const f = await registrationFixture();
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  await moveEventPaymentDeadline(
+    f.event.id,
+
+    new Date(Date.now() - 60_000),
+  );
+
+  const before =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: attendee.registration.id,
+        },
+      });
+
+  expect(before.status)
+    .toBe('PENDING_PAYMENT');
+
+  const payments =
+    eventPaymentsService();
+
+  const history =
+    await payments.getPaymentHistory(
+      attendee.student.account.id,
+
+      attendee.registration.id,
+    );
+
+  expect(history).toMatchObject({
+    registrationStatus: 'EXPIRED',
+
+    paymentStatus: 'FAILED',
+  });
+
+  expect(history.payments).toEqual([
+    expect.objectContaining({
+      id: attendee.payment.id,
+
+      status: 'EXPIRED',
+
+      confirmedAt: null,
+    }),
+  ]);
+
+  await payments.getPaymentHistory(
+    attendee.student.account.id,
+
+    attendee.registration.id,
+  );
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          attendee.registration.id,
+
+        generation:
+          attendee.registration.generation,
+
+        kind: 'EXPIRED',
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+});
+
+it('does not allow an unrelated account to trigger expiration through payment history retrieval', async () => {
+  const f = await registrationFixture();
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  const outsider =
+    await createStudent();
+
+  await moveEventPaymentDeadline(
+    f.event.id,
+
+    new Date(Date.now() - 60_000),
+  );
+
+  await expect(
+    eventPaymentsService()
+      .getPaymentHistory(
+        outsider.account.id,
+
+        attendee.registration.id,
+      ),
+  ).rejects.toMatchObject({
+    status: 404,
+  });
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: attendee.registration.id,
+        },
+      });
+
+  expect(stored.status)
+    .toBe('PENDING_PAYMENT');
+
+  const payment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: attendee.payment.id,
+      },
+    });
+
+  expect(payment.status)
+    .toBe('AWAITING_CASH');
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          attendee.registration.id,
+
+        kind: 'EXPIRED',
+      },
+    }),
+  ).toBe(0);
+});
+
+it('reconciles expired participation when the owner retrieves registration details', async () => {
+  const f = await registrationFixture();
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  await moveEventPaymentDeadline(
+    f.event.id,
+
+    new Date(Date.now() - 60_000),
+  );
+
+  const details =
+    await registrationService()
+      .findOwnRegistration(
+        attendee.registration.id,
+
+        attendee.student.account.id,
+      );
+
+  expect(details).toMatchObject({
+    id: attendee.registration.id,
+
+    status: 'EXPIRED',
+
+    paymentStatus: 'FAILED',
+
+    endReason:
+      'PAYMENT_DEADLINE_EXPIRED',
+
+    canPay: false,
+
+    canCancel: false,
+
+    canRequestWithdrawal: false,
+  });
+
+  const payment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: attendee.payment.id,
+      },
+    });
+
+  expect(payment.status)
+    .toBe('EXPIRED');
+
+  await registrationService()
+    .findOwnRegistration(
+      attendee.registration.id,
+
+      attendee.student.account.id,
+    );
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          attendee.registration.id,
+
+        generation:
+          attendee.registration.generation,
+
+        kind: 'EXPIRED',
+      },
+    }),
+  ).toBe(1);
+});
+
+it('reconciles due registrations before applying student registration status filters and pagination', async () => {
+  const dueEvent =
+    await registrationFixture();
+
+  const futureEvent =
+    await registrationFixture();
+
+  const student =
+    await createStudent();
+
+  const service =
+    registrationService();
+
+  const due =
+    await service.register(
+      dueEvent.event.id,
+
+      student.account.id,
+    );
+
+  const future =
+    await service.register(
+      futureEvent.event.id,
+
+      student.account.id,
+    );
+
+  await moveEventPaymentDeadline(
+    dueEvent.event.id,
+
+    new Date(Date.now() - 60_000),
+  );
+
+  const expired =
+    await service.findMyRegistrations(
+      student.account.id,
+
+      {
+        status: 'EXPIRED',
+
+        page: 1,
+
+        limit: 10,
+      },
+    );
+
+  expect(expired).toHaveLength(1);
+
+  expect(expired[0]).toMatchObject({
+    id: due.id,
+
+    status: 'EXPIRED',
+
+    paymentStatus: 'FAILED',
+
+    canPay: false,
+  });
+
+  const pending =
+    await service.findMyRegistrations(
+      student.account.id,
+
+      {
+        status: 'PENDING_PAYMENT',
+
+        page: 1,
+
+        limit: 10,
+      },
+    );
+
+  expect(pending).toHaveLength(1);
+
+  expect(pending[0]).toMatchObject({
+    id: future.id,
+
+    status: 'PENDING_PAYMENT',
+
+    paymentStatus: 'PENDING',
+  });
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: due.id,
+
+        kind: 'EXPIRED',
+      },
+    }),
+  ).toBe(1);
+});
+
+it('preserves a qualifying online payment during grace when retrieving registration details and lists', async () => {
+  const f = await registrationFixture();
+
+  const student =
+    await createStudent();
+
+  const registrations =
+    registrationService();
+
+  const registration =
+    await registrations.register(
+      f.event.id,
+
+      student.account.id,
+    );
+
+  const { online } =
+    eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+
+      registration.id,
+    );
+
+  const clock =
+    await prisma.$queryRaw<{ now: Date }[]>`
+      SELECT clock_timestamp() AS now
+    `;
+
+  const nominalDeadline =
+    new Date(
+      clock[0].now.getTime() - 60_000,
+    );
+
+  await moveEventPaymentDeadline(
+    f.event.id,
+
+    nominalDeadline,
+  );
+
+  await prisma.paymentAttempt.update({
+    where: {
+      id: initiated.attemptId,
+    },
+
+    data: {
+      initiatedAt: new Date(
+        nominalDeadline.getTime() - 60_000,
+      ),
+
+      nominalDeadlineAt:
+        nominalDeadline,
+
+      processingGraceEndsAt: new Date(
+        nominalDeadline.getTime() +
+          30 * 60_000,
+      ),
+    },
+  });
+
+  const details =
+    await registrations.findOwnRegistration(
+      registration.id,
+
+      student.account.id,
+    );
+
+  expect(details).toMatchObject({
+    status: 'PENDING_PAYMENT',
+
+    paymentStatus: 'PENDING',
+
+    canPay: false,
+
+    canCancel: false,
+  });
+
+  const pending =
+    await registrations.findMyRegistrations(
+      student.account.id,
+
+      {
+        status: 'PENDING_PAYMENT',
+      },
+    );
+
+  expect(pending).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: registration.id,
+
+        status: 'PENDING_PAYMENT',
+      }),
+    ]),
+  );
+
+  const attempt =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.attemptId,
+        },
+      });
+
+  expect(attempt.status)
+    .toBe('PROCESSING');
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          registration.id,
+
+        kind: 'EXPIRED',
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+});
+
+it('uses an earlier approved event deadline when initiating a new online payment', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const clock =
+    await prisma.$queryRaw<{ now: Date }[]>`
+      SELECT clock_timestamp() AS now
+    `;
+
+  const earlierDeadline = new Date(
+    clock[0].now.getTime() + 60_000,
+  );
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(
+    stored.paymentDeadlineAt!.getTime(),
+  ).toBeGreaterThan(
+    earlierDeadline.getTime(),
+  );
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      registrationDeadlineAt:
+        earlierDeadline,
+    },
+  });
+
+  const { online } =
+    eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const attempt =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.attemptId,
+        },
+      });
+
+  expect(attempt.nominalDeadlineAt)
+    .toEqual(earlierDeadline);
+
+  const event =
+    await prisma.event.findUniqueOrThrow({
+      where: {
+        id: f.event.id,
+      },
+    });
+
+  expect(
+    attempt.processingGraceEndsAt.getTime(),
+  ).toBe(
+    Math.min(
+      earlierDeadline.getTime() +
+        30 * 60_000,
+
+      event.startsAt!.getTime(),
+    ),
+  );
+});
+
+it('immediately expires a registration when definitive online failure arrives after the nominal deadline', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const clock =
+    await prisma.$queryRaw<{ now: Date }[]>`
+      SELECT clock_timestamp() AS now
+    `;
+
+  const nominalDeadline = new Date(
+    clock[0].now.getTime() - 60_000,
+  );
+
+  await moveEventPaymentDeadline(
+    f.event.id,
+    nominalDeadline,
+  );
+
+  await prisma.paymentAttempt.update({
+    where: {
+      id: initiated.attemptId,
+    },
+
+    data: {
+      initiatedAt: new Date(
+        nominalDeadline.getTime() -
+          60_000,
+      ),
+
+      nominalDeadlineAt:
+        nominalDeadline,
+
+      processingGraceEndsAt: new Date(
+        nominalDeadline.getTime() +
+          30 * 60_000,
+      ),
+    },
+  });
+
+  const signed =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'FAILED',
+    );
+
+  await callbacks.processSignedEvent(
+    signed,
+  );
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(stored).toMatchObject({
+    status: 'EXPIRED',
+
+    paymentStatus: 'FAILED',
+
+    endReason:
+      'PAYMENT_DEADLINE_EXPIRED',
+  });
+
+  const payment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: initiated.paymentId,
+      },
+    });
+
+  expect(payment.status)
+    .toBe('FAILED');
+
+  await callbacks.processSignedEvent(
+    signed,
+  );
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          registration.id,
+
+        kind: 'EXPIRED',
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+});
+
+it('reconciles an expired pending payment during repeated registration without creating a new generation', async () => {
+  const f = await registrationFixture();
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  await moveEventPaymentDeadline(
+    f.event.id,
+
+    new Date(Date.now() - 60_000),
+  );
+
+  const repeated =
+    await registrationService().register(
+      f.event.id,
+
+      attendee.student.account.id,
+    );
+
+  expect(repeated).toMatchObject({
+    id: attendee.registration.id,
+
+    generation:
+      attendee.registration.generation,
+
+    status: 'EXPIRED',
+
+    paymentStatus: 'FAILED',
+
+    canPay: false,
+  });
+
+  const payment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: attendee.payment.id,
+      },
+    });
+
+  expect(payment.status)
+    .toBe('EXPIRED');
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          attendee.registration.id,
+
+        kind: 'EXPIRED',
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+});
+
+
+
+
+
+});
+
+  describe('Sprint 9D - Event online payments', () => {
+  it('initiates one online payment concurrently using the frozen quote without reserving a seat', async () => {
+    const f = await registrationFixture({
+      capacity: 1,
+    });
+
+    const student = await createStudent();
+
+    const registration =
+      await registrationService().register(
+        f.event.id,
+        student.account.id,
+      );
+
+    await prisma.event.update({
+      where: {
+        id: f.event.id,
+      },
+
+      data: {
+        nonMemberFee: '35.00',
+      },
+    });
+
+    const { online } =
+      eventOnlinePaymentServices();
+
+    const results = await Promise.all([
+      online.initiateOnlinePayment(
+        student.account.id,
+        registration.id,
+      ),
+
+      online.initiateOnlinePayment(
+        student.account.id,
+        registration.id,
+      ),
+    ]);
+
+    expect(results[0].paymentId)
+      .toBe(results[1].paymentId);
+
+    expect(results[0].attemptId)
+      .toBe(results[1].attemptId);
+
+    expect(
+      results.filter(
+        result => !result.existingAttempt,
+      ),
+    ).toHaveLength(1);
+
+    expect(results[0].payment)
+      .toMatchObject({
+        method: 'ONLINE',
+        provider: 'SIMULATED',
+        status: 'PROCESSING',
+        amount: '20.00',
+        currency: 'ILS',
+      });
+
+    expect(
+      await prisma.payment.count({
+        where: {
+          eventRegistrationId:
+            registration.id,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await prisma.paymentAttempt.count({
+        where: {
+          paymentId:
+            results[0].paymentId,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(0);
+
+    const stored =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            id: registration.id,
+          },
+        });
+
+    expect(stored).toMatchObject({
+      status: 'PENDING_PAYMENT',
+      paymentStatus: 'PENDING',
+    });
+  });
+
+  it('confirms a verified successful payment exactly once without creating a membership', async () => {
+    const f = await registrationFixture({
+      capacity: 1,
+    });
+
+    const student = await createStudent();
+
+    const registration =
+      await registrationService().register(
+        f.event.id,
+        student.account.id,
+      );
+
+    const {
+      online,
+      provider,
+      callbacks,
+    } = eventOnlinePaymentServices();
+
+    const initiated =
+      await online.initiateOnlinePayment(
+        student.account.id,
+        registration.id,
+      );
+
+    const membershipsBefore =
+      await prisma.membership.count({
+        where: {
+          studentId: student.student.id,
+        },
+      });
+
+    const signed =
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'SUCCEEDED',
+      );
+
+    const first =
+      await callbacks.processSignedEvent(
+        signed,
+      );
+
+    expect(first).toMatchObject({
+      duplicate: false,
+      eventStatus: 'APPLIED',
+      registrationStatus: 'CONFIRMED',
+      paymentStatus: 'CONFIRMED',
+      attemptStatus: 'SUCCEEDED',
+    });
+
+    const repeated =
+      await callbacks.processSignedEvent(
+        signed,
+      );
+
+    expect(repeated).toMatchObject({
+      duplicate: true,
+      eventStatus: 'APPLIED',
+      attemptStatus: 'SUCCEEDED',
+    });
+
+    const payment =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: initiated.paymentId,
+        },
+      });
+
+    const stored =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            id: registration.id,
+          },
+        });
+
+    expect(payment).toMatchObject({
+      status: 'CONFIRMED',
+      confirmedByAccountId: null,
+    });
+
+    expect(stored).toMatchObject({
+      status: 'CONFIRMED',
+      paymentStatus: 'PAID',
+    });
+
+    expect(payment.confirmedAt)
+      .not.toBeNull();
+
+    expect(stored.confirmedAt)
+      .toEqual(payment.confirmedAt);
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(1);
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId: student.student.id,
+        },
+      }),
+    ).toBe(membershipsBefore);
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId: registration.id,
+          kind: 'CONFIRMED',
+          generation: registration.generation,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await prisma.paymentProviderEvent.count({
+        where: {
+          paymentAttemptId:
+            initiated.attemptId,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await prisma.eventRefund.count({
+        where: {
+          paymentId: initiated.paymentId,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('rejects invalid signatures and incorrect amounts without confirming attendance', async () => {
+    const f = await registrationFixture();
+
+    const student = await createStudent();
+
+    const registration =
+      await registrationService().register(
+        f.event.id,
+        student.account.id,
+      );
+
+    const {
+      online,
+      provider,
+      callbacks,
+    } = eventOnlinePaymentServices();
+
+    const initiated =
+      await online.initiateOnlinePayment(
+        student.account.id,
+        registration.id,
+      );
+
+    const valid =
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'SUCCEEDED',
+      );
+
+    await expect(
+      callbacks.processSignedEvent({
+        ...valid,
+        signature: 'invalid-signature',
+      }),
+    ).rejects.toMatchObject({
+      status: 401,
+    });
+
+    const incorrectAmount =
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'SUCCEEDED',
+        {
+          amount: '1.00',
+        },
+      );
+
+    await expect(
+      callbacks.processSignedEvent(
+        incorrectAmount,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: {
+        code: 'PAYMENT_AMOUNT_MISMATCH',
+      },
+    });
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(0);
+
+    const payment =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: initiated.paymentId,
+        },
+      });
+
+    expect(payment).toMatchObject({
+      status: 'PROCESSING',
+      confirmedAt: null,
+    });
+
+    expect(
+      await prisma.paymentProviderEvent.count({
+        where: {
+          paymentAttemptId:
+            initiated.attemptId,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('creates a separate payment on definitive failure retry and preserves the original quote', async () => {
+    const f = await registrationFixture();
+
+    const student = await createStudent();
+
+    const registration =
+      await registrationService().register(
+        f.event.id,
+        student.account.id,
+      );
+
+    const {
+      online,
+      provider,
+      callbacks,
+    } = eventOnlinePaymentServices();
+
+    const first =
+      await online.initiateOnlinePayment(
+        student.account.id,
+        registration.id,
+      );
+
+    const failed =
+      await createEventProviderCallback(
+        provider,
+        first.attemptId,
+        'FAILED',
+        {
+          failureCode: 'SIMULATED_DECLINE',
+        },
+      );
+
+    await callbacks.processSignedEvent(
+      failed,
+    );
+
+    const failedRegistration =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            id: registration.id,
+          },
+        });
+
+    expect(failedRegistration)
+      .toMatchObject({
+        status: 'PENDING_PAYMENT',
+        paymentStatus: 'FAILED',
+      });
+
+    const second =
+      await online.initiateOnlinePayment(
+        student.account.id,
+        registration.id,
+      );
+
+    expect(second.paymentId)
+      .not.toBe(first.paymentId);
+
+    expect(second.attemptId)
+      .not.toBe(first.attemptId);
+
+    expect(second.generation)
+      .toBe(first.generation);
+
+    expect(second.payment.amount)
+      .toBe(first.payment.amount);
+
+    const successful =
+      await createEventProviderCallback(
+        provider,
+        second.attemptId,
+        'SUCCEEDED',
+      );
+
+    await callbacks.processSignedEvent(
+      successful,
+    );
+
+    const history =
+      await eventPaymentsService()
+        .getPaymentHistory(
+          student.account.id,
+          registration.id,
+        );
+
+    expect(history.payments)
+      .toHaveLength(2);
+
+    expect(history.payments)
+      .toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: first.paymentId,
+            status: 'FAILED',
+
+            attempts: [
+              expect.objectContaining({
+                id: first.attemptId,
+                status: 'FAILED',
+              }),
+            ],
+          }),
+
+          expect.objectContaining({
+            id: second.paymentId,
+            status: 'CONFIRMED',
+
+            attempts: [
+              expect.objectContaining({
+                id: second.attemptId,
+                status: 'SUCCEEDED',
+              }),
+            ],
+          }),
+        ]),
+      );
+
+    for (const payment of history.payments) {
+      for (const attempt of payment.attempts) {
+        expect(attempt)
+          .not.toHaveProperty(
+            'providerPayloadDigest',
+          );
+
+        expect(attempt)
+          .not.toHaveProperty(
+            'idempotencyKey',
+          );
+
+        expect(attempt)
+          .not.toHaveProperty(
+            'providerAttemptRef',
+          );
+      }
+    }
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(1);
+  });
+
+  it('retains an unknown online outcome and prevents additional online attempts or cash selection', async () => {
+    const f = await registrationFixture();
+
+    const student = await createStudent();
+
+    const registration =
+      await registrationService().register(
+        f.event.id,
+        student.account.id,
+      );
+
+    const {
+      online,
+      provider,
+      callbacks,
+    } = eventOnlinePaymentServices();
+
+    const first =
+      await online.initiateOnlinePayment(
+        student.account.id,
+        registration.id,
+      );
+
+    const unknown =
+      await createEventProviderCallback(
+        provider,
+        first.attemptId,
+        'UNKNOWN',
+      );
+
+    await callbacks.processSignedEvent(
+      unknown,
+    );
+
+    const repeated =
+      await online.initiateOnlinePayment(
+        student.account.id,
+        registration.id,
+      );
+
+    expect(repeated).toMatchObject({
+      existingAttempt: true,
+      paymentId: first.paymentId,
+      attemptId: first.attemptId,
+
+      attempt: {
+        status: 'UNKNOWN',
+      },
+    });
+
+    await expect(
+      eventPaymentsService()
+        .selectCashPayment(
+          student.account.id,
+          registration.id,
+        ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: {
+        code: 'PAYMENT_ALREADY_PROCESSING',
+      },
+    });
+
+    expect(
+      await prisma.payment.count({
+        where: {
+          eventRegistrationId:
+            registration.id,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await prisma.paymentAttempt.count({
+        where: {
+          paymentId: first.paymentId,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(0);
+  });
+
+  it('prevents online payment selection when an active cash payment exists and protects registration ownership', async () => {
+    const f = await registrationFixture();
+
+    const attendee =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const outsider = await createStudent();
+
+    const { online } =
+      eventOnlinePaymentServices();
+
+    await expect(
+      online.initiateOnlinePayment(
+        outsider.account.id,
+        attendee.registration.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 404,
+    });
+
+    await expect(
+      online.initiateOnlinePayment(
+        attendee.student.account.id,
+        attendee.registration.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+
+      response: {
+        code: 'PAYMENT_METHOD_ALREADY_SELECTED',
+      },
+    });
+
+    expect(
+      await prisma.payment.count({
+        where: {
+          eventRegistrationId:
+            attendee.registration.id,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(0);
+  });
+
+  it('creates an independent refund obligation when an old failed payment succeeds after a newer payment confirms attendance', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+  });
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const first =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  await callbacks.processSignedEvent(
+    await createEventProviderCallback(
+      provider,
+      first.attemptId,
+      'FAILED',
+    ),
+  );
+
+  const second =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  await callbacks.processSignedEvent(
+    await createEventProviderCallback(
+      provider,
+      second.attemptId,
+      'SUCCEEDED',
+    ),
+  );
+
+  const lateCapture =
+    await createEventProviderCallback(
+      provider,
+      first.attemptId,
+      'SUCCEEDED',
+    );
+
+  const result =
+    await callbacks.processSignedEvent(
+      lateCapture,
+    );
+
+  expect(result).toMatchObject({
+    eventStatus: 'RECONCILIATION_REQUIRED',
+    refundRequired: true,
+    attemptStatus:
+      'LATE_SUCCESS_REFUND_REQUIRED',
+  });
+
+  await callbacks.processSignedEvent(
+    lateCapture,
+  );
+
+  const originalPayment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: first.paymentId,
+      },
+    });
+
+  const validPayment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: second.paymentId,
+      },
+    });
+
+  expect(originalPayment.status)
+    .toBe('REFUND_REQUIRED');
+
+  expect(validPayment.status)
+    .toBe('CONFIRMED');
+
+  const refunds =
+    await prisma.eventRefund.findMany({
+      where: {
+        paymentId: first.paymentId,
+      },
+    });
+
+  expect(refunds).toHaveLength(1);
+
+  expect(refunds[0]).toMatchObject({
+    status: 'REQUIRED',
+    reason: 'LATE_CAPTURE',
+    generation: registration.generation,
+  });
+
+  expect(refunds[0].amount.toFixed(2))
+    .toBe('20.00');
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(stored).toMatchObject({
+    status: 'CONFIRMED',
+    paymentStatus: 'PAID',
+  });
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(1);
+});
+
+it('permanently invalidates an online attempt when cash confirmation fills capacity and records a refund for a later capture', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+  });
+
+  const cashAttendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  const onlineStudent =
+    await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      onlineStudent.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      onlineStudent.account.id,
+      registration.id,
+    );
+
+  await eventPaymentsService()
+    .confirmCashPayment(
+      f.admin.account.id,
+      f.event.id,
+      cashAttendee.payment.id,
+    );
+
+  const invalidated =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.attemptId,
+        },
+      });
+
+  expect(invalidated.eventInvalidatedAt)
+    .not.toBeNull();
+
+  expect(invalidated.eventInvalidationReason)
+    .toBe('CAPACITY_FILLED');
+
+  const result =
+    await callbacks.processSignedEvent(
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'SUCCEEDED',
+      ),
+    );
+
+  expect(result).toMatchObject({
+    eventStatus: 'RECONCILIATION_REQUIRED',
+    refundRequired: true,
+  });
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(stored).toMatchObject({
+    status: 'CANCELLED',
+    endReason: 'CAPACITY_FILLED',
+  });
+
+  const refund =
+    await prisma.eventRefund.findUniqueOrThrow({
+      where: {
+        paymentId: initiated.paymentId,
+      },
+    });
+
+  expect(refund).toMatchObject({
+    status: 'REQUIRED',
+    reason: 'CAPACITY',
+  });
+
+  expect(refund.amount.toFixed(2))
+    .toBe('20.00');
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(1);
+
+  const finalAttempt =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.attemptId,
+        },
+      });
+
+  expect(finalAttempt.status)
+    .toBe('LATE_SUCCESS_REFUND_REQUIRED');
+
+  expect(finalAttempt.eventInvalidatedAt)
+    .toEqual(
+      invalidated.eventInvalidatedAt,
+    );
+});
+it('rejects a reused provider event identity with a different signed payload', async () => {
+  const f = await registrationFixture();
+
+  const student =
+    await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const signed =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'SUCCEEDED',
+    );
+
+  await callbacks.processSignedEvent(
+    signed,
+  );
+
+  const original =
+    JSON.parse(signed.payload);
+
+  const modifiedPayload =
+    JSON.stringify({
+      ...original,
+      outcome: 'FAILED',
+    });
+
+  const modifiedSignature =
+    createHmac(
+      'sha256',
+      'integration-test-only-payment-secret-32-characters',
+    )
+      .update(modifiedPayload, 'utf8')
+      .digest('hex');
+
+  await expect(
+    callbacks.processSignedEvent({
+      payload: modifiedPayload,
+      signature: modifiedSignature,
+    }),
+  ).rejects.toMatchObject({
+    status: 409,
+
+    response: {
+      code:
+        'PROVIDER_EVENT_IDENTITY_CONFLICT',
+    },
+  });
+
+  const stored =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: initiated.paymentId,
+      },
+    });
+
+  expect(stored.status)
+    .toBe('CONFIRMED');
+
+  expect(
+    await prisma.paymentProviderEvent.count({
+      where: {
+        paymentAttemptId:
+          initiated.attemptId,
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+});
+
+
+it('rejects a correctly signed provider callback containing an unsupported currency without modifying payment state', async () => {
+  const f = await registrationFixture();
+
+  const student =
+    await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const signed =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'SUCCEEDED',
+    );
+
+  const payload =
+    JSON.stringify({
+      ...JSON.parse(signed.payload),
+      currency: 'USD',
+    });
+
+  const signature =
+    createHmac(
+      'sha256',
+      'integration-test-only-payment-secret-32-characters',
+    )
+      .update(payload, 'utf8')
+      .digest('hex');
+
+  await expect(
+    callbacks.processSignedEvent({
+      payload,
+      signature,
+    }),
+  ).rejects.toMatchObject({
+    status: 400,
+  });
+
+  const payment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: initiated.paymentId,
+      },
+    });
+
+  expect(payment).toMatchObject({
+    status: 'PROCESSING',
+    currency: 'ILS',
+    confirmedAt: null,
+  });
+
+  const attempt =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.attemptId,
+        },
+      });
+
+  expect(attempt.status)
+    .toBe('PROCESSING');
+
+  expect(
+    await prisma.paymentProviderEvent.count({
+      where: {
+        paymentAttemptId:
+          initiated.attemptId,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId: initiated.paymentId,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+});
+it('records a refund without confirming attendance when an online capture arrives after event cancellation', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const clock =
+    await prisma.$queryRaw<{ now: Date }[]>`
+      SELECT clock_timestamp() AS now
+    `;
+
+  const cancelledAt = clock[0].now;
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      cancelledAt,
+      registrationOpen: false,
+    },
+  });
+
+  const signed =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'SUCCEEDED',
+    );
+
+  const result =
+    await callbacks.processSignedEvent(
+      signed,
+    );
+
+  expect(result).toMatchObject({
+    eventStatus: 'RECONCILIATION_REQUIRED',
+
+    refundRequired: true,
+
+    attemptStatus:
+      'LATE_SUCCESS_REFUND_REQUIRED',
+  });
+
+  const payment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: initiated.paymentId,
+      },
+    });
+
+  expect(payment).toMatchObject({
+    status: 'REFUND_REQUIRED',
+
+    confirmedAt: null,
+  });
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(stored.status)
+    .not.toBe('CONFIRMED');
+
+  const refund =
+    await prisma.eventRefund
+      .findUniqueOrThrow({
+        where: {
+          paymentId: initiated.paymentId,
+        },
+      });
+
+  expect(refund).toMatchObject({
+    status: 'REQUIRED',
+
+    generation: registration.generation,
+  });
+
+  expect(refund.amount.toFixed(2))
+    .toBe('20.00');
+
+  await callbacks.processSignedEvent(
+    signed,
+  );
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId: initiated.paymentId,
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: registration.id,
+
+        generation: registration.generation,
+
+        kind: 'CONFIRMED',
+      },
+    }),
+  ).toBe(0);
+});
+
+
+
+it('refunds an old-generation online capture after organizer conversion without modifying current organizer participation', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+  });
+
+  const student = await createStudent();
+
+  const registrations =
+    registrationService();
+
+  const registration =
+    await registrations.register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  await addActiveMembership(
+    f.club.id,
+    student.student.id,
+  );
+
+  await prisma.boardAppointment.create({
+    data: {
+      clubId: f.club.id,
+
+      studentId: student.student.id,
+
+      position: 'Board Member',
+
+      startDate:
+        new Date(Date.now() - DAY_MS),
+
+      endDate:
+        new Date(
+          Date.now() + 180 * DAY_MS,
+        ),
+    },
+  });
+
+  const converted =
+    await registrations.findOwnRegistration(
+      registration.id,
+      student.account.id,
+    );
+
+  expect(converted).toMatchObject({
+    id: registration.id,
+
+    generation:
+      registration.generation + 1,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+
+    amountDue: '0.00',
+  });
+
+  const invalidated =
+    await prisma.paymentAttempt
+      .findUniqueOrThrow({
+        where: {
+          id: initiated.attemptId,
+        },
+      });
+
+  expect(invalidated.eventInvalidatedAt)
+    .not.toBeNull();
+
+  expect(invalidated.eventInvalidationReason)
+    .toBe('REGISTRATION_TERMINATED');
+
+  const signed =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'SUCCEEDED',
+    );
+
+  const result =
+    await callbacks.processSignedEvent(
+      signed,
+    );
+
+  expect(result).toMatchObject({
+    eventStatus: 'RECONCILIATION_REQUIRED',
+
+    refundRequired: true,
+
+    attemptStatus:
+      'LATE_SUCCESS_REFUND_REQUIRED',
+  });
+
+  const organizer =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(organizer).toMatchObject({
+    generation:
+      registration.generation + 1,
+
+    participationType: 'ORGANIZER',
+
+    status: 'CONFIRMED',
+
+    paymentStatus: 'NOT_REQUIRED',
+  });
+
+  expect(organizer.amountDue.isZero())
+    .toBe(true);
+
+  const payment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: initiated.paymentId,
+      },
+    });
+
+  expect(payment).toMatchObject({
+    status: 'REFUND_REQUIRED',
+
+    eventRegistrationGeneration:
+      registration.generation,
+
+    confirmedAt: null,
+  });
+
+  const refund =
+    await prisma.eventRefund
+      .findUniqueOrThrow({
+        where: {
+          paymentId: initiated.paymentId,
+        },
+      });
+
+  expect(refund).toMatchObject({
+    registrationId: registration.id,
+
+    generation: registration.generation,
+
+    status: 'REQUIRED',
+  });
+
+  expect(refund.amount.toFixed(2))
+    .toBe('20.00');
+
+  await callbacks.processSignedEvent(
+    signed,
+  );
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId: initiated.paymentId,
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: registration.id,
+
+        eventRegistrationGeneration:
+          organizer.generation,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(0);
+});
+
+
+it('blocks new payment initiation during a revision freeze while settling an existing online attempt against its original quote', async () => {
+  const f = await registrationFixture();
+
+  const firstStudent =
+    await createStudent();
+
+  const secondStudent =
+    await createStudent();
+
+  const registrations =
+    registrationService();
+
+  const firstRegistration =
+    await registrations.register(
+      f.event.id,
+      firstStudent.account.id,
+    );
+
+  const secondRegistration =
+    await registrations.register(
+      f.event.id,
+      secondStudent.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      firstStudent.account.id,
+      firstRegistration.id,
+    );
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+
+    data: {
+      registrationFrozenAt: new Date(),
+    },
+  });
+
+  await expect(
+    online.initiateOnlinePayment(
+      secondStudent.account.id,
+      secondRegistration.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 409,
+
+    response: {
+      code: 'EVENT_REVISION_PENDING',
+    },
+  });
+
+  await expect(
+    eventPaymentsService()
+      .selectCashPayment(
+        secondStudent.account.id,
+        secondRegistration.id,
+      ),
+  ).rejects.toMatchObject({
+    status: 409,
+
+    response: {
+      code: 'EVENT_REVISION_PENDING',
+    },
+  });
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId:
+          secondRegistration.id,
+      },
+    }),
+  ).toBe(0);
+
+  const result =
+    await callbacks.processSignedEvent(
+      await createEventProviderCallback(
+        provider,
+        initiated.attemptId,
+        'SUCCEEDED',
+      ),
+    );
+
+  expect(result).toMatchObject({
+    eventStatus: 'APPLIED',
+
+    registrationStatus: 'CONFIRMED',
+
+    paymentStatus: 'CONFIRMED',
+
+    attemptStatus: 'SUCCEEDED',
+  });
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: firstRegistration.id,
+        },
+      });
+
+  expect(stored).toMatchObject({
+    status: 'CONFIRMED',
+
+    paymentStatus: 'PAID',
+
+    registeredRevision:
+      firstRegistration.registeredRevision,
+  });
+
+  expect(stored.amountDue.toFixed(2))
+    .toBe('20.00');
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        paymentId: initiated.paymentId,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+});
+it('automatically completes a simulated event payment through the verified provider dispatcher in development mode', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const automatic =
+    new AutomaticPaymentSimulationService(
+      new ConfigService({
+        NODE_ENV: 'development',
+
+        ENABLE_PAYMENT_SIMULATION:
+          'true',
+
+        ENABLE_AUTOMATIC_PAYMENT_SIMULATION:
+          'true',
+      }),
+
+      prisma,
+
+      provider,
+
+      callbacks,
+    );
+
+  expect(automatic.isEnabled())
+    .toBe(true);
+
+  expect(
+    await automatic.complete(
+      initiated.attemptId,
+    ),
+  ).toBe(true);
+
+  const stored =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+  expect(stored).toMatchObject({
+    status: 'CONFIRMED',
+
+    paymentStatus: 'PAID',
+  });
+
+  const payment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: initiated.paymentId,
+      },
+    });
+
+  expect(payment.status)
+    .toBe('CONFIRMED');
+
+  expect(
+    await automatic.complete(
+      initiated.attemptId,
+    ),
+  ).toBe(false);
+
+  expect(
+    await prisma.paymentProviderEvent.count({
+      where: {
+        paymentAttemptId:
+          initiated.attemptId,
+      },
+    }),
+  ).toBe(1);
+
+  expect(
+    await confirmedAttendeeCount(
+      f.event.id,
+    ),
+  ).toBe(1);
+
+ await automatic.onModuleDestroy();
+});
+
+
+it.each([
+  ['production', 'true', 'true'],
+
+  ['test', 'true', 'true'],
+
+  ['development', 'false', 'true'],
+
+  ['development', 'true', 'false'],
+])(
+  'disables automatic simulation with environment %s and flags %s %s',
+
+  async (
+    environment,
+    simulationEnabled,
+    automaticEnabled,
+  ) => {
+    const {
+      provider,
+      callbacks,
+    } = eventOnlinePaymentServices();
+
+    const automatic =
+      new AutomaticPaymentSimulationService(
+        new ConfigService({
+          NODE_ENV: environment,
+
+          ENABLE_PAYMENT_SIMULATION:
+            simulationEnabled,
+
+          ENABLE_AUTOMATIC_PAYMENT_SIMULATION:
+            automaticEnabled,
+        }),
+
+        prisma,
+
+        provider,
+
+        callbacks,
+      );
+
+    expect(automatic.isEnabled())
+      .toBe(false);
+
+    expect(
+      automatic.schedule(
+        randomUUID(),
+      ),
+    ).toBe(false);
+
+    expect(
+      await automatic.complete(
+        randomUUID(),
+      ),
+    ).toBe(false);
+
+    await automatic.onModuleDestroy();
+  },
+);
+
+
+it('prevents duplicate automatic simulation timers for the same payment attempt', async () => {  const {
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const automatic =
+    new AutomaticPaymentSimulationService(
+      new ConfigService({
+        NODE_ENV: 'development',
+
+        ENABLE_PAYMENT_SIMULATION:
+          'true',
+
+        ENABLE_AUTOMATIC_PAYMENT_SIMULATION:
+          'true',
+      }),
+
+      prisma,
+
+      provider,
+
+      callbacks,
+    );
+
+  const attemptId =
+    randomUUID();
+
+  try {
+    expect(
+      automatic.schedule(attemptId),
+    ).toBe(true);
+
+    expect(
+      automatic.schedule(attemptId),
+    ).toBe(false);
+  } finally {
+    await automatic.onModuleDestroy();
+  }
+});
+
+it('blocks cash collection and confirmation when an earlier failed online payment receives a late capture', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registrations =
+    registrationService();
+
+  const cash =
+    eventPaymentsService();
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const registration =
+    await registrations.register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const failed =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'FAILED',
+    );
+
+  await callbacks.processSignedEvent(failed);
+
+  const selectedCash =
+    await cash.selectCashPayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const lateCapture =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'SUCCEEDED',
+    );
+
+  await callbacks.processSignedEvent(
+    lateCapture,
+  );
+
+  const event =
+    await prisma.event.findUniqueOrThrow({
+      where: {
+        id: f.event.id,
+      },
+    });
+
+  const administrator =
+    await createAdmin(
+      event.clubId,
+      'SECOND_ADMIN',
+    );
+
+  const collection =
+    await cash.getPendingCashPayments(
+      administrator.account.id,
+      event.id,
+    );
+
+  const row =
+    collection.payments.find(
+      payment =>
+        payment.paymentId ===
+          selectedCash.payment.id,
+    );
+
+  expect(row).toMatchObject({
+    collectable: false,
+    blockingReason:
+      'PREVIOUS_REFUND_UNRESOLVED',
+  });
+
+  await expect(
+    cash.confirmCashPayment(
+      administrator.account.id,
+      event.id,
+      selectedCash.payment.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'PREVIOUS_REFUND_UNRESOLVED',
+    }),
+  });
+
+  const storedCash =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: selectedCash.payment.id,
+      },
+    });
+
+  expect(storedCash.status)
+    .toBe('AWAITING_CASH');
+
+  const refund =
+    await prisma.eventRefund.findUniqueOrThrow({
+      where: {
+        paymentId: initiated.paymentId,
+      },
+    });
+
+  expect(refund).toMatchObject({
+    status: 'REQUIRED',
+    registrationId: registration.id,
+  });
+
+  expect(
+    await confirmedAttendeeCount(event.id),
+  ).toBe(0);
+});
+
+it('prevents new automatic payment simulation scheduling after service shutdown', async () => {
+  const {
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const automatic =
+    new AutomaticPaymentSimulationService(
+      new ConfigService({
+        NODE_ENV: 'development',
+
+        ENABLE_PAYMENT_SIMULATION:
+          'true',
+
+        ENABLE_AUTOMATIC_PAYMENT_SIMULATION:
+          'true',
+      }),
+
+      prisma,
+
+      provider,
+
+      callbacks,
+    );
+
+  expect(
+    automatic.schedule(randomUUID()),
+  ).toBe(true);
+
+  await automatic.onModuleDestroy();
+
+  expect(
+    automatic.schedule(randomUUID()),
+  ).toBe(false);
+});
+
+it('blocks cash collection and confirmation when an earlier failed online payment receives a late capture', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registrations =
+    registrationService();
+
+  const cash =
+    eventPaymentsService();
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const registration =
+    await registrations.register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const failed =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'FAILED',
+    );
+
+  await callbacks.processSignedEvent(failed);
+
+  const selectedCash =
+    await cash.selectCashPayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const lateCapture =
+    await createEventProviderCallback(
+      provider,
+      initiated.attemptId,
+      'SUCCEEDED',
+    );
+
+  await callbacks.processSignedEvent(
+    lateCapture,
+  );
+
+  const event =
+    await prisma.event.findUniqueOrThrow({
+      where: {
+        id: f.event.id,
+      },
+    });
+
+  const administrator =
+    await createAdmin(
+      event.clubId,
+      'SECOND_ADMIN',
+    );
+
+  const collection =
+    await cash.getPendingCashPayments(
+      administrator.account.id,
+      event.id,
+    );
+
+  const row =
+    collection.payments.find(
+      payment =>
+        payment.paymentId ===
+          selectedCash.payment.id,
+    );
+
+  expect(row).toMatchObject({
+    collectable: false,
+    blockingReason:
+      'PREVIOUS_REFUND_UNRESOLVED',
+  });
+
+  await expect(
+    cash.confirmCashPayment(
+      administrator.account.id,
+      event.id,
+      selectedCash.payment.id,
+    ),
+  ).rejects.toMatchObject({
+    response: expect.objectContaining({
+      code: 'PREVIOUS_REFUND_UNRESOLVED',
+    }),
+  });
+
+  const storedCash =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: selectedCash.payment.id,
+      },
+    });
+
+  expect(storedCash.status)
+    .toBe('AWAITING_CASH');
+
+  const refund =
+    await prisma.eventRefund.findUniqueOrThrow({
+      where: {
+        paymentId: initiated.paymentId,
+      },
+    });
+
+  expect(refund).toMatchObject({
+    status: 'REQUIRED',
+    registrationId: registration.id,
+  });
+
+  expect(
+    await confirmedAttendeeCount(event.id),
+  ).toBe(0);
+});
+
+it('prevents new automatic payment simulation scheduling after service shutdown', async () => {
+  const {
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const automatic =
+    new AutomaticPaymentSimulationService(
+      new ConfigService({
+        NODE_ENV: 'development',
+
+        ENABLE_PAYMENT_SIMULATION:
+          'true',
+
+        ENABLE_AUTOMATIC_PAYMENT_SIMULATION:
+          'true',
+      }),
+
+      prisma,
+
+      provider,
+
+      callbacks,
+    );
+
+  expect(
+    automatic.schedule(randomUUID()),
+  ).toBe(true);
+
+   await automatic.onModuleDestroy();
+
+  expect(
+    automatic.schedule(randomUUID()),
+  ).toBe(false);
+});
+
+it('automatically confirms a simulated event payment after the scheduled delay', async () => {
+  const f = await registrationFixture();
+
+  const student = await createStudent();
+
+  const registration =
+    await registrationService().register(
+      f.event.id,
+      student.account.id,
+    );
+
+  const {
+    online,
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const initiated =
+    await online.initiateOnlinePayment(
+      student.account.id,
+      registration.id,
+    );
+
+  const automatic =
+    new AutomaticPaymentSimulationService(
+      new ConfigService({
+        NODE_ENV: 'development',
+        ENABLE_PAYMENT_SIMULATION: 'true',
+        ENABLE_AUTOMATIC_PAYMENT_SIMULATION: 'true',
+      }),
+
+      prisma,
+      provider,
+      callbacks,
+    );
+
+  try {
+    expect(
+      automatic.schedule(initiated.attemptId),
+    ).toBe(true);
+
+    const deadline = Date.now() + 8000;
+
+    let confirmed = false;
+
+    while (Date.now() < deadline) {
+      const payment =
+        await prisma.payment.findUniqueOrThrow({
+          where: {
+            id: initiated.paymentId,
+          },
+        });
+
+      if (payment.status === 'CONFIRMED') {
+        confirmed = true;
+        break;
+      }
+
+      await new Promise<void>(resolve => {
+        setTimeout(resolve, 100);
+      });
+    }
+
+    expect(confirmed).toBe(true);
+
+    const stored =
+      await prisma.eventRegistration.findUniqueOrThrow({
+        where: {
+          id: registration.id,
+        },
+      });
+
+    expect(stored).toMatchObject({
+      status: 'CONFIRMED',
+      paymentStatus: 'PAID',
+    });
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(1);
+
+    expect(
+      await prisma.paymentProviderEvent.count({
+        where: {
+          paymentAttemptId: initiated.attemptId,
+        },
+      }),
+    ).toBe(1);
+  } finally {
+    await automatic.onModuleDestroy();
+  }
+}, 15000);
+
+it('waits for an actively executing automatic simulation callback during shutdown', async () => {
+  const {
+    provider,
+    callbacks,
+  } = eventOnlinePaymentServices();
+
+  const automatic =
+    new AutomaticPaymentSimulationService(
+      new ConfigService({
+        NODE_ENV: 'development',
+        ENABLE_PAYMENT_SIMULATION: 'true',
+        ENABLE_AUTOMATIC_PAYMENT_SIMULATION: 'true',
+      }),
+
+      prisma,
+      provider,
+      callbacks,
+    );
+
+  let release!: () => void;
+  let markStarted!: () => void;
+
+  const started = new Promise<void>(resolve => {
+    markStarted = resolve;
+  });
+
+  const blocked = new Promise<void>(resolve => {
+    release = resolve;
+  });
+
+  const complete = jest
+    .spyOn(automatic, 'complete')
+    .mockImplementation(async () => {
+      markStarted();
+
+      await blocked;
+
+      return true;
+    });
+
+  try {
+    expect(
+      automatic.schedule(randomUUID()),
+    ).toBe(true);
+
+    await started;
+
+    let shutdownFinished = false;
+
+    const shutdown = automatic
+      .onModuleDestroy()
+      .then(() => {
+        shutdownFinished = true;
+      });
+
+    await Promise.resolve();
+
+    expect(shutdownFinished).toBe(false);
+
+    expect(
+      automatic.schedule(randomUUID()),
+    ).toBe(false);
+
+    release();
+
+    await shutdown;
+
+    expect(shutdownFinished).toBe(true);
+
+    expect(complete).toHaveBeenCalledTimes(1);
+  } finally {
+    release();
+
+    await automatic.onModuleDestroy();
+
+    complete.mockRestore();
+  }
+}, 10000);
+
+
+
+});
+
+  describe('Sprint 9D - Event cash payments', () => {
+  it('selects cash using the frozen quote without reserving a seat or duplicating payments', async () => {
+    const f = await registrationFixture({
+      capacity: 1,
+      nonMemberFee: '20.00',
+    });
+
+    const student = await createStudent();
+
+    const registration =
+      await registrationService().register(
+        f.event.id,
+        student.account.id,
+      );
+
+    // A later price must not change the frozen quote.
+    await prisma.event.update({
+      where: { id: f.event.id },
+      data: {
+        nonMemberFee: '35.00',
+      },
+    });
+
+    const payments = eventPaymentsService();
+
+    const results = await Promise.all([
+      payments.selectCashPayment(
+        student.account.id,
+        registration.id,
+      ),
+
+      payments.selectCashPayment(
+        student.account.id,
+        registration.id,
+      ),
+    ]);
+
+    expect(results[0].payment.id)
+      .toBe(results[1].payment.id);
+
+    expect(results[0].payment)
+      .toMatchObject({
+        registrationId: registration.id,
+        generation: registration.generation,
+        amount: '20.00',
+        currency: 'ILS',
+        method: 'IN_PERSON',
+        status: 'AWAITING_CASH',
+        confirmedAt: null,
+      });
+
+    expect(
+      await prisma.payment.count({
+        where: {
+          eventRegistrationId: registration.id,
+        },
+      }),
+    ).toBe(1);
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(0);
+
+    const stored =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: { id: registration.id },
+        });
+
+    expect(stored).toMatchObject({
+      status: 'PENDING_PAYMENT',
+      paymentStatus: 'PENDING',
+    });
+  });
+
+  it('confirms cash atomically without creating membership and preserves the original confirmation on retry', async () => {
+    const f = await registrationFixture();
+
+    const attendee =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const payments = eventPaymentsService();
+
+    const membershipCountBefore =
+      await prisma.membership.count({
+        where: {
+          studentId:
+            attendee.student.student.id,
+        },
+      });
+
+    const first =
+      await payments.confirmCashPayment(
+        f.admin.account.id,
+        f.event.id,
+        attendee.payment.id,
+      );
+
+    expect(first).toMatchObject({
+      registrationId:
+        attendee.registration.id,
+      registrationStatus: 'CONFIRMED',
+      paymentStatus: 'PAID',
+      alreadyConfirmed: false,
+    });
+
+    expect(first.payment).toMatchObject({
+      status: 'CONFIRMED',
+      amount: '20.00',
+      currency: 'ILS',
+      confirmedByAccountId:
+        f.admin.account.id,
+    });
+
+    expect(first.payment.confirmedAt)
+      .not.toBeNull();
+
+    const repeated =
+      await payments.confirmCashPayment(
+        f.admin.account.id,
+        f.event.id,
+        attendee.payment.id,
+      );
+
+    expect(repeated.alreadyConfirmed)
+      .toBe(true);
+
+    expect(repeated.payment)
+      .toEqual(first.payment);
+
+    const stored =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            id: attendee.registration.id,
+          },
+        });
+
+    expect(stored).toMatchObject({
+      status: 'CONFIRMED',
+      paymentStatus: 'PAID',
+    });
+
+    expect(stored.confirmedAt)
+      .toEqual(first.payment.confirmedAt);
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(1);
+
+    expect(
+      await prisma.membership.count({
+        where: {
+          studentId:
+            attendee.student.student.id,
+        },
+      }),
+    ).toBe(membershipCountBefore);
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId:
+            attendee.registration.id,
+          generation:
+            attendee.registration.generation,
+          kind: 'CONFIRMED',
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('serializes concurrent confirmations of the same payment', async () => {
+    const f = await registrationFixture({
+      capacity: 1,
+    });
+
+    const attendee =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const payments = eventPaymentsService();
+
+    const results = await Promise.all([
+      payments.confirmCashPayment(
+        f.admin.account.id,
+        f.event.id,
+        attendee.payment.id,
+      ),
+
+      payments.confirmCashPayment(
+        f.admin.account.id,
+        f.event.id,
+        attendee.payment.id,
+      ),
+    ]);
+
+    expect(
+      results.filter(
+        result => !result.alreadyConfirmed,
+      ),
+    ).toHaveLength(1);
+
+    expect(
+      results.filter(
+        result => result.alreadyConfirmed,
+      ),
+    ).toHaveLength(1);
+
+    expect(results[0].payment)
+      .toEqual(results[1].payment);
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(1);
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId:
+            attendee.registration.id,
+          kind: 'CONFIRMED',
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('rejects unauthorized cash operations without changing payment or registration state', async () => {
+    const f = await registrationFixture();
+
+    const attendee =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const outsider = await createStudent();
+
+    const payments = eventPaymentsService();
+
+    const unauthorizedAccounts = [
+      attendee.student.account.id,
+      outsider.account.id,
+      f.reviewer.account.id,
+      f.admin.deanship.id,
+    ];
+
+    for (const accountId of unauthorizedAccounts) {
+      await expect(
+        payments.confirmCashPayment(
+          accountId,
+          f.event.id,
+          attendee.payment.id,
+        ),
+      ).rejects.toMatchObject({
+        status: 403,
+      });
+
+      await expect(
+        payments.getPendingCashPayments(
+          accountId,
+          f.event.id,
+        ),
+      ).rejects.toMatchObject({
+        status: 403,
+      });
+    }
+
+    const stored =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: attendee.payment.id,
+        },
+      });
+
+    expect(stored).toMatchObject({
+      status: 'AWAITING_CASH',
+      confirmedAt: null,
+      confirmedByAccountId: null,
+    });
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(0);
+  });
+
+  it('protects payment ownership and returns safe payment history', async () => {
+    const f = await registrationFixture();
+
+    const attendee =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const outsider = await createStudent();
+
+    const payments = eventPaymentsService();
+
+    await expect(
+      payments.selectCashPayment(
+        outsider.account.id,
+        attendee.registration.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 404,
+    });
+
+    await expect(
+      payments.getPaymentHistory(
+        outsider.account.id,
+        attendee.registration.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 404,
+    });
+
+    const history =
+      await payments.getPaymentHistory(
+        attendee.student.account.id,
+        attendee.registration.id,
+      );
+
+    expect(history.payments)
+      .toHaveLength(1);
+
+    expect(history.payments[0])
+      .toMatchObject({
+        id: attendee.payment.id,
+        amount: '20.00',
+        currency: 'ILS',
+        status: 'AWAITING_CASH',
+        attempts: [],
+        refund: null,
+      });
+
+    expect(history.payments[0])
+      .not.toHaveProperty(
+        'membershipApplicationId',
+      );
+
+    expect(history.payments[0])
+      .not.toHaveProperty(
+        'providerPayload',
+      );
+  });
+
+  it('allows only one cash confirmation for the final attendee seat', async () => {
+    const f = await registrationFixture({
+      capacity: 1,
+    });
+
+    const first =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const second =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const payments = eventPaymentsService();
+
+    const results =
+      await Promise.allSettled([
+        payments.confirmCashPayment(
+          f.admin.account.id,
+          f.event.id,
+          first.payment.id,
+        ),
+
+        payments.confirmCashPayment(
+          f.admin.account.id,
+          f.event.id,
+          second.payment.id,
+        ),
+      ]);
+
+    expect(
+      results.filter(
+        result => result.status === 'fulfilled',
+      ),
+    ).toHaveLength(1);
+
+    expect(
+      results.filter(
+        result => result.status === 'rejected',
+      ),
+    ).toHaveLength(1);
+
+    const loser =
+      results[0].status === 'rejected'
+        ? first
+        : second;
+
+    const losingResult =
+      results.find(
+        result => result.status === 'rejected',
+      );
+
+    if (losingResult?.status !== 'rejected') {
+      throw new Error(
+        'Expected a capacity conflict.',
+      );
+    }
+
+    expect(losingResult.reason)
+      .toMatchObject({
+        status: 409,
+        response: {
+          code: 'EVENT_FULL',
+        },
+      });
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(1);
+
+    const storedLoser =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            id: loser.registration.id,
+          },
+        });
+
+    expect(storedLoser).toMatchObject({
+      status: 'CANCELLED',
+      paymentStatus: 'FAILED',
+      endReason: 'CAPACITY_FILLED',
+    });
+
+    const losingPayment =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: loser.payment.id,
+        },
+      });
+
+    expect(losingPayment).toMatchObject({
+      status: 'EXPIRED',
+      confirmedAt: null,
+    });
+
+    expect(
+      await prisma.eventRegistrationHistory.count({
+        where: {
+          registrationId:
+            loser.registration.id,
+          kind: 'CANCELLED',
+        },
+      }),
+    ).toBe(1);
+  });
+
+  it('retains pending cash while full but prevents collection or new cash selection', async () => {
+    const f = await registrationFixture({
+      capacity: 1,
+    });
+
+    const first =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const waiting =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    const thirdStudent =
+      await createStudent();
+
+    const thirdRegistration =
+      await registrationService().register(
+        f.event.id,
+        thirdStudent.account.id,
+      );
+
+    const payments = eventPaymentsService();
+
+    const before =
+      await payments.getPendingCashPayments(
+        f.admin.account.id,
+        f.event.id,
+      );
+
+    expect(before.total).toBe(2);
+
+    expect(
+      before.payments.every(
+        row => row.collectable,
+      ),
+    ).toBe(true);
+
+    await payments.confirmCashPayment(
+      f.admin.account.id,
+      f.event.id,
+      first.payment.id,
+    );
+
+    const after =
+      await payments.getPendingCashPayments(
+        f.admin.account.id,
+        f.event.id,
+      );
+
+    expect(after.total).toBe(1);
+    expect(after.remainingSeats).toBe(0);
+
+    expect(after.payments[0]).toMatchObject({
+      paymentId: waiting.payment.id,
+      collectable: false,
+      blockingReason: 'EVENT_FULL',
+    });
+
+    await expect(
+      payments.selectCashPayment(
+        thirdStudent.account.id,
+        thirdRegistration.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'EVENT_FULL',
+      },
+    });
+
+    const storedWaiting =
+      await prisma.eventRegistration
+        .findUniqueOrThrow({
+          where: {
+            id: waiting.registration.id,
+          },
+        });
+
+    expect(storedWaiting.status)
+      .toBe('PENDING_PAYMENT');
+
+    expect(
+      await prisma.payment.count({
+        where: {
+          eventRegistrationId:
+            thirdRegistration.id,
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it.each([
+    ['FREE'],
+    ['ORGANIZER'],
+  ] as const)(
+    'rejects cash selection for %s participation',
+    async participation => {
+      const f = await registrationFixture({
+        isFree: participation === 'FREE',
+      });
+
+      const accountId =
+        participation === 'ORGANIZER'
+          ? f.admin.account.id
+          : (await createStudent()).account.id;
+
+      let registrationId: string;
+
+      if (participation === 'ORGANIZER') {
+        const organizer =
+          await prisma.eventRegistration
+            .findUniqueOrThrow({
+              where: {
+                eventId_accountId: {
+                  eventId: f.event.id,
+                  accountId,
+                },
+              },
+            });
+
+        registrationId = organizer.id;
+      } else {
+        const registration =
+          await registrationService().register(
+            f.event.id,
+            accountId,
+          );
+
+        registrationId = registration.id;
+      }
+
+      await expect(
+        eventPaymentsService()
+          .selectCashPayment(
+            accountId,
+            registrationId,
+          ),
+      ).rejects.toMatchObject({
+        status: 409,
+      });
+
+      expect(
+        await prisma.payment.count({
+          where: {
+            eventRegistrationId:
+              registrationId,
+          },
+        }),
+      ).toBe(0);
+    },
+  );
+
+  it('rejects confirmation when the stored payment differs from the frozen quote', async () => {
+    const f = await registrationFixture();
+
+    const attendee =
+      await createPendingCashAttendee(
+        f.event.id,
+      );
+
+    await prisma.payment.update({
+      where: {
+        id: attendee.payment.id,
+      },
+      data: {
+        amount: '21.00',
+      },
+    });
+
+    await expect(
+      eventPaymentsService()
+        .confirmCashPayment(
+          f.admin.account.id,
+          f.event.id,
+          attendee.payment.id,
+        ),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: 'PAYMENT_QUOTE_MISMATCH',
+      },
+    });
+
+    expect(
+      await confirmedAttendeeCount(f.event.id),
+    ).toBe(0);
+
+    const stored =
+      await prisma.payment.findUniqueOrThrow({
+        where: {
+          id: attendee.payment.id,
+        },
+      });
+
+    expect(stored.status)
+      .toBe('AWAITING_CASH');
+  });
+
+
+  it('rejects cash selection and confirmation after the payment deadline without confirming a seat', async () => {
+  const f = await registrationFixture();
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  const secondStudent =
+    await createStudent();
+
+  const secondRegistration =
+    await registrationService().register(
+      f.event.id,
+      secondStudent.account.id,
+    );
+
+  const expiredDeadline =
+    new Date(Date.now() - 1000);
+
+  await prisma.event.update({
+    where: {
+      id: f.event.id,
+    },
+    data: {
+      registrationDeadlineAt:
+        expiredDeadline,
+    },
+  });
+
+  const payments = eventPaymentsService();
+
+  await expect(
+    payments.selectCashPayment(
+      secondStudent.account.id,
+      secondRegistration.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 409,
+    response: {
+      code: 'REGISTRATION_DEADLINE_PASSED',
+    },
+  });
+
+  await expect(
+    payments.confirmCashPayment(
+      f.admin.account.id,
+      f.event.id,
+      attendee.payment.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 409,
+    response: {
+      code: 'REGISTRATION_DEADLINE_PASSED',
+    },
+  });
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(0);
+
+  const stored =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: attendee.payment.id,
+      },
+    });
+
+  expect(stored.confirmedAt)
+    .toBeNull();
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId:
+          secondRegistration.id,
+      },
+    }),
+  ).toBe(0);
+});
+
+it('prevents a pending cash payment from being collected after an attendee becomes an organizer', async () => {
+  const f = await registrationFixture();
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  await addActiveMembership(
+    f.club.id,
+    attendee.student.student.id,
+  );
+
+  await prisma.boardAppointment.create({
+    data: {
+      clubId: f.club.id,
+      studentId: attendee.student.student.id,
+      position: 'BOARD_MEMBER',
+
+      startDate:
+        new Date(Date.now() - DAY_MS),
+    },
+  });
+
+  const payments = eventPaymentsService();
+
+  await expect(
+    payments.confirmCashPayment(
+      f.admin.account.id,
+      f.event.id,
+      attendee.payment.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 409,
+    response: {
+      code: 'ORGANIZER_PAYMENT_FORBIDDEN',
+    },
+  });
+
+  const registration =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: attendee.registration.id,
+        },
+      });
+
+  expect(registration).toMatchObject({
+    participationType: 'ORGANIZER',
+    status: 'CONFIRMED',
+    paymentStatus: 'NOT_REQUIRED',
+    generation:
+      attendee.registration.generation + 1,
+  });
+
+  expect(
+    registration.amountDue.toFixed(2),
+  ).toBe('0.00');
+
+  const payment =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: attendee.payment.id,
+      },
+    });
+
+  expect(payment).toMatchObject({
+    status: 'EXPIRED',
+    confirmedAt: null,
+  });
+
+  const pending =
+    await payments.getPendingCashPayments(
+      f.admin.account.id,
+      f.event.id,
+    );
+
+  expect(
+    pending.payments.some(
+      row => row.paymentId === payment.id,
+    ),
+  ).toBe(false);
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(0);
+});
+
+it('preserves previous-generation payment history after organizer conversion', async () => {
+  const f = await registrationFixture();
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  await addActiveMembership(
+    f.club.id,
+    attendee.student.student.id,
+  );
+
+  await prisma.boardAppointment.create({
+    data: {
+      clubId: f.club.id,
+      studentId: attendee.student.student.id,
+      position: 'BOARD_MEMBER',
+
+      startDate:
+        new Date(Date.now() - DAY_MS),
+    },
+  });
+
+  await registrationService()
+    .findOwnRegistration(
+      attendee.registration.id,
+      attendee.student.account.id,
+    );
+
+  const history =
+    await eventPaymentsService()
+      .getPaymentHistory(
+        attendee.student.account.id,
+        attendee.registration.id,
+      );
+
+  expect(history.generation)
+    .toBe(
+      attendee.registration.generation + 1,
+    );
+
+  expect(history.payments)
+    .toHaveLength(1);
+
+  expect(history.payments[0])
+    .toMatchObject({
+      id: attendee.payment.id,
+      generation:
+        attendee.registration.generation,
+      status: 'EXPIRED',
+      amount: '20.00',
+      currency: 'ILS',
+      refund: null,
+    });
+});
+
+it('denies collaborator, unrelated and revoked administrators while preserving primary administrator authority', async () => {
+  const f = await registrationFixture();
+
+  const collaborator = await createClub();
+
+  const collaboratorAdmin =
+    await createAdmin(collaborator.id);
+
+  const unrelatedClub = await createClub();
+
+  const unrelatedAdmin =
+    await createAdmin(unrelatedClub.id);
+
+  const secondAdmin =
+    await createAdmin(
+      f.club.id,
+      'SECOND_ADMIN',
+    );
+
+  const event =
+    await prisma.event.findUniqueOrThrow({
+      where: {
+        id: f.event.id,
+      },
+    });
+
+  await prisma.eventClub.create({
+    data: {
+      eventId: f.event.id,
+      clubId: collaborator.id,
+      status: 'ACCEPTED',
+      acceptedRevision: event.revision,
+      invitedByAccountId: f.admin.account.id,
+    },
+  });
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  const payments = eventPaymentsService();
+
+  const unauthorizedAccounts = [
+    collaboratorAdmin.account.id,
+    unrelatedAdmin.account.id,
+  ];
+
+  for (const accountId of unauthorizedAccounts) {
+    await expect(
+      payments.confirmCashPayment(
+        accountId,
+        f.event.id,
+        attendee.payment.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+    });
+
+    await expect(
+      payments.getPendingCashPayments(
+        accountId,
+        f.event.id,
+      ),
+    ).rejects.toMatchObject({
+      status: 403,
+    });
+  }
+
+  await adminService.revokeAdmin(
+    f.club.id,
+    f.admin.assignment.id,
+    f.admin.deanship.id,
+  );
+
+  await expect(
+    payments.confirmCashPayment(
+      f.admin.account.id,
+      f.event.id,
+      attendee.payment.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 403,
+  });
+
+  await expect(
+    payments.getPendingCashPayments(
+      f.admin.account.id,
+      f.event.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 403,
+  });
+
+  const unchanged =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: attendee.payment.id,
+      },
+    });
+
+  expect(unchanged).toMatchObject({
+    status: 'AWAITING_CASH',
+    confirmedAt: null,
+    confirmedByAccountId: null,
+  });
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(0);
+
+  const pending =
+    await payments.getPendingCashPayments(
+      secondAdmin.account.id,
+      f.event.id,
+    );
+
+  expect(pending.payments).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        paymentId: attendee.payment.id,
+        collectable: true,
+      }),
+    ]),
+  );
+
+  const confirmed =
+    await payments.confirmCashPayment(
+      secondAdmin.account.id,
+      f.event.id,
+      attendee.payment.id,
+    );
+
+  expect(confirmed.payment).toMatchObject({
+    status: 'CONFIRMED',
+    confirmedByAccountId:
+      secondAdmin.account.id,
+  });
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(1);
+});
+
+
+it('allows two distinct primary administrators to confirm the same payment only once', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+  });
+
+  const secondAdmin =
+    await createAdmin(
+      f.club.id,
+      'SECOND_ADMIN',
+    );
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  const payments = eventPaymentsService();
+
+  const results = await Promise.all([
+    payments.confirmCashPayment(
+      f.admin.account.id,
+      f.event.id,
+      attendee.payment.id,
+    ),
+
+    payments.confirmCashPayment(
+      secondAdmin.account.id,
+      f.event.id,
+      attendee.payment.id,
+    ),
+  ]);
+
+  const successful =
+    results.filter(
+      result => !result.alreadyConfirmed,
+    );
+
+  const repeated =
+    results.filter(
+      result => result.alreadyConfirmed,
+    );
+
+  expect(successful).toHaveLength(1);
+
+  expect(repeated).toHaveLength(1);
+
+  expect(successful[0].payment)
+    .toEqual(repeated[0].payment);
+
+  expect([
+    f.admin.account.id,
+    secondAdmin.account.id,
+  ]).toContain(
+    successful[0].payment.confirmedByAccountId,
+  );
+
+  const stored =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: attendee.payment.id,
+      },
+    });
+
+  expect(stored.confirmedByAccountId)
+    .toBe(
+      successful[0].payment.confirmedByAccountId,
+    );
+
+  expect(stored.confirmedAt)
+    .toEqual(
+      successful[0].payment.confirmedAt,
+    );
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(1);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId:
+          attendee.registration.id,
+
+        generation:
+          attendee.registration.generation,
+
+        kind: 'CONFIRMED',
+      },
+    }),
+  ).toBe(1);
+});
+
+
+it('prevents an attendee who becomes an effective primary administrator from confirming their own cash payment', async () => {
+  const f = await registrationFixture();
+
+  const attendee =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  await addActiveMembership(
+    f.club.id,
+    attendee.student.student.id,
+  );
+
+  const appointment =
+    await prisma.boardAppointment.create({
+      data: {
+        clubId: f.club.id,
+
+        studentId:
+          attendee.student.student.id,
+
+        position: 'Vice President',
+
+        startDate:
+          new Date(Date.now() - DAY_MS),
+
+        endDate:
+          new Date(Date.now() + 180 * DAY_MS),
+      },
+    });
+
+  await adminService.assignAdmin(
+    f.club.id,
+    {
+      boardAppointmentId: appointment.id,
+      position: 'SECOND_ADMIN',
+    },
+    f.admin.deanship.id,
+  );
+
+  const payments = eventPaymentsService();
+
+  await expect(
+    payments.confirmCashPayment(
+      attendee.student.account.id,
+      f.event.id,
+      attendee.payment.id,
+    ),
+  ).rejects.toMatchObject({
+    status: 403,
+    response: {
+      code: 'SELF_CONFIRMATION_FORBIDDEN',
+    },
+  });
+
+  const stored =
+    await prisma.payment.findUniqueOrThrow({
+      where: {
+        id: attendee.payment.id,
+      },
+    });
+
+  expect(stored.confirmedAt)
+    .toBeNull();
+
+  expect(stored.confirmedByAccountId)
+    .toBeNull();
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(0);
+});
+
+
+it('allows pending cash collection after organizer conversion releases a seat before the deadline', async () => {
+  const f = await registrationFixture({
+    capacity: 1,
+  });
+
+  const first =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  const waiting =
+    await createPendingCashAttendee(
+      f.event.id,
+    );
+
+  const payments = eventPaymentsService();
+
+  await payments.confirmCashPayment(
+    f.admin.account.id,
+    f.event.id,
+    first.payment.id,
+  );
+
+  const full =
+    await payments.getPendingCashPayments(
+      f.admin.account.id,
+      f.event.id,
+    );
+
+  expect(full.remainingSeats).toBe(0);
+
+  expect(full.payments).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        paymentId: waiting.payment.id,
+        collectable: false,
+        blockingReason: 'EVENT_FULL',
+      }),
+    ]),
+  );
+
+  await addActiveMembership(
+    f.club.id,
+    first.student.student.id,
+  );
+
+  await prisma.boardAppointment.create({
+    data: {
+      clubId: f.club.id,
+
+      studentId:
+        first.student.student.id,
+
+      position: 'Board Member',
+
+      startDate:
+        new Date(Date.now() - DAY_MS),
+
+      endDate:
+        new Date(Date.now() + 180 * DAY_MS),
+    },
+  });
+
+  const reopened =
+    await payments.getPendingCashPayments(
+      f.admin.account.id,
+      f.event.id,
+    );
+
+  expect(reopened.remainingSeats).toBe(1);
+
+  expect(reopened.payments).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        paymentId: waiting.payment.id,
+        collectable: true,
+        blockingReason: null,
+      }),
+    ]),
+  );
+
+  const confirmed =
+    await payments.confirmCashPayment(
+      f.admin.account.id,
+      f.event.id,
+      waiting.payment.id,
+    );
+
+  expect(confirmed).toMatchObject({
+    registrationStatus: 'CONFIRMED',
+    paymentStatus: 'PAID',
+  });
+
+  expect(
+    await confirmedAttendeeCount(f.event.id),
+  ).toBe(1);
+
+  const converted =
+    await prisma.eventRegistration
+      .findUniqueOrThrow({
+        where: {
+          id: first.registration.id,
+        },
+      });
+
+  expect(converted).toMatchObject({
+    participationType: 'ORGANIZER',
+    status: 'CONFIRMED',
+    paymentStatus: 'NOT_REQUIRED',
+  });
+
+  const refunds =
+    await prisma.eventRefund.findMany({
+      where: {
+        paymentId: first.payment.id,
+      },
+    });
+
+  expect(refunds).toHaveLength(1);
+
+  expect(refunds[0]).toMatchObject({
+    reason: 'ORGANIZER_CONVERSION',
+    status: 'REQUIRED',
+  });
+
+  expect(refunds[0].amount.toFixed(2))
+    .toBe('20.00');
+});
+
+
+});
 
 it('immediately confirms an eligible free attendee without creating a payment', async () => {
   const f = await registrationFixture({

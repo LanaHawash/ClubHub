@@ -20,6 +20,10 @@ import {
   EventRegistrationLifecycleService,
 } from '../src/modules/events/event-registration-lifecycle.service';
 
+import {
+  finishTestDatabaseIsolation,
+} from './helpers/setup-test-database-isolation';
+
 /**
  * REAL PostgreSQL tests. Never run on clubhub_dev.
  * Uses unique immutable fixtures; does not try to delete protected windows/fee versions.
@@ -105,7 +109,13 @@ function pauseAvailabilityAfterFeeResolution(targetService: ClubsService) {
   });
 
   afterAll(async () => {
-    if (prisma) await prisma.$disconnect();
+    try {
+      if (prisma) {
+        await prisma.$disconnect();
+      }
+    } finally {
+      await finishTestDatabaseIsolation();
+    }
   });
 
   it('concurrent activation requests link exactly one fee snapshot to one window', async () => {

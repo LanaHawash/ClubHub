@@ -33,6 +33,9 @@ import { assertEventPaymentMatchesQuote } from '../src/shared/events/event-payme
 import { EventWithdrawalRecoveryScheduler } from '../src/modules/payments/event-withdrawal-recovery.scheduler';
 import { EventRefundProviderEventsService } from '../src/modules/payments/event-refund-provider-events.service';
 import * as eventClock from '../src/shared/events/event-lock';
+import {
+  finishTestDatabaseIsolation,
+} from './helpers/setup-test-database-isolation';
 
 import {
   SimulatedPaymentTimeoutService,
@@ -227,8 +230,12 @@ describe('Sprint 8B - Event management integration', () => {
   });
 
   afterAll(async () => {
-    if (prisma) {
-      await prisma.$disconnect();
+    try {
+      if (prisma) {
+        await prisma.$disconnect();
+      }
+    } finally {
+      await finishTestDatabaseIsolation();
     }
   });
 

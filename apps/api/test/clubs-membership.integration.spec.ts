@@ -4,6 +4,9 @@ import { PrismaService } from '../src/shared/prisma/prisma.service';
 import { ClubsService } from '../src/modules/clubs/clubs.service';
 import { CreateClubDto } from '../src/modules/clubs/dto/create-club.dto';
 import { addBoardCalendarDays, getLocalBoardDate } from '../src/shared/membership/board-term';
+import {
+  finishTestDatabaseIsolation,
+} from './helpers/setup-test-database-isolation';
 
 describe('Sprint 5.B - PostgreSQL Membership Integration', () => {
   let prisma: PrismaService;
@@ -64,8 +67,12 @@ describe('Sprint 5.B - PostgreSQL Membership Integration', () => {
   });
 
   afterAll(async () => {
-    if (prisma) {
-      await prisma.$disconnect();
+    try {
+      if (prisma) {
+        await prisma.$disconnect();
+      }
+    } finally {
+      await finishTestDatabaseIsolation();
     }
   });
 

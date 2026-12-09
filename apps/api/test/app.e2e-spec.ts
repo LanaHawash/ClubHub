@@ -3,7 +3,9 @@ import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
-
+import {
+  finishTestDatabaseIsolation,
+} from './helpers/setup-test-database-isolation';
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
 
@@ -24,6 +26,12 @@ describe('AppController (e2e)', () => {
   });
 
   afterEach(async () => {
-    await app.close();
+    if (app) {
+      await app.close();
+    }
+  });
+
+  afterAll(async () => {
+    await finishTestDatabaseIsolation();
   });
 });

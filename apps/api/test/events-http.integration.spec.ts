@@ -21,9 +21,15 @@ import {
   PrismaService,
 } from '../src/shared/prisma/prisma.service';
 
+import { getLocalBoardDate } from '../src/shared/membership/board-term';
+
 import {
   randomUUID,
 } from 'crypto';
+
+import {
+  finishTestDatabaseIsolation,
+} from './helpers/setup-test-database-isolation';
 
 describe('Sprint 8 - Event HTTP security', () => {
   let app: INestApplication;
@@ -64,55 +70,125 @@ describe('Sprint 8 - Event HTTP security', () => {
   );
 }
 
-async function getActiveStudentAccount() {
-  return prisma.account.findFirstOrThrow({
-    where: {
-      role: 'STUDENT',
+  const fixture = {
+    ownerEmail: 'event-http-owner@example.com',
+    outsiderEmail: 'event-http-outsider@example.com',
+    deanshipEmail: 'event-http-deanship@example.com',
+    meetingLink: 'https://example.com/private-event-http-meeting',
+    attemptReference: 'event-http-provider-attempt',
+    attemptKey: 'event-http-attempt-key',
+    payloadDigest: 'a'.repeat(64),
+  };
+  let eventId: string;
+  let draftId: string;
+  let registrationId: string;
+  let paymentId: string;
+  let attemptId: string;
 
-      status: 'ACTIVE',
+  function getActiveStudentAccount() {
+    return prisma.account.findUniqueOrThrow({ where: { email: fixture.ownerEmail } });
+  }
 
-      universityStudentId: {
-        not: null,
-      },
-    },
-  });
-}
+  function getUnrelatedStudentAccount() {
+    return prisma.account.findUniqueOrThrow({ where: { email: fixture.outsiderEmail } });
+  }
 
-async function getActiveDeanshipAccount() {
-  return prisma.account.findFirstOrThrow({
-    where: {
-      role: 'DEANSHIP',
+  function getActiveDeanshipAccount() {
+    return prisma.account.findUniqueOrThrow({ where: { email: fixture.deanshipEmail } });
+  }
 
-      status: 'ACTIVE',
-    },
-  });
-}
+  function getAttendeeWithOwner() {
+    return prisma.eventRegistration.findUniqueOrThrow({
+      where: { id: registrationId },
+      include: { account: true },
+    });
+  }
 
-async function getAttendeeWithOwner() {
-  return prisma.eventRegistration.findFirstOrThrow({
-    where: {
-      participationType: 'ATTENDEE',
+  async function createFixtures() {
+    const now = new Date();
+    const day = 86_400_000;
+    const startsAt = new Date(now.getTime() + 7 * day);
+    const registrationDeadlineAt = new Date(startsAt.getTime() - day);
 
-      account: {
-        role: 'STUDENT',
+    await prisma.$transaction(async tx => {
+      const faculty = await tx.faculty.create({ data: { name: 'HTTP Fixture Faculty' } });
+      const major = await tx.major.create({ data: { facultyId: faculty.id, name: 'HTTP Fixture Major' } });
+      const createStudent = (email: string, universityId: string, fullName: string) =>
+        tx.account.create({
+          data: {
+            email, role: 'STUDENT', status: 'ACTIVE', passwordHash: 'integration-test-only',
+            universityStudent: { create: { email, universityId, fullName, majorId: major.id } },
+          },
+        });
 
-        status: 'ACTIVE',
-
-        universityStudentId: {
-          not: null,
+      const owner = await createStudent(fixture.ownerEmail, 'HTTP-OWNER', 'HTTP Fixture Attendee');
+      await createStudent(fixture.outsiderEmail, 'HTTP-OUTSIDER', 'HTTP Fixture Unrelated Student');
+      const deanship = await tx.account.create({
+        data: {
+          email: fixture.deanshipEmail, role: 'DEANSHIP', status: 'ACTIVE', passwordHash: 'integration-test-only',
         },
-      },
-    },
+      });
+      const club = await tx.club.create({
+        data: {
+          name: 'HTTP Fixture Club', description: 'Primary organizing club for event HTTP tests.',
+          classification: 'GENERAL', contactEmail: 'event-http-club@example.com',
+        },
+      });
+      const event = await tx.event.create({
+        data: {
+          clubId: club.id, createdByAccountId: deanship.id, status: 'PUBLISHED', publishedAt: now,
+          approvalRound: 1, submittedAt: now, title: 'HTTP Fixture Published Workshop',
+          description: 'Published event with private data for the HTTP integration suite.',
+          category: 'WORKSHOP', startsAt, startDate: getLocalBoardDate(startsAt), deliveryMode: 'ONLINE', location: 'Online platform',
+          meetingLink: fixture.meetingLink, registrationOpen: true, registrationDeadlineAt, capacity: 4,
+          isFree: false, memberFee: '10.00', nonMemberFee: '20.00', legacyReviewNote: 'Private fixture note',
+          approvals: { create: {
+            round: 1, revision: 1, reviewerKey: 'DEANSHIP', reviewerType: 'DEANSHIP',
+            reviewerAccountId: deanship.id, coveredClubIds: [club.id], proposalSnapshot: { capacity: 4 },
+            status: 'APPROVED', decidedAt: now,
+          } },
+        },
+      });
+      const draft = await tx.event.create({
+        data: {
+          clubId: club.id, createdByAccountId: deanship.id, status: 'DRAFT', category: 'WORKSHOP',
+          title: 'HTTP Fixture Draft Workshop', description: 'Draft event for public visibility tests.',
+          startsAt, startDate: getLocalBoardDate(startsAt), deliveryMode: 'IN_PERSON', location: 'Draft venue',
+        },
+      });
+      const registration = await tx.eventRegistration.create({
+        data: {
+          eventId: event.id, accountId: owner.id, status: 'CONFIRMED', paymentStatus: 'PAID',
+          quotedTier: 'NON_MEMBER', amountDue: '20.00', confirmedAt: now, registeredRevision: 1,
+          paymentDeadlineAt: registrationDeadlineAt, eligibilitySnapshot: { eligible: true },
+        },
+      });
+      await tx.eventInvitation.create({
+        data: { eventId: event.id, registrationId: registration.id, generation: 1, revision: 1, kind: 'ONLINE' },
+      });
+      const payment = await tx.payment.create({
+        data: {
+          eventRegistrationId: registration.id, eventRegistrationGeneration: 1,
+          method: 'ONLINE', provider: 'SIMULATED', status: 'CONFIRMED', amount: '20.00', confirmedAt: now,
+        },
+      });
+      const attempt = await tx.paymentAttempt.create({
+        data: {
+          paymentId: payment.id, provider: 'SIMULATED', status: 'SUCCEEDED',
+          providerAttemptRef: fixture.attemptReference, idempotencyKey: fixture.attemptKey,
+          providerPayloadDigest: fixture.payloadDigest, nominalDeadlineAt: registrationDeadlineAt,
+          processingGraceEndsAt: registrationDeadlineAt, initiatedAt: now,
+          resolvedAt: now, providerEventAt: now, receivedAt: now,
+        },
+      });
 
-    include: {
-      account: true,
-    },
-
-    orderBy: {
-      id: 'asc',
-    },
-  });
-}
+      eventId = event.id;
+      draftId = draft.id;
+      registrationId = registration.id;
+      paymentId = payment.id;
+      attemptId = attempt.id;
+    });
+  }
 
   beforeAll(async () => {
     const databaseUrl =
@@ -162,11 +238,17 @@ async function getAttendeeWithOwner() {
 
     prisma =
       app.get(PrismaService);
+
+    await createFixtures();
   });
 
   afterAll(async () => {
-    if (app) {
-      await app.close();
+    try {
+      if (app) {
+        await app.close();
+      }
+    } finally {
+      await finishTestDatabaseIsolation();
     }
   });
 
@@ -252,6 +334,10 @@ async function getAttendeeWithOwner() {
 
   expect(response.body.length)
     .toBeGreaterThan(0);
+
+  expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: eventId })]));
+  expect(response.body).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: draftId })]));
+  expect(response.text).not.toContain(fixture.meetingLink);
 
   const storedEvents =
     await prisma.event.findMany({
@@ -343,22 +429,10 @@ async function getAttendeeWithOwner() {
 });
 
     it('returns 404 for an unpublished event through the public route', async () => {
-      const draft =
-        await prisma.event.findFirst({
-          where: {
-            status: 'DRAFT',
-          },
-
-          select: {
-            id: true,
-          },
-        });
-
-      // The unknown UUID also verifies the
-      // public route when no draft fixture exists.
-
+      await expect(prisma.event.findUniqueOrThrow({ where: { id: draftId } }))
+        .resolves.toMatchObject({ status: 'DRAFT' });
       await request(app.getHttpServer())
-        .get(`/events/${draft?.id ?? unknownId}`)
+        .get(`/events/${draftId}`)
         .expect(404);
     });
 
@@ -383,7 +457,8 @@ it('allows anonymous availability retrieval without exposing private participant
   expect(list.body.length)
     .toBeGreaterThan(0);
 
-  const event = list.body[0];
+  const event = list.body.find((item: { id: string }) => item.id === eventId);
+  expect(event).toBeDefined();
 
   const response =
     await request(app.getHttpServer())
@@ -439,6 +514,12 @@ it('allows anonymous availability retrieval without exposing private participant
       Array.isArray(response.body.payments),
     ).toBe(true);
 
+    expect(response.body.payments).toEqual([
+      expect.objectContaining({ id: paymentId, attempts: [expect.objectContaining({ id: attemptId })] }),
+    ]);
+    for (const value of [fixture.attemptReference, fixture.attemptKey, fixture.payloadDigest]) {
+      expect(response.text).not.toContain(value);
+    }
     for (const payment of response.body.payments) {
       expect(payment)
         .not.toHaveProperty('providerPayloadDigest');
@@ -463,22 +544,7 @@ it('allows anonymous availability retrieval without exposing private participant
     const registration =
       await getAttendeeWithOwner();
 
-    const outsider =
-      await prisma.account.findFirstOrThrow({
-        where: {
-          id: {
-            not: registration.accountId,
-          },
-
-          role: 'STUDENT',
-
-          status: 'ACTIVE',
-
-          universityStudentId: {
-            not: null,
-          },
-        },
-      });
+    const outsider = await getUnrelatedStudentAccount();
 
     const token =
       await createAccessToken(
@@ -507,22 +573,7 @@ it('allows anonymous availability retrieval without exposing private participant
       const registration =
         await getAttendeeWithOwner();
 
-      const outsider =
-        await prisma.account.findFirstOrThrow({
-          where: {
-            id: {
-              not: registration.accountId,
-            },
-
-            role: 'STUDENT',
-
-            status: 'ACTIVE',
-
-            universityStudentId: {
-              not: null,
-            },
-          },
-        });
+      const outsider = await getUnrelatedStudentAccount();
 
       const token =
         await createAccessToken(
@@ -792,26 +843,11 @@ it('rejects an unrelated active student attempting to access event cash collecti
       },
     });
 
-  const outsider =
-    await prisma.account.findFirstOrThrow({
-      where: {
-        role: 'STUDENT',
+  const outsider = await getUnrelatedStudentAccount();
 
-        status: 'ACTIVE',
-
-        universityStudentId: {
-          not: null,
-        },
-
-        id: {
-          not: registration.accountId,
-        },
-      },
-
-      orderBy: {
-        id: 'asc',
-      },
-    });
+  expect(await prisma.clubAdminAssignment.count({
+    where: { clubId: event.clubId, accountId: outsider.id },
+  })).toBe(0);
 
   const primaryClubMembership =
     await prisma.membership.findFirst({

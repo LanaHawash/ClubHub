@@ -45,6 +45,10 @@ import {
 
 import { EventWithdrawalExpirationService } from '../payments/event-withdrawal-expiration.service';
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
 @Injectable()
 export class EventWithdrawalsService {
 constructor(
@@ -1209,6 +1213,60 @@ async requestMaterialChangeWithdrawal(
               },
             });
 
+            await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'WITHDRAWAL_APPROVED',
+
+    registrationId:
+      registration.id,
+
+    withdrawalId:
+      result.id,
+
+    transitionId:
+      result.id,
+
+    occurredAt:
+      now,
+  },
+);
+
+for (const refund of result.refunds) {
+  if (
+    refund.method === 'IN_PERSON' &&
+
+    (
+      refund.status === 'REQUIRED' ||
+
+      refund.status === 'FAILED'
+    )
+  ) {
+    await notifyEventFinancialTransition(
+      tx,
+
+      {
+        kind:
+          'CASH_REFUND_DUE',
+
+        registrationId:
+          registration.id,
+
+        refundId:
+          refund.id,
+
+        transitionId:
+          `material-change:${result.id}:${refund.id}`,
+
+        occurredAt:
+          now,
+      },
+    );
+  }
+}
+
           return {
             withdrawal:
               result,
@@ -1385,6 +1443,28 @@ async requestMaterialChangeWithdrawal(
                   deadlineAt: deadline,
                 },
               });
+
+              await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'WITHDRAWAL_REQUESTED',
+
+    registrationId:
+      registration.id,
+
+    withdrawalId:
+      withdrawal.id,
+
+    transitionId:
+      withdrawal.id,
+
+    occurredAt:
+      now,
+  },
+);
+
 
             return {
               kind: 'SUCCESS' as const,
@@ -1812,6 +1892,27 @@ await withEventTransactionRetry(
                 },
               });
 
+              await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'WITHDRAWAL_DECLINED',
+
+    registrationId:
+      registration.id,
+
+    withdrawalId:
+      declined.id,
+
+    transitionId:
+      declined.id,
+
+    occurredAt:
+      now,
+  },
+);
+
             return {
               withdrawal: declined,
               refunds: [],
@@ -1904,6 +2005,53 @@ await withEventTransactionRetry(
                   `event-refund:${payment.id}`,
               },
             });
+
+            await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'WITHDRAWAL_APPROVED',
+
+    registrationId:
+      registration.id,
+
+    withdrawalId:
+      approved.id,
+
+    refundId:
+      refund.id,
+
+    transitionId:
+      approved.id,
+
+    occurredAt:
+      now,
+  },
+);
+
+if (refund.method === 'IN_PERSON') {
+  await notifyEventFinancialTransition(
+    tx,
+
+    {
+      kind:
+        'CASH_REFUND_DUE',
+
+      registrationId:
+        registration.id,
+
+      refundId:
+        refund.id,
+
+      transitionId:
+        refund.id,
+
+      occurredAt:
+        now,
+    },
+  );
+}
 
           return {
             withdrawal: approved,

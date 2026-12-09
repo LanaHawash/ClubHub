@@ -1,3 +1,5 @@
+import { notifyEventTransition } from '../../shared/events/event-transition-notifications';
+
 import {
   BadRequestException,
   ConflictException,
@@ -2886,6 +2888,30 @@ async updateMeetingLink(
         include:
           managementEventInclude,
       });
+
+    const notificationTime = await getEventTransactionTime(tx);
+
+    if (
+      updated.status === 'PUBLISHED' &&
+      updated.deliveryMode === 'ONLINE' &&
+      updated.registrationOpen &&
+      !updated.legacyHistorical &&
+      !updated.cancelledAt
+    ) {
+      await notifyEventTransition(tx, {
+        eventId: updated.id,
+        kind: "MEETING_LINK_UPDATED",
+        transitionId: `${updated.id}:${updated.updatedAt.toISOString()}`,
+        occurredAt: notificationTime,
+        title: updated.meetingLink
+          ? "Online event access updated"
+          : "Online event access temporarily unavailable",
+        body: updated.meetingLink
+          ? "The online event meeting link has been updated. Open your private event invitation to retrieve the current access information."
+          : "The online event meeting link has been removed. Check your private invitation for updated access information when it becomes available.",
+        includeConfirmedParticipants: true,
+      });
+    }
 
     return this.formatManagementEvent(
       updated,

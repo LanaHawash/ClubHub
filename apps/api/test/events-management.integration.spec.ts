@@ -1,3 +1,9 @@
+import { getMaterialWithdrawalRecipients } from '../src/shared/events/event-material-withdrawal-recipients';
+import { reconcileRevisionPaymentTerms } from '../src/modules/events/event-revision-payment-reconciliation';
+import { notifyEventTransition } from '../src/shared/events/event-transition-notifications';
+import { revokeRegistrationInvitations } from '../src/shared/events/event-invitation-lifecycle';
+import { digestEventInvitationToken } from '../src/shared/events/event-invitation-credentials';
+import { digestEventInvitationShortCode, revealEventInvitationCredentials } from '../src/shared/events/event-invitation-protection';
 import { MembershipApplicationsService } from '../src/modules/membership-applications/membership-applications.service';
 import { PaymentsService } from '../src/modules/payments/payments.service';
 import { EventFinancesService } from '../src/modules/events/event-finances.service';
@@ -14777,8 +14783,8 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     }
 
     async function invite(eventId: string, registrationId: string, generation: number) {
-      return prisma.eventInvitation.create({
-        data: { eventId, registrationId, generation, revision: 1, kind: 'QR', tokenDigest: randomUUID() },
+      return prisma.eventInvitation.findFirstOrThrow({
+        where: { eventId, registrationId, generation, kind: 'QR', revokedAt: null },
       });
     }
 
@@ -15674,9 +15680,8 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       const f = await captured();
       const membership = await addActiveMembership(f.club.id, f.student.student.id);
       const withdrawal = await requested(f);
-      const invitation = await prisma.eventInvitation.create({ data: {
-        eventId: f.event.id, registrationId: f.registration.id, generation: 1, revision: 1,
-        kind: 'QR', tokenDigest: randomUUID(),
+      const invitation = await prisma.eventInvitation.findFirstOrThrow({ where: {
+        eventId: f.event.id, registrationId: f.registration.id, generation: 1, kind: 'QR', revokedAt: null,
       } });
       const before = await participation(f);
       expect(before).toMatchObject({
@@ -16497,9 +16502,8 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, attendee.payment.id);
       const withdrawal = await withdrawals.requestWithdrawal(attendee.registration.id, attendee.student.account.id);
       if (approve) await withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, 'APPROVE');
-      const invitation = await prisma.eventInvitation.create({ data: {
-        eventId: f.event.id, registrationId: attendee.registration.id, generation: 1,
-        revision: 1, kind: 'QR', tokenDigest: randomUUID(),
+      const invitation = await prisma.eventInvitation.findFirstOrThrow({ where: {
+        eventId: f.event.id, registrationId: attendee.registration.id, generation: 1, kind: 'QR', revokedAt: null,
       } });
       return { ...f, ...attendee, withdrawal, invitation };
     }
@@ -17338,9 +17342,9 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       return { student, registration, payment, success, ...payments };
     }
 
-    const invite = (eventId: string, registrationId: string, generation = 1) =>
-      prisma.eventInvitation.create({ data: {
-        eventId, registrationId, generation, revision: 1, kind: 'QR', tokenDigest: randomUUID(),
+    const issuedInvitation = (eventId: string, registrationId: string) =>
+      prisma.eventInvitation.findFirstOrThrow({ where: {
+        eventId, registrationId, generation: 1, kind: 'QR', revokedAt: null,
       } });
 
     it('T35 exposes the five HTTP routes with authenticated role and request validation', async () => {
@@ -17533,7 +17537,13 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
         where: { eventId: f.event.id, accountId: f.admin.account.id, participationType: 'ORGANIZER' },
       });
       const live = [free.id, pending.registration.id, organizer.id];
-      for (const id of live) await invite(f.event.id, id);
+      await issuedInvitation(f.event.id, free.id);
+      await issuedInvitation(f.event.id, organizer.id);
+      // Keep the deliberately stale invitation on the pending registration.
+      await prisma.eventInvitation.create({ data: {
+        eventId: f.event.id, registrationId: pending.registration.id, generation: 1,
+        revision: 1, kind: 'QR', tokenDigest: randomUUID(),
+      } });
       const request = await formal(f);
       await prisma.event.update({ where: { id: f.event.id }, data: { registrationFrozenAt: await clock() } });
       const start = await clock();
@@ -17750,7 +17760,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       async state => {
         const f = await registrationFixture();
         const attendee = await cashAttendee(f);
-        await invite(f.event.id, attendee.registration.id);
+        await issuedInvitation(f.event.id, attendee.registration.id);
         const withdrawal = await withdrawals.requestWithdrawal(attendee.registration.id, attendee.student.account.id);
         const historical = await Promise.all(['APPLIED', 'REJECTED'].map((value, index) => prisma.eventRevision.create({
           data: {
@@ -18005,6 +18015,1048 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
   });
 
 
+
+
+  describe('Sprint 9H invitations and notifications', () => {
+    let app: INestApplication;
+    type Fixture = Awaited<ReturnType<typeof registrationFixture>>;
+    const http = () => request(app.getHttpServer());
+    const clock = async () => (await prisma.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`)[0].now;
+    const invitationUrl = (id: string) => `/event-registrations/${id}/invitation`;
+    const listUrl = '/students/me/event-invitations';
+    const inbox = '/event-notifications/me';
+    const stored = (registrationId: string) => prisma.eventInvitation.findMany({
+      where: { registrationId }, orderBy: [{ generation: 'asc' }, { issuedAt: 'asc' }],
+    });
+    const notices = (eventId: string, recipientAccountId: string, kind?: string) =>
+      prisma.eventNotification.findMany({ where: { eventId, recipientAccountId, kind }, orderBy: { id: 'asc' } });
+
+    beforeAll(async () => {
+      const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      app = module.createNestApplication({ logger: false });
+      app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+      await app.init();
+    });
+
+    afterAll(async () => { await app?.close(); });
+
+    async function authorization(id: string, role = 'STUDENT') {
+      const token = await new JwtService().signAsync({ sub: id, role, purpose: 'access' }, {
+        secret: app.get(ConfigService).getOrThrow<string>('JWT_ACCESS_SECRET'), expiresIn: '5m',
+      });
+      return `Bearer ${token}`;
+    }
+
+    async function register(f: Fixture) {
+      const student = await createStudent();
+      const registration = await registrationService().register(f.event.id, student.account.id);
+      return { student, registration, auth: await authorization(student.account.id) };
+    }
+
+    async function online(f: Fixture) {
+      const attendee = await register(f);
+      const services = eventOnlinePaymentServices();
+      const payment = await services.online.initiateOnlinePayment(attendee.student.account.id, attendee.registration.id);
+      const signed = (outcome: ProviderPaymentOutcome) => createEventProviderCallback(services.provider, payment.attemptId, outcome);
+      return { ...attendee, ...services, payment, signed };
+    }
+
+    async function confirmedCash(f: Fixture) {
+      const attendee = await createPendingCashAttendee(f.event.id);
+      await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, attendee.payment.id);
+      return { ...attendee, auth: await authorization(attendee.student.account.id) };
+    }
+
+    const cancel = (f: Fixture) => app.get(EventCancellationService).cancelDirectly(
+      f.event.id, f.admin.deanship.id, 'Sprint 9H verification',
+    );
+
+    it.each(['free', 'cash', 'online'] as const)('T52 issues one protected QR invitation for an in-person certificate attendee paid by %s', async mode => {
+      const f = await registrationFixture({ isFree: mode === 'free' });
+      const capturedOnline = async () => {
+        const pending = await online(f);
+        expect(await stored(pending.registration.id)).toHaveLength(0);
+        const success = await pending.signed('SUCCEEDED');
+        await pending.callbacks.processSignedEvent(success);
+        await pending.callbacks.processSignedEvent(success);
+        return pending;
+      };
+      const attendee = mode === 'free' ? await register(f) : mode === 'cash' ? await confirmedCash(f) : await capturedOnline();
+      const id = attendee.registration.id;
+      const detail = await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(200)
+        .expect('Cache-Control', 'private, no-store').expect('Pragma', 'no-cache').expect('Referrer-Policy', 'no-referrer');
+      expect(detail.body.kind).toBe('QR');
+      expect(detail.body.meetingLink).toBeNull();
+      const token = (detail.body.qrPayload as string).split(':').at(-1)!;
+      expect(/^clubhub:invitation:v1:[A-Za-z0-9_-]{43}$/.test(detail.body.qrPayload)).toBe(true);
+      expect(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(detail.body.shortCode)).toBe(true);
+      const rows = await stored(id);
+      expect(rows).toHaveLength(1);
+      const [row] = rows;
+      expect(row.revokedAt).toBeNull();
+      expect(row.opaqueToken !== token && row.shortCode !== detail.body.shortCode).toBe(true);
+      expect(row.tokenDigest === digestEventInvitationToken(token)).toBe(true);
+      expect(row.shortCode === digestEventInvitationShortCode(f.event.id, detail.body.shortCode)).toBe(true);
+      const replay = await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(200);
+      expect(replay.body.qrPayload === detail.body.qrPayload && replay.body.shortCode === detail.body.shortCode).toBe(true);
+      expect(await stored(id)).toHaveLength(1);
+      const kind = mode === 'free' ? 'REGISTRATION_CONFIRMED' : mode === 'cash' ? 'CASH_PAYMENT_CONFIRMED' : 'ONLINE_PAYMENT_CONFIRMED';
+      expect(await notices(f.event.id, attendee.student.account.id, kind)).toHaveLength(1);
+      if (mode === 'cash') expect(await notices(f.event.id, attendee.student.account.id, 'CASH_PAYMENT_SELECTED')).toHaveLength(1);
+    });
+
+    it('T52 gives distinct credentials to the organizer and attendee and keeps invitation reads private', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const attendee = await register(f);
+      const organizer = await prisma.eventRegistration.findUniqueOrThrow({
+        where: { eventId_accountId: { eventId: f.event.id, accountId: f.admin.account.id } },
+      });
+      const organizerToken = await authorization(f.admin.account.id);
+      const a = await http().get(invitationUrl(attendee.registration.id)).set('Authorization', attendee.auth).expect(200);
+      const b = await http().get(invitationUrl(organizer.id)).set('Authorization', organizerToken).expect(200);
+      expect(organizer.participationType).toBe('ORGANIZER');
+      expect(a.body.qrPayload !== b.body.qrPayload && a.body.shortCode !== b.body.shortCode).toBe(true);
+      await http().get(invitationUrl(attendee.registration.id)).expect(401);
+      await http().get(listUrl).expect(401);
+      await http().get(invitationUrl(attendee.registration.id)).set('Authorization', organizerToken).expect(404);
+      await http().get(listUrl).set('Authorization', await authorization(f.admin.deanship.id, 'DEANSHIP')).expect(403);
+      await http().get(invitationUrl('invalid')).set('Authorization', attendee.auth).expect(400);
+      const list = await http().get(listUrl).set('Authorization', attendee.auth).expect(200).expect('Cache-Control', 'private, no-store');
+      expect(list.body).toMatchObject({ total: 1, items: [{ registrationId: attendee.registration.id, kind: 'QR', ready: true }] });
+      expect(/qrPayload|opaqueToken|shortCode|meetingLink|tokenDigest/.test(JSON.stringify(list.body))).toBe(false);
+      await prisma.account.update({ where: { id: attendee.student.account.id }, data: { status: 'DISABLED' } });
+      await http().get(listUrl).set('Authorization', attendee.auth).expect(401);
+    });
+
+    it.each(['tampered envelope', 'another registration'] as const)('T52 errors safely for %s without exposing credentials', async mode => {
+      const f = await registrationFixture({ isFree: true });
+      const first = await register(f);
+      const [one] = await stored(first.registration.id);
+      const second = await register(f);
+      const [two] = await stored(second.registration.id);
+      const raw = one.opaqueToken!;
+      const tampered = raw.slice(0, -2) + (raw.at(-2) === 'A' ? 'B' : 'A') + raw.at(-1);
+      await prisma.eventInvitation.update({ where: { id: one.id }, data: {
+        opaqueToken: mode === 'tampered envelope' ? tampered : two.opaqueToken,
+      } });
+      const result = await http().get(invitationUrl(first.registration.id)).set('Authorization', first.auth).expect(503);
+      expect(result.body.message).toBe('Invitation credentials are unavailable.');
+      expect(JSON.stringify(result.body).includes(raw)).toBe(false);
+      await http().get(invitationUrl(second.registration.id)).set('Authorization', second.auth).expect(200);
+    });
+
+    it('T53 online links are private, have no QR credentials, and update notices never contain the URL', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const eventId = f.event.id;
+      await prisma.event.update({ where: { id: eventId }, data: { deliveryMode: 'ONLINE', location: 'Online', meetingLink: null } });
+      const attendee = await register(f);
+      const organizer = await prisma.eventRegistration.findUniqueOrThrow({
+        where: { eventId_accountId: { eventId, accountId: f.admin.account.id } },
+      });
+      const path = invitationUrl(attendee.registration.id);
+      const read = () => http().get(path).set('Authorization', attendee.auth).expect(200);
+      const empty = await read();
+      expect(empty.body).toMatchObject({ kind: 'ONLINE', ready: false, meetingLink: null, qrPayload: null, shortCode: null });
+      const link = 'https://example.test/clubhub-private-9h-room';
+      const edit = async (meetingLink: string | null) => {
+        const current = await prisma.event.findUniqueOrThrow({ where: { id: eventId } });
+        await http().patch(`/events/${eventId}/meeting-link`).set('Authorization', await authorization(f.admin.account.id))
+          .send({ expectedRevision: current.revision, expectedUpdatedAt: current.updatedAt.toISOString(), meetingLink }).expect(200);
+      };
+      await edit(link);
+      expect((await read()).body.meetingLink === link).toBe(true);
+      const organizerDetail = await http().get(invitationUrl(organizer.id)).set('Authorization', await authorization(f.admin.account.id)).expect(200);
+      expect(organizerDetail.body.kind).toBe('ONLINE');
+      const [row] = await stored(attendee.registration.id);
+      expect(row).toMatchObject({ kind: 'ONLINE', opaqueToken: null, shortCode: null, tokenDigest: null });
+      await edit(link);
+      const updated = await notices(eventId, attendee.student.account.id, 'MEETING_LINK_UPDATED');
+      expect(updated).toHaveLength(1);
+      const list = await http().get(listUrl).set('Authorization', attendee.auth).expect(200);
+      expect(JSON.stringify(list.body).includes(link)).toBe(false);
+      const publicEvent = await http().get(`/events/${eventId}`).expect(200);
+      expect(JSON.stringify(publicEvent.body).includes(link)).toBe(false);
+      await edit(null);
+      expect((await read()).body.ready).toBe(false);
+      const transitions = await notices(eventId, attendee.student.account.id, 'MEETING_LINK_UPDATED');
+      expect(transitions).toHaveLength(2);
+      expect(JSON.stringify(transitions).includes(link)).toBe(false);
+    });
+
+    it.each(['noncertificate', 'legacy', 'unpublished'] as const)('T54 denies invitations for a confirmed row when the approved event is %s', async mode => {
+      const f = await registrationFixture({ isFree: true });
+      await prisma.event.update({ where: { id: f.event.id }, data: { issuesCertificate: false } });
+      const attendee = await register(f);
+      if (mode !== 'noncertificate') {
+        await prisma.event.update({ where: { id: f.event.id }, data: mode === 'legacy'
+          ? { legacyHistorical: true } : { status: 'DRAFT' } });
+      }
+      expect(await stored(attendee.registration.id)).toHaveLength(0);
+      await http().get(invitationUrl(attendee.registration.id)).set('Authorization', attendee.auth).expect(404);
+      expect((await http().get(listUrl).set('Authorization', attendee.auth).expect(200)).body.items).toEqual([]);
+    });
+
+    it('T54 informational events provide neither registration nor invitation access', async () => {
+      const f = await registrationFixture({ isFree: true, registrationOpen: false });
+      const student = await createStudent();
+      await expect(registrationService().register(f.event.id, student.account.id)).rejects.toBeInstanceOf(ConflictException);
+      expect((await http().get(listUrl).set('Authorization', await authorization(student.account.id)).expect(200)).body.items).toEqual([]);
+    });
+
+    it('T55 pending and failed payments grant no credentials, and expiration persists one notice', async () => {
+      const f = await registrationFixture();
+      const attendee = await online(f);
+      const path = invitationUrl(attendee.registration.id);
+      await http().get(path).set('Authorization', attendee.auth).expect(404);
+      const failed = await attendee.signed('FAILED');
+      await attendee.callbacks.processSignedEvent(failed);
+      await attendee.callbacks.processSignedEvent(failed);
+      await http().get(path).set('Authorization', attendee.auth).expect(404);
+      const recipient = attendee.student.account.id;
+      for (const kind of ['REGISTRATION_PAYMENT_REQUIRED', 'ONLINE_PAYMENT_PROCESSING', 'ONLINE_PAYMENT_FAILED']) {
+        expect(await notices(f.event.id, recipient, kind)).toHaveLength(1);
+      }
+      await moveEventPaymentDeadline(f.event.id, new Date((await clock()).getTime() - 1_000));
+      const expiration = app.get(EventPaymentExpirationService);
+      expect(await expiration.expireRegistration(attendee.registration.id)).toBe(true);
+      expect(await expiration.expireRegistration(attendee.registration.id)).toBe(false);
+      expect(await notices(f.event.id, recipient, 'REGISTRATION_EXPIRED')).toHaveLength(1);
+      expect(await stored(attendee.registration.id)).toHaveLength(0);
+      await http().get(path).set('Authorization', attendee.auth).expect(404);
+    });
+
+    it.each(['list', 'detail'] as const)('T55 discovers and initializes a pre-existing eligible registration through %s', async entry => {
+      const f = await registrationFixture({ isFree: true });
+      await prisma.event.update({ where: { id: f.event.id }, data: { issuesCertificate: false } });
+      const attendee = await register(f);
+      await prisma.event.update({ where: { id: f.event.id }, data: { issuesCertificate: true } });
+      expect(await stored(attendee.registration.id)).toHaveLength(0);
+      if (entry === 'list') {
+        const listing = await http().get(listUrl).set('Authorization', attendee.auth).expect(200);
+        expect(listing.body.items).toEqual(expect.arrayContaining([expect.objectContaining({ registrationId: attendee.registration.id, kind: 'QR' })]));
+      } else {
+        await http().get(invitationUrl(attendee.registration.id)).set('Authorization', attendee.auth).expect(200);
+        expect((await stored(attendee.registration.id)).filter(row => row.revokedAt === null)).toHaveLength(1);
+      }
+    });
+    it('T55 concurrent list and detail repair preserve one private credential across repeated reads', async () => {
+      const f = await registrationFixture({ isFree: true });
+      await prisma.event.update({ where: { id: f.event.id }, data: { issuesCertificate: false } });
+      const attendee = await register(f);
+      const other = await authorization((await createStudent()).account.id);
+      await prisma.event.update({ where: { id: f.event.id }, data: { issuesCertificate: true } });
+      const detailPath = invitationUrl(attendee.registration.id);
+      await http().get(detailPath).set('Authorization', other).expect(404);
+      expect(await stored(attendee.registration.id)).toHaveLength(0);
+
+      const list = () => http().get(listUrl).set('Authorization', attendee.auth).expect(200);
+      const detail = () => http().get(detailPath).set('Authorization', attendee.auth).expect(200);
+      const [first, second] = await Promise.all([list(), list(), detail()]);
+      const [issued] = await stored(attendee.registration.id);
+      expect(issued).toBeDefined();
+      expect(issued.revokedAt).toBeNull();
+      for (const response of [first, second, await list()]) {
+        const summary = response.body.items.find((item: { registrationId: string }) => item.registrationId === attendee.registration.id);
+        expect(summary).toMatchObject({ invitationId: issued.id, kind: 'QR' });
+        expect(summary).not.toHaveProperty('qrToken');
+        expect(summary).not.toHaveProperty('shortCode');
+        expect(summary.event).not.toHaveProperty('meetingLink');
+      }
+      await detail();
+      expect(await stored(attendee.registration.id)).toEqual([issued]);
+    });
+
+    async function propose(f: Fixture, overrides: { capacity?: number; issuesCertificate?: boolean; deliveryMode?: 'ONLINE' | 'IN_PERSON'; collaboratingClubIds?: string[] } = {}) {
+      const current = await prisma.event.findUniqueOrThrow({ where: { id: f.event.id } });
+      return app.get(EventRevisionsService).createDraft(f.event.id, f.admin.account.id, {
+        baseRevision: current.revision, startsAt: current.startsAt!.toISOString(),
+        endsAt: current.endsAt?.toISOString() ?? null, registrationDeadlineAt: current.registrationDeadlineAt!.toISOString(),
+        deliveryMode: current.deliveryMode!, location: overrides.deliveryMode === 'ONLINE' ? 'Online platform' : 'Revised room',
+        capacity: current.capacity, issuesCertificate: current.issuesCertificate, collaboratingClubIds: [], ...overrides,
+      });
+    }
+
+    async function submit(f: Fixture, id: string) {
+      return app.get(EventRevisionsService).submitRevision(f.event.id, id, f.admin.account.id);
+    }
+
+    async function apply(f: Fixture, id: string) {
+      const revisions = app.get(EventRevisionsService);
+      await revisions.decideRevision(f.event.id, id, f.reviewer.account.id, 'APPROVE');
+      await revisions.decideRevision(f.event.id, id, f.admin.deanship.id, 'APPROVE');
+    }
+
+    it.each(['preserved', 'online', 'no certificate'] as const)('T55 safely reconciles invitation credentials when revision eligibility is %s', async mode => {
+      const f = await registrationFixture({ isFree: true });
+      const attendee = await register(f);
+      const id = attendee.registration.id;
+      const [before] = await stored(id);
+      const previous = await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(200);
+      const candidate = await propose(f, mode === 'online' ? { deliveryMode: 'ONLINE' }
+        : mode === 'no certificate' ? { issuesCertificate: false } : {});
+      await submit(f, candidate.id);
+      await apply(f, candidate.id);
+      const after = await stored(id);
+      if (mode === 'preserved') {
+        expect(after).toHaveLength(1);
+        expect(after[0]).toMatchObject({ id: before.id, revision: candidate.proposedRevision, revokedAt: null });
+        const current = await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(200);
+        expect(current.body.qrPayload === previous.body.qrPayload && current.body.shortCode === previous.body.shortCode).toBe(true);
+      } else {
+        expect(after.find(row => row.id === before.id)?.revokedAt).toBeInstanceOf(Date);
+        if (mode === 'online') {
+          expect(after.filter(row => !row.revokedAt)).toEqual([expect.objectContaining({
+            revision: candidate.proposedRevision, kind: 'ONLINE', opaqueToken: null, shortCode: null,
+          })]);
+          const current = await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(200);
+          expect(current.body).toMatchObject({ kind: 'ONLINE', qrPayload: null, shortCode: null });
+        } else {
+          expect(after.filter(row => !row.revokedAt)).toHaveLength(0);
+          await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(404);
+        }
+      }
+      const accountId = attendee.student.account.id;
+      for (const kind of ['MATERIAL_REVISION_SUBMITTED', 'MATERIAL_REVISION_APPLIED', 'MATERIAL_CHANGE_WITHDRAWAL_AVAILABLE']) {
+        expect(await notices(f.event.id, accountId, kind)).toHaveLength(1);
+      }
+      expect(await notices(f.event.id, f.admin.account.id, 'MATERIAL_CHANGE_WITHDRAWAL_AVAILABLE')).toHaveLength(0);
+      expect(await notices(f.event.id, f.admin.deanship.id, 'MATERIAL_REVISION_APPROVAL_REQUESTED')).toHaveLength(1);
+      expect(await notices(f.event.id, f.reviewer.account.id, 'MATERIAL_REVISION_APPROVAL_REQUESTED')).toHaveLength(1);
+    });
+
+    it('T55 free cancellation and re-registration isolate invitations from historical generation revocation', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const first = await register(f);
+      const id = first.registration.id;
+      const account = first.student.account.id;
+      const withdrawals = app.get(EventWithdrawalsService);
+      const initial = await http().get(invitationUrl(id)).set('Authorization', first.auth).expect(200);
+      await withdrawals.cancelRegistration(id, account);
+      await http().get(invitationUrl(id)).set('Authorization', first.auth).expect(404);
+      const next = await registrationService().register(f.event.id, account);
+      expect(next).toMatchObject({ id, generation: 2 });
+      const newest = await http().get(invitationUrl(id)).set('Authorization', first.auth).expect(200);
+      expect(initial.body.qrPayload !== newest.body.qrPayload).toBe(true);
+      await prisma.$transaction(async tx => {
+        await revokeRegistrationInvitations(tx, id, await clock(), 1);
+      });
+      const rows = await stored(id);
+      expect(rows.map(row => [row.generation, row.revokedAt !== null])).toEqual([[1, true], [2, false]]);
+      const replay = await http().get(invitationUrl(id)).set('Authorization', first.auth).expect(200);
+      expect(replay.body.qrPayload === newest.body.qrPayload).toBe(true);
+      expect(await notices(f.event.id, account, 'REGISTRATION_CONFIRMED')).toHaveLength(2);
+      expect(await notices(f.event.id, account, 'REGISTRATION_CANCELLED')).toHaveLength(1);
+    });
+
+    it('T55 whole-event cancellation revokes invitations and notifies cash obligations and distinct recipients once', async () => {
+      const f = await registrationFixture();
+      const attendee = await confirmedCash(f);
+      const unrelated = await createStudent();
+      await cancel(f);
+      await cancel(f);
+      const eventId = f.event.id;
+      const id = attendee.registration.id;
+      expect((await stored(id)).every(row => row.revokedAt !== null)).toBe(true);
+      await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(404);
+      for (const account of [attendee.student.account.id, f.admin.account.id, f.reviewer.account.id]) {
+        expect(await notices(eventId, account, 'EVENT_CANCELLED')).toHaveLength(1);
+      }
+      for (const account of [attendee.student.account.id, f.admin.account.id]) {
+        expect(await notices(eventId, account, 'CASH_REFUND_DUE')).toHaveLength(1);
+      }
+      expect(await notices(eventId, unrelated.account.id)).toEqual([]);
+    });
+
+    it('T57 inbox validates filters, preserves stable ordering and read time on replay of a real callback', async () => {
+      const f = await registrationFixture();
+      const attendee = await online(f);
+      const recipient = attendee.student.account.id;
+      const auth = attendee.auth;
+      const success = await attendee.signed('SUCCEEDED');
+      await attendee.callbacks.processSignedEvent(success);
+      const [notice] = await notices(f.event.id, recipient, 'ONLINE_PAYMENT_CONFIRMED');
+      expect(notice.targetReference).toBe(`event-registration:${attendee.registration.id}`);
+      const route = `/event-notifications/${notice.id}/read`;
+      await http().get(inbox).expect(401);
+      await http().patch(route).send({}).expect(401);
+      for (const query of [{ page: '0' }, { limit: '101' }, { state: 'BOGUS' }, { unsupported: '1' }]) {
+        await http().get(inbox).set('Authorization', auth).query(query).expect(400);
+      }
+      await http().patch('/event-notifications/bad/read').set('Authorization', auth).send({}).expect(400);
+      await http().patch(`/event-notifications/${randomUUID()}/read`).set('Authorization', auth).send({}).expect(404);
+      await http().patch(route).set('Authorization', auth).send({ readAt: '2025-01-01' }).expect(400);
+      const stranger = await createStudent();
+      const strangerToken = await authorization(stranger.account.id);
+      await http().patch(route).set('Authorization', strangerToken).send({}).expect(404);
+      expect((await http().get(inbox).set('Authorization', strangerToken).expect(200)).body)
+        .toMatchObject({ items: [], total: 0, unreadCount: 0 });
+
+      const expected = await prisma.eventNotification.findMany({
+        where: { recipientAccountId: recipient }, orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      });
+      const pages = await Promise.all([1, 2].map(page => http().get(inbox).set('Authorization', auth)
+        .query({ state: 'ALL', page, limit: 1 }).expect('Cache-Control', 'private, no-store').expect(200)));
+      expect(pages.map(result => result.body.items[0].id)).toEqual(expected.slice(0, 2).map(row => row.id));
+      expect(pages[0].body).toMatchObject({ total: expected.length, unreadCount: expected.length, limit: 1 });
+      const first = await http().patch(route).set('Authorization', auth).send({}).expect(200).expect('Cache-Control', 'private, no-store');
+      expect(first.body).toMatchObject({ alreadyRead: false, readAt: expect.any(String) });
+      await attendee.callbacks.processSignedEvent(success);
+      const repeated = await http().patch(route).set('Authorization', auth).send({}).expect(200);
+      expect(repeated.body).toMatchObject({ alreadyRead: true, readAt: first.body.readAt });
+      expect(await notices(f.event.id, recipient, 'ONLINE_PAYMENT_CONFIRMED')).toHaveLength(1);
+      const reads = await http().get(inbox).set('Authorization', auth).query({ state: 'READ' }).expect(200);
+      expect(reads.body).toMatchObject({ total: 1, unreadCount: expected.length - 1, items: [{ id: notice.id }] });
+      const unread = await http().get(inbox).set('Authorization', auth).query({ state: 'UNREAD' }).expect(200);
+      expect(unread.body.total).toBe(expected.length - 1);
+      expect(/qrPayload|opaqueToken|shortCode|meetingLink|providerRefundRef|dedupKey/.test(JSON.stringify(unread.body))).toBe(false);
+      await prisma.account.update({ where: { id: recipient }, data: { status: 'DISABLED' } });
+      await http().get(inbox).set('Authorization', auth).expect(401);
+    });
+
+    it.each(['free', 'cash', 'online', 'revision'] as const)(
+      'T57 the %s capacity transition notifies only pending attendees without mutating their registrations',
+      async mode => {
+        const f = await registrationFixture({ capacity: mode === 'revision' ? 2 : 1, memberFee: '0.00' });
+        const attempted = await online(f);
+        const pendingCash = await createPendingCashAttendee(f.event.id);
+        const unselected = await register(f);
+        const winner = await createStudent();
+        if (mode === 'free') {
+          await addActiveMembership(f.club.id, winner.student.id);
+          await registrationService().register(f.event.id, winner.account.id);
+        } else if (mode === 'online') {
+          const paid = await online(f);
+          await paid.callbacks.processSignedEvent(await paid.signed('SUCCEEDED'));
+        } else {
+          await confirmedCash(f);
+          if (mode === 'revision') {
+            const candidate = await propose(f, { capacity: 1 });
+            await submit(f, candidate.id);
+            await apply(f, candidate.id);
+          }
+        }
+        const eventId = f.event.id;
+        expect(await prisma.paymentAttempt.findUnique({ where: { id: attempted.payment.attemptId } }))
+          .toMatchObject({ eventInvalidationReason: 'CAPACITY_FILLED' });
+        for (const attendee of [attempted, pendingCash, unselected]) {
+          expect(await notices(eventId, attendee.student.account.id, 'PAYMENT_CAPACITY_INVALIDATED')).toHaveLength(1);
+          expect(await prisma.eventRegistration.findUnique({ where: { id: attendee.registration.id } }))
+            .toMatchObject({ status: 'PENDING_PAYMENT' });
+        }
+        expect(await notices(eventId, f.admin.account.id, 'PAYMENT_CAPACITY_INVALIDATED')).toHaveLength(0);
+        expect(await prisma.eventRefund.count({ where: { registration: { eventId } } })).toBe(0);
+      },
+    );
+
+    it('T57 reopening and refilling sends a new warning to the same still-pending quote', async () => {
+      const f = await registrationFixture({ capacity: 1, memberFee: '0.00' });
+      const pending = await register(f);
+      const fill = async () => {
+        const student = await createStudent();
+        await addActiveMembership(f.club.id, student.student.id);
+        const registration = await registrationService().register(f.event.id, student.account.id);
+        return { registration, student };
+      };
+      const first = await fill();
+      await app.get(EventWithdrawalsService).cancelRegistration(first.registration.id, first.student.account.id);
+      await fill();
+      const warnings = await notices(f.event.id, pending.student.account.id, 'PAYMENT_CAPACITY_INVALIDATED');
+      expect(warnings).toHaveLength(2);
+    });
+
+    it.each(['declined', 'requested expired', 'approved expired', 'cash settled'] as const)(
+      'T55/T57 voluntary withdrawal %s keeps invitation and notification evidence consistent',
+      async mode => {
+        const f = await registrationFixture();
+        const attendee = await confirmedCash(f);
+        const account = attendee.student.account.id;
+        const id = attendee.registration.id;
+        const withdrawals = app.get(EventWithdrawalsService);
+        const requested = await withdrawals.requestWithdrawal(id, account);
+        expect(await notices(f.event.id, account, 'WITHDRAWAL_REQUESTED')).toHaveLength(0);
+        expect(await notices(f.event.id, f.admin.account.id, 'WITHDRAWAL_REQUESTED')).toHaveLength(1);
+        if (mode === 'declined') {
+          await withdrawals.decideWithdrawal(f.event.id, requested.id, f.admin.account.id, 'DECLINE', 'Declined');
+          expect(await notices(f.event.id, account, 'WITHDRAWAL_DECLINED')).toHaveLength(1);
+        }
+        if (mode === 'approved expired' || mode === 'cash settled') {
+          await withdrawals.decideWithdrawal(f.event.id, requested.id, f.admin.account.id, 'APPROVE');
+          expect(await notices(f.event.id, account, 'WITHDRAWAL_APPROVED')).toHaveLength(1);
+          for (const recipient of [account, f.admin.account.id]) {
+            const records = await notices(f.event.id, recipient, 'CASH_REFUND_DUE');
+            expect(records).toHaveLength(1);
+            expect(records[0].body).not.toMatch(/refund (?:has been|was) completed/i);
+          }
+        }
+        if (mode.endsWith('expired')) {
+          await moveEventPaymentDeadline(f.event.id, new Date((await clock()).getTime() - 1_000));
+          const expiration = app.get(EventWithdrawalExpirationService);
+          expect(await expiration.expireEventWithdrawals(f.event.id)).toBe(1);
+          expect(await expiration.expireEventWithdrawals(f.event.id)).toBe(0);
+          const [notice] = await notices(f.event.id, account, 'WITHDRAWAL_EXPIRED');
+          expect(notice.targetReference).toBe(`event-withdrawal:${requested.id}`);
+          expect(await notices(f.event.id, account, 'WITHDRAWAL_EXPIRED')).toHaveLength(1);
+          expect(await prisma.eventWithdrawalRequest.findUnique({ where: { id: requested.id } })).toMatchObject({ status: 'EXPIRED' });
+          if (mode === 'approved expired') expect(await prisma.eventRefund.findUnique({ where: { paymentId: attendee.payment.id } }))
+            .toMatchObject({ status: 'EXPIRED' });
+        }
+        if (mode === 'cash settled') {
+          const refund = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: attendee.payment.id } });
+          const refunds = app.get(EventRefundsService);
+          await refunds.confirmCashRefund(f.event.id, refund.id, f.admin.account.id);
+          await refunds.confirmCashRefund(f.event.id, refund.id, f.admin.account.id);
+          expect(await notices(f.event.id, account, 'CASH_REFUND_COMPLETED')).toHaveLength(1);
+          await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(404);
+        } else {
+          expect(await prisma.eventRegistration.findUnique({ where: { id } })).toMatchObject({ status: 'CONFIRMED' });
+          expect(await prisma.payment.findUnique({ where: { id: attendee.payment.id } })).toMatchObject({ status: 'CONFIRMED' });
+          const [invitation] = await stored(id);
+          expect(invitation.revokedAt).toBeNull();
+          await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(200);
+        }
+      },
+    );
+
+    it('T57 late capture after capacity loss retains a refund obligation and reports online refund progress once', async () => {
+      const f = await registrationFixture({ capacity: 1 });
+      const attendee = await online(f);
+      await confirmedCash(f);
+      const success = await attendee.signed('SUCCEEDED');
+      await attendee.callbacks.processSignedEvent(success);
+      await attendee.callbacks.processSignedEvent(success);
+      const account = attendee.student.account.id;
+      const read = () => prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: attendee.payment.paymentId } });
+      const due = await read();
+      expect(due).toMatchObject({ status: 'REQUIRED', reason: 'CAPACITY' });
+      expect(await notices(f.event.id, account, 'PAYMENT_REFUND_REQUIRED')).toHaveLength(1);
+      await app.get(EventOnlineRefundsService).initiateOrRetryRefund(f.event.id, due.id, f.admin.account.id);
+      const provider = app.get(SimulatedPaymentProvider);
+      const callbacks = app.get(EventRefundProviderEventsService);
+      const sign = async (outcome: 'FAILED' | 'SUCCEEDED') => {
+        const current = await read();
+        return provider.createSignedRefundEvent({
+          operationId: current.currentOperationId!, providerRefundRef: current.providerRefundRef!,
+          outcome, amount: current.amount.toFixed(2), currency: current.currency, occurredAt: await clock(),
+        });
+      };
+      expect(await notices(f.event.id, account, 'ONLINE_REFUND_PROCESSING')).toHaveLength(1);
+      const failed = await sign('FAILED');
+      await callbacks.processSignedEvent(failed);
+      await callbacks.processSignedEvent(failed);
+      expect(await notices(f.event.id, account, 'ONLINE_REFUND_FAILED')).toHaveLength(1);
+      await app.get(EventOnlineRefundsService).initiateOrRetryRefund(f.event.id, due.id, f.admin.account.id);
+      const settled = await sign('SUCCEEDED');
+      await callbacks.processSignedEvent(settled);
+      await callbacks.processSignedEvent(settled);
+      expect(await read()).toMatchObject({ status: 'COMPLETED' });
+      expect(await notices(f.event.id, account, 'ONLINE_REFUND_PROCESSING')).toHaveLength(2);
+      expect(await notices(f.event.id, account, 'ONLINE_REFUND_COMPLETED')).toHaveLength(1);
+      expect(await stored(attendee.registration.id)).toHaveLength(0);
+    });
+
+    it('T57 cancellation recommendation and Deanship decisions target only their workflow recipients', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const service = app.get(EventCancellationService);
+      const eventId = f.event.id;
+      const admin = f.admin.account.id;
+      const supervisor = f.reviewer.account.id;
+      const deanship = f.admin.deanship.id;
+      const recommended = await service.requestCancellation(eventId, supervisor, 'Recommend cancelling');
+      await service.requestCancellation(eventId, supervisor, 'Recommend cancelling');
+      for (const recipient of [admin, deanship]) {
+        expect(await notices(eventId, recipient, 'CANCELLATION_RECOMMENDED')).toEqual([
+          expect.objectContaining({ targetReference: `event-cancellation:${recommended.request.id}` }),
+        ]);
+      }
+      await service.decideRecommendation(eventId, recommended.request.id, admin, 'FORWARD');
+      for (const recipient of [supervisor, deanship]) expect(await notices(eventId, recipient, 'CANCELLATION_RECOMMENDATION_FORWARDED')).toHaveLength(1);
+      await service.decideCancellation(eventId, recommended.request.id, deanship, 'DECLINE');
+      for (const recipient of [supervisor, admin]) expect(await notices(eventId, recipient, 'CANCELLATION_REQUEST_DECLINED')).toHaveLength(1);
+      const formal = await service.requestCancellation(eventId, admin, 'Formal cancellation');
+      expect(await notices(eventId, deanship, 'CANCELLATION_REQUESTED')).toHaveLength(1);
+      expect(await notices(eventId, supervisor, 'CANCELLATION_REQUESTED')).toHaveLength(0);
+      await service.decideCancellation(eventId, formal.request.id, deanship, 'APPROVE');
+      expect(await notices(eventId, admin, 'CANCELLATION_REQUEST_APPROVED')).toHaveLength(1);
+      expect(await notices(eventId, admin, 'EVENT_CANCELLED')).toHaveLength(1);
+    });
+
+    it.each(['rejected', 'withdrawn'] as const)('T57 a submitted revision %s notifies participants while draft withdrawal is private', async mode => {
+      const f = await registrationFixture({ isFree: true });
+      const attendee = await register(f);
+      const eventId = f.event.id;
+      const account = attendee.student.account.id;
+      const revisions = app.get(EventRevisionsService);
+      const privateCandidate = await propose(f);
+      await revisions.withdrawRevision(eventId, privateCandidate.id, f.admin.account.id);
+      expect(await notices(eventId, account, 'MATERIAL_REVISION_WITHDRAWN')).toHaveLength(0);
+      const current = await propose(f);
+      await submit(f, current.id);
+      if (mode === 'rejected') await revisions.decideRevision(eventId, current.id, f.reviewer.account.id, 'REJECT', 'Rejected');
+      else await revisions.withdrawRevision(eventId, current.id, f.admin.account.id);
+      const kind = mode === 'rejected' ? 'MATERIAL_REVISION_REJECTED' : 'MATERIAL_REVISION_WITHDRAWN';
+      expect(await notices(eventId, account, kind)).toEqual([expect.objectContaining({ targetReference: `event-revision:${current.id}` })]);
+      await http().get(invitationUrl(attendee.registration.id)).set('Authorization', attendee.auth).expect(200);
+    });
+
+    it('T57 persisted notification rolls back with its transaction', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const attendee = await register(f);
+      const eventId = f.event.id;
+      const accountId = attendee.student.account.id;
+      const before = await notices(eventId, accountId, 'MEETING_LINK_UPDATED');
+      await expect(prisma.$transaction(async tx => {
+        await notifyEventTransition(tx, {
+          eventId, kind: 'MEETING_LINK_UPDATED', transitionId: randomUUID(), occurredAt: await clock(),
+          title: 'Rollback probe', body: 'Notification should never be committed.', accountIds: [accountId, accountId],
+        });
+        expect(await tx.eventNotification.count({ where: { eventId, recipientAccountId: accountId, kind: 'MEETING_LINK_UPDATED' } })).toBe(before.length + 1);
+        throw new Error('Deliberate transaction rollback');
+      })).rejects.toThrow('Deliberate transaction rollback');
+      expect(await notices(eventId, accountId, 'MEETING_LINK_UPDATED')).toEqual(before);
+    });
+
+    it('T58 has no manual reminder, attendance, certificate-issuance or broadcasting endpoint', async () => {
+      const f = await registrationFixture();
+      const token = await authorization(f.admin.account.id);
+      for (const suffix of ['reminders', 'attendance', 'attendance/check-in', 'certificates/issue']) {
+        await http().post(`/events/${f.event.id}/${suffix}`).set('Authorization', token).send({}).expect(404);
+      }
+      await http().post('/event-notifications/broadcast').set('Authorization', token).send({}).expect(404);
+    });
+
+    async function acceptedClub(f: Fixture) {
+      const club = await createClub();
+      const admin = await createAdmin(club.id);
+      const supervisor = await createSupervisor([club.id]);
+      const event = await prisma.event.findUniqueOrThrow({ where: { id: f.event.id } });
+      const relation = await prisma.eventClub.create({ data: {
+        eventId: event.id, clubId: club.id, status: 'ACCEPTED', acceptedRevision: event.revision,
+        invitedByAccountId: f.admin.account.id, respondedByAccountId: admin.account.id, respondedAt: await clock(),
+      } });
+      return { club, admin, supervisor, relation };
+    }
+
+    it('T57 collaboration request and applied revision reach new and removed clubs and supervisors', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const previous = await acceptedClub(f);
+      const next = await createClub();
+      const admin = await createAdmin(next.id);
+      const supervisor = await createSupervisor([next.id]);
+      const attendee = await register(f);
+      const candidate = await propose(f, { collaboratingClubIds: [next.id] });
+      const eventId = f.event.id;
+      await submit(f, candidate.id);
+      expect(await notices(eventId, admin.account.id, 'MATERIAL_REVISION_COLLABORATION_REQUESTED')).toHaveLength(1);
+      expect(await notices(eventId, previous.admin.account.id, 'MATERIAL_REVISION_COLLABORATION_REQUESTED')).toHaveLength(0);
+      const revisions = app.get(EventRevisionsService);
+      await revisions.decideCollaboration(eventId, candidate.id, next.id, admin.account.id, 'ACCEPT');
+      expect(await notices(eventId, supervisor.account.id, 'MATERIAL_REVISION_APPROVAL_REQUESTED')).toHaveLength(1);
+      await revisions.decideRevision(eventId, candidate.id, supervisor.account.id, 'APPROVE');
+      await apply(f, candidate.id);
+      for (const recipient of [
+        admin.account.id, supervisor.account.id, previous.admin.account.id, previous.supervisor.account.id,
+        f.admin.account.id, f.reviewer.account.id, attendee.student.account.id,
+      ]) expect(await notices(eventId, recipient, 'MATERIAL_REVISION_APPLIED')).toHaveLength(1);
+      expect(await notices(eventId, previous.supervisor.account.id, 'MATERIAL_REVISION_APPROVAL_REQUESTED')).toHaveLength(0);
+    });
+
+    it('T57 9H.056-N sends exceptional notices for paid and compatible voluntary withdrawal evidence', async () => {
+      const f = await registrationFixture();
+      const eventId = f.event.id;
+      const withdrawals = app.get(EventWithdrawalsService);
+      const paid = await confirmedCash(f);
+      const requested = await confirmedCash(f);
+      const approved = await confirmedCash(f);
+      const expired = await confirmedCash(f);
+      const request = (row: typeof paid) =>
+        withdrawals.requestWithdrawal(row.registration.id, row.student.account.id);
+      await request(requested);
+      for (const row of [approved, expired]) {
+        const prior = await request(row);
+        await withdrawals.decideWithdrawal(eventId, prior.id, f.admin.account.id, 'APPROVE');
+        if (row === expired) {
+          const past = new Date((await clock()).getTime() - 1_000);
+          await prisma.eventWithdrawalRequest.update({ where: { id: prior.id }, data: { deadlineAt: past } });
+          expect(await app.get(EventWithdrawalExpirationService).expireEventWithdrawals(eventId)).toBe(1);
+          expect(await prisma.eventRefund.findUnique({ where: { paymentId: row.payment.id } }))
+            .toMatchObject({ status: 'EXPIRED', reason: 'VOLUNTARY' });
+        }
+      }
+
+      const candidate = await propose(f);
+      await submit(f, candidate.id);
+      await apply(f, candidate.id);
+      const exceptional = (row: typeof paid) =>
+        withdrawals.requestMaterialChangeWithdrawal(row.registration.id, row.student.account.id, 'Changed venue');
+      for (const row of [paid, requested, approved, expired]) {
+        expect(await notices(eventId, row.student.account.id, 'MATERIAL_CHANGE_WITHDRAWAL_AVAILABLE')).toHaveLength(1);
+      }
+      const event = await prisma.event.findUniqueOrThrow({ where: { id: eventId } });
+      const startsAt = event.startsAt!;
+      const recipientsAt = (at: Date) => prisma.$transaction(tx =>
+        getMaterialWithdrawalRecipients(tx, eventId, candidate.id, at));
+      expect(await recipientsAt(new Date(startsAt.getTime() - 1))).toContain(paid.student.account.id);
+      expect(await recipientsAt(startsAt)).toEqual([]);
+      const time = jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(startsAt);
+      try {
+        await expect(exceptional(paid)).rejects.toMatchObject({
+          response: expect.objectContaining({ code: 'WITHDRAWAL_NOT_ALLOWED' }),
+        });
+      } finally {
+        time.mockRestore();
+      }
+      for (const row of [paid, requested, approved, expired]) {
+        await expect(exceptional(row)).resolves.toMatchObject({
+          existingRequest: false, withdrawal: { kind: 'MATERIAL_CHANGE', status: 'APPROVED' },
+        });
+        await expect(exceptional(row)).resolves.toMatchObject({ existingRequest: true });
+      }
+      const remaining = await recipientsAt(await clock());
+      for (const row of [paid, requested, approved, expired]) {
+        expect(remaining).not.toContain(row.student.account.id);
+      }
+    });
+
+    it('T57 9H.056-N excludes invalid payment, late confirmation, inactive accounts and organizers', async () => {
+      const f = await registrationFixture();
+      const eventId = f.event.id;
+      const withdrawals = app.get(EventWithdrawalsService);
+      const invalid = await confirmedCash(f);
+      const wrongAmount = await confirmedCash(f);
+      const inactive = await confirmedCash(f);
+      const late = await confirmedCash(f);
+      await prisma.eventRegistration.update({
+        where: { id: invalid.registration.id }, data: { paymentStatus: 'PENDING' },
+      });
+      await prisma.payment.update({ where: { id: wrongAmount.payment.id }, data: { amount: '0.01' } });
+      await prisma.account.update({ where: { id: inactive.student.account.id }, data: { status: 'DISABLED' } });
+      const confirmedAfterRevision = new Date((await clock()).getTime() + DAY_MS);
+      await prisma.eventRegistration.update({
+        where: { id: late.registration.id }, data: { confirmedAt: confirmedAfterRevision },
+      });
+
+      const candidate = await propose(f);
+      await submit(f, candidate.id);
+      await apply(f, candidate.id);
+      const applied = await prisma.eventRevision.findUniqueOrThrow({ where: { id: candidate.id } });
+      expect(applied.resolvedAt!.getTime()).toBeLessThan(confirmedAfterRevision.getTime());
+      const exceptional = (row: typeof invalid) =>
+        withdrawals.requestMaterialChangeWithdrawal(row.registration.id, row.student.account.id, 'Changed venue');
+      for (const [row, code] of [
+        [invalid, 'WITHDRAWAL_NOT_ALLOWED'], [wrongAmount, 'PAYMENT_QUOTE_MISMATCH'],
+        [late, 'WITHDRAWAL_NOT_ALLOWED'],
+      ] as const) {
+        expect(await notices(eventId, row.student.account.id, 'MATERIAL_REVISION_APPLIED')).toHaveLength(1);
+        expect(await notices(eventId, row.student.account.id, 'MATERIAL_CHANGE_WITHDRAWAL_AVAILABLE')).toHaveLength(0);
+        await expect(exceptional(row)).rejects.toMatchObject({ response: expect.objectContaining({ code }) });
+      }
+      for (const [accountId, ordinaryCount] of [[inactive.student.account.id, 0], [f.admin.account.id, 1]] as const) {
+        expect(await notices(eventId, accountId, 'MATERIAL_REVISION_APPLIED')).toHaveLength(ordinaryCount);
+        expect(await notices(eventId, accountId, 'MATERIAL_CHANGE_WITHDRAWAL_AVAILABLE')).toHaveLength(0);
+      }
+      await expect(exceptional(inactive)).rejects.toBeInstanceOf(ForbiddenException);
+      const organizer = await prisma.eventRegistration.findFirstOrThrow({
+        where: { eventId, accountId: f.admin.account.id, participationType: 'ORGANIZER' },
+      });
+      await expect(withdrawals.requestMaterialChangeWithdrawal(organizer.id, f.admin.account.id, 'Changed venue'))
+        .rejects.toMatchObject({ response: expect.objectContaining({ code: 'ORGANIZER_PARTICIPATION' }) });
+
+    });
+
+    it('T57 9H.056-N excludes unresolved payment attempts and incompatible refund evidence', async () => {
+      const f = await registrationFixture();
+      const eventId = f.event.id;
+      const withdrawals = app.get(EventWithdrawalsService);
+      const unresolved = await confirmedCash(f);
+      const historical = await confirmedCash(f);
+      const incompatible = await confirmedCash(f);
+      const prior = await withdrawals.requestWithdrawal(incompatible.registration.id, incompatible.student.account.id);
+      await withdrawals.decideWithdrawal(eventId, prior.id, f.admin.account.id, 'APPROVE');
+      await prisma.eventRefund.update({ where: { paymentId: incompatible.payment.id }, data: { reason: 'CAPACITY' } });
+      const historicalId = historical.registration.id;
+      const old = await prisma.payment.update({
+        where: { id: historical.payment.id }, data: { status: 'REFUND_REQUIRED' },
+      });
+      await prisma.eventRefund.create({ data: {
+        paymentId: old.id, registrationId: historicalId, generation: 1,
+        method: 'IN_PERSON', amount: old.amount, currency: old.currency,
+        status: 'REQUIRED', reason: 'LATE_CAPTURE', idempotencyKey: randomUUID(),
+      } });
+      await prisma.eventRegistration.update({ where: { id: historicalId }, data: { generation: 2 } });
+      await prisma.payment.create({ data: {
+        eventRegistrationId: historicalId, eventRegistrationGeneration: 2,
+        method: 'IN_PERSON', provider: 'MANUAL', status: 'CONFIRMED',
+        amount: old.amount, currency: old.currency, confirmedAt: await clock(), confirmedByAccountId: f.admin.account.id,
+      } });
+      const paymentWithAttempt = await prisma.payment.create({ data: {
+        eventRegistrationId: unresolved.registration.id, eventRegistrationGeneration: 1,
+        method: 'ONLINE', provider: 'SIMULATED', status: 'PROCESSING', amount: unresolved.payment.amount,
+      } });
+      const deadline = new Date(unresolved.registration.paymentDeadlineAt!);
+      await prisma.paymentAttempt.create({ data: {
+        paymentId: paymentWithAttempt.id, provider: 'SIMULATED', status: 'PROCESSING', idempotencyKey: randomUUID(),
+        nominalDeadlineAt: deadline, processingGraceEndsAt: new Date(deadline.getTime() + 60_000),
+      } });
+      const candidate = await propose(f);
+      await submit(f, candidate.id);
+      await apply(f, candidate.id);
+      const exceptional = (row: typeof unresolved) =>
+        withdrawals.requestMaterialChangeWithdrawal(row.registration.id, row.student.account.id, 'Changed venue');
+      for (const [row, code] of [
+        [unresolved, 'PAYMENT_ALREADY_PROCESSING'], [historical, 'PREVIOUS_REFUND_UNRESOLVED'],
+        [incompatible, 'REFUND_NOT_DUE'],
+      ] as const) {
+        expect(await notices(eventId, row.student.account.id, 'MATERIAL_REVISION_APPLIED')).toHaveLength(1);
+        expect(await notices(eventId, row.student.account.id, 'MATERIAL_CHANGE_WITHDRAWAL_AVAILABLE')).toHaveLength(0);
+        await expect(exceptional(row)).rejects.toMatchObject({ response: expect.objectContaining({ code }) });
+      }
+    });
+
+    it('T57 9H.056-N capacity revision warnings distinguish attempts, replay and already-full revisions', async () => {
+      const f = await registrationFixture();
+      const eventId = f.event.id;
+      const first = await online(f);
+      const terminal = await first.signed('FAILED');
+      await first.callbacks.processSignedEvent(terminal);
+      const retry = await first.online.initiateOnlinePayment(first.student.account.id, first.registration.id);
+      expect(retry.attemptId).not.toBe(first.payment.attemptId);
+      const second = await online(f);
+      const history = await online(f);
+      await prisma.eventRegistration.update({
+        where: { id: history.registration.id }, data: { generation: 2 },
+      });
+      const current = await history.online.initiateOnlinePayment(history.student.account.id, history.registration.id);
+      expect(current.attemptId).not.toBe(history.payment.attemptId);
+      const winner = await confirmedCash(f);
+      const firstRevision = await propose(f, { capacity: 1 });
+      await submit(f, firstRevision.id);
+      await apply(f, firstRevision.id);
+      const capacityNotice = (id: string) => notices(eventId, id, 'PAYMENT_CAPACITY_INVALIDATED');
+      const recipients = [first, second, history];
+      const before = await Promise.all(recipients.map(row => capacityNotice(row.student.account.id)));
+      expect(before.map(rows => rows.length)).toEqual([1, 1, 1]);
+      const attempt = (id: string) => prisma.paymentAttempt.findUniqueOrThrow({ where: { id } });
+      expect(await attempt(first.payment.attemptId)).toMatchObject({ status: 'FAILED', eventInvalidatedAt: null });
+      for (const id of [retry.attemptId, second.payment.attemptId, history.payment.attemptId, current.attemptId]) {
+        expect(await attempt(id)).toMatchObject({ status: 'PROCESSING', eventInvalidationReason: 'CAPACITY_FILLED' });
+      }
+      const replay = () => prisma.$transaction(async tx => {
+        await lockEventWithClubs(tx, eventId);
+        await reconcileRevisionPaymentTerms(tx, eventId, await clock());
+      });
+      await replay();
+      const secondRevision = await propose(f, { capacity: 1, issuesCertificate: false });
+      await submit(f, secondRevision.id);
+      await apply(f, secondRevision.id);
+      await replay();
+      expect(await Promise.all(recipients.map(row => capacityNotice(row.student.account.id)))).toEqual(before);
+      for (const row of recipients) {
+        expect(await prisma.eventRegistration.findUnique({ where: { id: row.registration.id } }))
+          .toMatchObject({ status: 'PENDING_PAYMENT', paymentStatus: 'PENDING' });
+      }
+      expect(await prisma.eventRegistration.findUnique({ where: { id: winner.registration.id } }))
+        .toMatchObject({ status: 'CONFIRMED', paymentStatus: 'PAID' });
+      expect(await prisma.eventRefund.count({ where: { registration: { eventId } } })).toBe(0);
+    });
+
+    it('T55 exceptional material-change withdrawal revokes the prior attendee invitation', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const attendee = await register(f);
+      const id = attendee.registration.id;
+      const candidate = await propose(f);
+      await submit(f, candidate.id);
+      await apply(f, candidate.id);
+      const account = attendee.student.account.id;
+      expect(await notices(f.event.id, account, 'MATERIAL_CHANGE_WITHDRAWAL_AVAILABLE')).toHaveLength(1);
+      await app.get(EventWithdrawalsService).requestMaterialChangeWithdrawal(id, account, 'Cannot attend revised event');
+      await http().get(invitationUrl(id)).set('Authorization', attendee.auth).expect(404);
+      expect(await prisma.eventRegistration.findUnique({ where: { id } })).toMatchObject({
+        status: 'CANCELLED', endReason: 'MATERIAL_CHANGE_WITHDRAWAL',
+      });
+      expect((await stored(id))[0].revokedAt).toBeInstanceOf(Date);
+    });
+
+    it('T55 organizer conversion, historical refund and organizer revocation protect the current generation', async () => {
+      const f = await registrationFixture();
+      const attendee = await confirmedCash(f);
+      const account = attendee.student.account.id;
+      const id = attendee.registration.id;
+      const eventId = f.event.id;
+      const at = await clock();
+      await addActiveMembership(f.club.id, attendee.student.student.id);
+      const appointment = await prisma.boardAppointment.create({ data: {
+        clubId: f.club.id, studentId: attendee.student.student.id, position: 'Board Member',
+        startDate: new Date(at.getTime() - DAY_MS), endDate: new Date(at.getTime() + 60 * DAY_MS),
+      } });
+      await app.get(EventOrganizerReconcilerService).reconcileEvent(eventId);
+      const generation = await stored(id);
+      expect(generation.map(row => [row.generation, row.revokedAt !== null])).toEqual([[1, true], [2, false]]);
+      expect(await notices(eventId, account, 'ORGANIZER_PARTICIPATION_CONVERTED')).toHaveLength(1);
+
+      const refund = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: attendee.payment.id } });
+      expect(refund).toMatchObject({ reason: 'ORGANIZER_CONVERSION', generation: 1 });
+      const due = await notices(eventId, account, 'CASH_REFUND_DUE');
+      expect(due).toHaveLength(1);
+      expect(due[0].targetReference).toBe(`event-refund:${refund.id}`);
+      await app.get(EventRefundsService).confirmCashRefund(eventId, refund.id, f.admin.account.id);
+      const afterRefund = await stored(id);
+      expect(afterRefund.map(row => [row.generation, row.revokedAt !== null])).toEqual([[1, true], [2, false]]);
+      expect(await prisma.eventRegistration.findUnique({ where: { id } })).toMatchObject({
+        generation: 2, participationType: 'ORGANIZER', status: 'CONFIRMED',
+      });
+
+      await prisma.boardAppointment.update({ where: { id: appointment.id }, data: {
+        endDate: new Date(at.getTime() - DAY_MS),
+      } });
+      await app.get(EventOrganizerReconcilerService).reconcileEvent(eventId);
+      expect((await stored(id)).every(row => row.revokedAt !== null)).toBe(true);
+      expect(await notices(eventId, account, 'ORGANIZER_PARTICIPATION_REVOKED')).toHaveLength(1);
+    });
+
+    it('T55/T57 duplicate historical payment and refund callbacks preserve the active organizer invitation', async () => {
+      const f = await registrationFixture();
+      const attendee = await online(f);
+      const { id } = attendee.registration;
+      const accountId = attendee.student.account.id;
+      const eventId = f.event.id;
+      const at = await clock();
+      await addActiveMembership(f.club.id, attendee.student.student.id);
+      await prisma.boardAppointment.create({ data: {
+        clubId: f.club.id, studentId: attendee.student.student.id, position: 'Board Member',
+        startDate: new Date(at.getTime() - DAY_MS), endDate: new Date(at.getTime() + 60 * DAY_MS),
+      } });
+      const organizers = app.get(EventOrganizerReconcilerService);
+      await organizers.reconcileEvent(eventId);
+      await organizers.reconcileEvent(eventId);
+      const [invitation] = await stored(id);
+      expect(invitation).toMatchObject({ generation: 2, revokedAt: null });
+
+      const capture = await attendee.signed('SUCCEEDED');
+      await attendee.callbacks.processSignedEvent(capture);
+      await attendee.callbacks.processSignedEvent(capture);
+      const readRefund = () => prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: attendee.payment.paymentId } });
+      const refund = await readRefund();
+      expect(refund).toMatchObject({ generation: 1, status: 'REQUIRED' });
+      expect(await notices(eventId, accountId, 'ONLINE_PAYMENT_CONFIRMED')).toHaveLength(0);
+      expect(await notices(eventId, accountId, 'PAYMENT_REFUND_REQUIRED')).toHaveLength(1);
+
+      await app.get(EventOnlineRefundsService).initiateOrRetryRefund(eventId, refund.id, f.admin.account.id);
+      const processing = await readRefund();
+      const callback = app.get(SimulatedPaymentProvider).createSignedRefundEvent({
+        operationId: processing.currentOperationId!, providerRefundRef: processing.providerRefundRef!,
+        outcome: 'SUCCEEDED', amount: processing.amount.toFixed(2), currency: processing.currency, occurredAt: await clock(),
+      });
+      const refunds = app.get(EventRefundProviderEventsService);
+      await refunds.processSignedEvent(callback);
+      await refunds.processSignedEvent(callback);
+      expect(await readRefund()).toMatchObject({ generation: 1, status: 'COMPLETED' });
+      expect(await notices(eventId, accountId, 'ONLINE_REFUND_COMPLETED')).toHaveLength(1);
+      expect(await prisma.eventRegistration.findUnique({ where: { id } })).toMatchObject({
+        generation: 2, participationType: 'ORGANIZER', status: 'CONFIRMED', paymentStatus: 'NOT_REQUIRED',
+      });
+      expect(await stored(id)).toEqual([invitation]);
+    });
+
+    it('T57 applies inclusive local board dates and half-open membership dates to deduplicated recipients', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const collaborator = await acceptedClub(f);
+      const unrelated = await createAdmin((await createClub()).id);
+      const occurredAt = await clock();
+      const date = getLocalBoardDate(occurredAt);
+      await prisma.boardAppointment.update({
+        where: { id: collaborator.admin.appointment.id }, data: { startDate: date, endDate: date },
+      });
+      await prisma.membership.update({
+        where: { id: collaborator.admin.membership.id }, data: { activatedAt: occurredAt },
+      });
+      const emit = (transitionId: string) => prisma.$transaction(tx => notifyEventTransition(tx, {
+        eventId: f.event.id, kind: 'EVENT_CANCELLED', occurredAt, transitionId,
+        includeParticipatingAdmins: true, additionalClubAdminIds: [collaborator.club.id, f.club.id],
+        title: 'Recipient boundary verification', body: 'Recipient boundary verification',
+      }));
+      await emit('inclusive-start-and-end');
+      const recipient = collaborator.admin.account.id;
+      expect(await notices(f.event.id, recipient, 'EVENT_CANCELLED')).toHaveLength(1);
+      expect(await notices(f.event.id, unrelated.account.id, 'EVENT_CANCELLED')).toHaveLength(0);
+      await prisma.membership.update({
+        where: { id: collaborator.admin.membership.id },
+        data: { activatedAt: new Date(occurredAt.getTime() - DAY_MS), expiresAt: occurredAt },
+      });
+      await emit('exclusive-membership-end');
+      expect(await notices(f.event.id, recipient, 'EVENT_CANCELLED')).toHaveLength(1);
+      expect(await notices(f.event.id, f.admin.account.id, 'EVENT_CANCELLED')).toHaveLength(2);
+    });
+
+    it('T57 an organizer decline notifies the original requester and Deanship', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const service = app.get(EventCancellationService);
+      const eventId = f.event.id;
+      const account = f.reviewer.account.id;
+      const requested = await service.requestCancellation(eventId, account, 'Recommendation for review');
+      await service.decideRecommendation(eventId, requested.request.id, f.admin.account.id, 'DECLINE');
+      for (const recipient of [account, f.admin.deanship.id]) {
+        expect(await notices(eventId, recipient, 'CANCELLATION_RECOMMENDATION_DECLINED')).toHaveLength(1);
+      }
+      expect(await notices(eventId, f.admin.account.id, 'EVENT_CANCELLED')).toHaveLength(0);
+    });
+
+    it.each(['revoked', 'expired membership', 'disabled', 'archived club', 'unaccepted'] as const)(
+      'T57 excludes a collaborator administrator when %s',
+      async mode => {
+        const f = await registrationFixture({ isFree: true });
+        const candidate = await acceptedClub(f);
+        const clubId = candidate.club.id;
+        const account = candidate.admin.account.id;
+        const at = await clock();
+        if (mode === 'revoked') {
+          await prisma.clubAdminAssignment.update({ where: { id: candidate.admin.assignment.id }, data: {
+            revokedAt: at, revokedById: f.admin.deanship.id,
+          } });
+        } else if (mode === 'expired membership') {
+          await prisma.membership.updateMany({ where: { clubId, studentId: candidate.admin.student.id }, data: { expiresAt: at } });
+        } else if (mode === 'disabled') {
+          await prisma.account.update({ where: { id: account }, data: { status: 'DISABLED' } });
+        } else if (mode === 'archived club') {
+          await prisma.club.update({ where: { id: clubId }, data: { status: 'ARCHIVED' } });
+        } else {
+          await prisma.eventClub.update({ where: { id: candidate.relation.id }, data: {
+            status: 'DECLINED', acceptedRevision: null,
+          } });
+        }
+        await cancel(f);
+        expect(await notices(f.event.id, account, 'EVENT_CANCELLED')).toHaveLength(0);
+        expect(await notices(f.event.id, f.admin.account.id, 'EVENT_CANCELLED')).toHaveLength(1);
+      },
+    );
+
+    it('T52 protected QR credentials authenticate their original generation', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const attendee = await register(f);
+      const [row] = await stored(attendee.registration.id);
+      const identity = { eventId: f.event.id, registrationId: attendee.registration.id, generation: row.generation };
+      const credentials = revealEventInvitationCredentials(row.opaqueToken!, identity);
+      expect(digestEventInvitationToken(credentials.opaqueToken) === row.tokenDigest).toBe(true);
+      expect(() => revealEventInvitationCredentials(row.opaqueToken!, { ...identity, generation: row.generation + 1 })).toThrow();
+    });
+
+    it('T57 candidate collaborator rejection sends the terminal notice to the primary organizer and attendee', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const attendee = await register(f);
+      const club = await createClub();
+      const admin = await createAdmin(club.id);
+      await prisma.club.update({ where: { id: club.id }, data: { supervisorId: f.reviewer.supervisor.id } });
+      const candidate = await propose(f, { collaboratingClubIds: [club.id] });
+      await submit(f, candidate.id);
+      const eventId = f.event.id;
+      expect(await notices(eventId, admin.account.id, 'MATERIAL_REVISION_COLLABORATION_REQUESTED')).toHaveLength(1);
+      await app.get(EventRevisionsService).decideCollaboration(eventId, candidate.id, club.id, admin.account.id, 'DECLINE');
+      for (const id of [attendee.student.account.id, f.admin.account.id, admin.account.id]) {
+        expect(await notices(eventId, id, 'MATERIAL_REVISION_REJECTED')).toHaveLength(1);
+      }
+      expect(await notices(eventId, f.admin.deanship.id, 'MATERIAL_REVISION_APPROVAL_REQUESTED')).toHaveLength(0);
+    });
+
+  });
 
   describe('Sprint 9G - event finances and expenses', () => {
     let app: INestApplication;
@@ -18860,8 +19912,8 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     const exceptional = (id: string, actor: string) => withdrawals.requestMaterialChangeWithdrawal(id, actor, 'Changed venue');
 
     async function invite(f: Fixture, registrationId: string) {
-      return prisma.eventInvitation.create({ data: {
-        eventId: f.event.id, registrationId, generation: 1, revision: 1, kind: 'QR', tokenDigest: randomUUID(),
+      return prisma.eventInvitation.findFirstOrThrow({ where: {
+        eventId: f.event.id, registrationId, generation: 1, kind: 'QR', revokedAt: null,
       } });
     }
 
@@ -18995,7 +20047,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       const attendee = await cashPaid(f);
       const invitation = await invite(f, attendee.registration.id);
       const frozenQuote = await state(attendee.registration.id);
-      const candidate = await draft(f);
+      const candidate = await draft(f, { issuesCertificate: false });
       await submit(f, candidate.id);
       expect(await event(f.event.id)).toMatchObject({ status: 'PUBLISHED', revision: 1 });
       const approvals = await prisma.eventApproval.findMany({ where: { eventRevisionId: candidate.id } });

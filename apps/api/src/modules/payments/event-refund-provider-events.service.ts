@@ -52,6 +52,10 @@ import type {
   SignedProviderPaymentEvent,
 } from './providers/payment-provider.interface';
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
 @Injectable()
 export class EventRefundProviderEventsService {
   constructor(
@@ -720,24 +724,47 @@ if (
             }
 
             await tx.eventRefund.update({
-              where: {
-                id: refund.id,
-              },
+  where: {
+    id: refund.id,
+  },
 
-              data: {
-                status: 'FAILED',
+  data: {
+    status: 'FAILED',
 
-                lastErrorSafe:
-                  'Provider refund failed. Retry is required.',
-              },
-            });
+    lastErrorSafe:
+      'Provider refund failed. Retry is required.',
+  },
+});
 
-            await finishEvent(
-              'APPLIED',
-              'Definitive refund failure recorded.',
-            );
+await notifyEventFinancialTransition(
+  tx,
 
-            return result('APPLIED');
+  {
+    kind:
+      'ONLINE_REFUND_FAILED',
+
+    registrationId:
+      registration.id,
+
+    refundId:
+      refund.id,
+
+    transitionId:
+      refund.currentOperationId ??
+      `legacy-refund:${refund.id}`,
+
+    occurredAt:
+      processedAt,
+  },
+);
+
+await finishEvent(
+  'APPLIED',
+  'Definitive refund failure recorded.',
+);
+
+return result('APPLIED');
+
           }
 
           /*
@@ -1062,12 +1089,33 @@ if (
             });
           }
 
-          await finishEvent(
-            'APPLIED',
-            'Verified online refund completed.',
-          );
+         await notifyEventFinancialTransition(
+  tx,
 
-          return result('APPLIED');
+  {
+    kind:
+      'ONLINE_REFUND_COMPLETED',
+
+    registrationId:
+      registration.id,
+
+    refundId:
+      refund.id,
+
+    transitionId:
+      refund.id,
+
+    occurredAt:
+      processedAt,
+  },
+);
+
+        await finishEvent(
+          'APPLIED',
+          'Verified online refund completed.',
+        );
+
+        return result('APPLIED');
         },
 
         {

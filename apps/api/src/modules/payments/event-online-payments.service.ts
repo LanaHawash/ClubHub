@@ -53,6 +53,11 @@ import {
   withEventTransactionRetry,
 } from '../../shared/events/event-transaction-retry';
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
+
 @Injectable()
 export class EventOnlinePaymentsService {
   constructor(
@@ -566,6 +571,24 @@ const effectiveGrace = new Date(
               paymentStatus: 'PENDING',
             },
           });
+
+          await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'ONLINE_PAYMENT_PROCESSING',
+
+    registrationId:
+      registration.id,
+
+    transitionId:
+      processingAttempt.id,
+
+    occurredAt:
+      now,
+  },
+);
 
           return {
             kind: 'SUCCESS' as const,

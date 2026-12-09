@@ -45,6 +45,10 @@ import {
   getLocalBoardDate,
 } from '../../shared/membership/board-term';
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
 export interface EventParticipatingClubInput {
   clubId: string;
 
@@ -543,6 +547,56 @@ await tx.eventWithdrawalRequest.updateMany({
         },
       });
 
+      if (
+  refund.status === 'REQUIRED' ||
+
+  refund.status === 'FAILED'
+) {
+  await notifyEventFinancialTransition(
+    tx,
+
+    {
+      kind:
+        'PAYMENT_REFUND_REQUIRED',
+
+      registrationId:
+        registration.id,
+
+      refundId:
+        refund.id,
+
+      transitionId:
+        `organizer-conversion:${refund.id}`,
+
+      occurredAt:
+        now,
+    },
+  );
+
+  if (refund.method === 'IN_PERSON') {
+    await notifyEventFinancialTransition(
+      tx,
+
+      {
+        kind:
+          'CASH_REFUND_DUE',
+
+        registrationId:
+          registration.id,
+
+        refundId:
+          refund.id,
+
+        transitionId:
+          `organizer-conversion:${refund.id}`,
+
+        occurredAt:
+          now,
+      },
+    );
+  }
+}
+
     /*
      * Preserve previously completed refunds.
      * Do not recreate or reopen an existing refund.
@@ -658,17 +712,20 @@ private async createOrConvertOrganizer(
      * Previous generation invitations must not
      * grant access to the new generation.
      */
-    await tx.eventInvitation.updateMany({
-      where: {
-        registrationId: existing.id,
+   await tx.eventInvitation.updateMany({
+  where: {
+    registrationId: existing.id,
 
-        revokedAt: null,
-      },
+    generation:
+      existing.generation,
 
-      data: {
-        revokedAt: now,
-      },
-    });
+    revokedAt: null,
+  },
+
+  data: {
+    revokedAt: now,
+  },
+});
   }
 
   const eligibilitySnapshot:
@@ -824,16 +881,19 @@ private async revokeOrganizer(
     });
 
   await tx.eventInvitation.updateMany({
-    where: {
-      registrationId: registration.id,
+  where: {
+    registrationId: registration.id,
 
-      revokedAt: null,
-    },
+    generation:
+      registration.generation,
 
-    data: {
-      revokedAt: now,
-    },
-  });
+    revokedAt: null,
+  },
+
+  data: {
+    revokedAt: now,
+  },
+});
 
   await this.lifecycle.appendHistory(
     tx,

@@ -39,6 +39,11 @@ import {
 
 import { EventWithdrawalExpirationService } from './event-withdrawal-expiration.service';
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
+
 @Injectable()
 export class EventRefundsService {
   constructor(
@@ -486,6 +491,28 @@ if (
                 lastErrorSafe: null,
               },
             });
+
+            await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'CASH_REFUND_COMPLETED',
+
+    registrationId:
+      refund.registrationId,
+
+    refundId:
+      completed.id,
+
+    transitionId:
+      completed.id,
+
+    occurredAt:
+      now,
+  },
+);
+
 
           await tx.payment.update({
             where: {

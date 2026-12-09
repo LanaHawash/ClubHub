@@ -13,6 +13,17 @@ import type {
   EventTransaction,
 } from '../../shared/events/event-lock';
 
+import {
+  reconcileRegistrationInvitation,
+
+  revokeRegistrationInvitations,
+} from '../../shared/events/event-invitation-lifecycle';
+
+import {
+  notifyRegistrationTransition,
+} from '../../shared/events/event-registration-notifications';
+
+
 export interface RegistrationHistoryInput {
   registration: EventRegistration;
 
@@ -117,29 +128,30 @@ export class EventRegistrationLifecycleService {
    * recorded snapshot, actor and timestamp.
    */
   async appendHistory(
-    tx: EventTransaction,
+  tx: EventTransaction,
 
-    input: RegistrationHistoryInput,
-  ) {
-    const {
-      registration,
+  input: RegistrationHistoryInput,
+) {
+  const {
+    registration,
+    kind,
+    revision,
+    occurredAt,
+    actorId,
+    reason,
+  } = input;
+
+  const transitionKey =
+    buildRegistrationTransitionKey(
+      registration.id,
+
+      registration.generation,
+
       kind,
-      revision,
-      occurredAt,
-      actorId,
-      reason,
-    } = input;
+    );
 
-    const transitionKey =
-      buildRegistrationTransitionKey(
-        registration.id,
-
-        registration.generation,
-
-        kind,
-      );
-
-    return tx.eventRegistrationHistory.upsert({
+  const history =
+    await tx.eventRegistrationHistory.upsert({
       where: {
         transitionKey,
       },
@@ -147,9 +159,11 @@ export class EventRegistrationLifecycleService {
       update: {},
 
       create: {
-        registrationId: registration.id,
+        registrationId:
+          registration.id,
 
-        generation: registration.generation,
+        generation:
+          registration.generation,
 
         kind,
 
@@ -160,14 +174,119 @@ export class EventRegistrationLifecycleService {
             registration,
           ),
 
-        reason: reason ?? null,
+        reason:
+          reason ?? null,
 
-        actorId: actorId ?? null,
+        actorId:
+          actorId ?? null,
 
         transitionKey,
 
         occurredAt,
       },
     });
+
+  /*
+   * Terminal transitions may revoke only
+   * invitations belonging to their own generation.
+   */
+  if (
+    registration.status === 'CANCELLED' ||
+
+    registration.status === 'EXPIRED' ||
+
+    kind === EventRegistrationHistoryKind.CONVERTED ||
+
+    kind === EventRegistrationHistoryKind.REVOKED
+  ) {
+    await revokeRegistrationInvitations(
+      tx,
+
+      registration.id,
+
+      history.occurredAt,
+
+      registration.generation,
+    );
   }
+
+  /*
+   * Historical transitions must not issue invitations
+   * or generate misleading current notifications.
+   */
+  const currentRegistration =
+    await tx.eventRegistration.findUnique({
+      where: {
+        id:
+          registration.id,
+      },
+
+      select: {
+        generation: true,
+
+        status: true,
+
+        participationType: true,
+      },
+    });
+
+  if (
+    !currentRegistration ||
+
+    currentRegistration.generation !==
+      registration.generation ||
+
+    currentRegistration.status !==
+      registration.status ||
+
+    currentRegistration.participationType !==
+      registration.participationType
+  ) {
+    return history;
+  }
+
+  /*
+   * Issue invitations only for an authoritative
+   * confirmed registration in the current generation.
+   */
+  if (
+    kind === EventRegistrationHistoryKind.CONFIRMED &&
+
+    currentRegistration.status === 'CONFIRMED'
+  ) {
+    await reconcileRegistrationInvitation(
+      tx,
+
+      registration.id,
+
+      history.occurredAt,
+    );
+  }
+
+  /*
+   * Persist notifications using the durable
+   * lifecycle transition identity.
+   */
+  await notifyRegistrationTransition(
+    tx,
+
+    {
+      registration,
+
+      kind:
+        history.kind,
+
+      transitionId:
+        history.transitionKey,
+
+      occurredAt:
+        history.occurredAt,
+
+      reason:
+        history.reason,
+    },
+  );
+
+  return history;
+}
 }

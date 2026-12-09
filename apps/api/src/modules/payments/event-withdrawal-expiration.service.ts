@@ -17,6 +17,10 @@ import {
 } from '../../shared/events/event-lock';
 
 import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
+import {
   withEventTransactionRetry,
 } from '../../shared/events/event-transaction-retry';
 
@@ -161,6 +165,14 @@ export class EventWithdrawalExpirationService {
           },
         });
 
+        await notifyEventFinancialTransition(tx, {
+          kind: 'WITHDRAWAL_EXPIRED',
+          registrationId: withdrawal.registrationId,
+          withdrawalId: withdrawal.id,
+          transitionId: withdrawal.id,
+          occurredAt: now,
+        });
+
         expired++;
 
         continue;
@@ -263,6 +275,14 @@ export class EventWithdrawalExpirationService {
         data: {
           status: 'EXPIRED',
         },
+      });
+
+      await notifyEventFinancialTransition(tx, {
+        kind: 'WITHDRAWAL_EXPIRED',
+        registrationId: withdrawal.registrationId,
+        withdrawalId: withdrawal.id,
+        transitionId: withdrawal.id,
+        occurredAt: now,
       });
 
       expired++;

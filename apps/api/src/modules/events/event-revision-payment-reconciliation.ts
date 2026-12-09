@@ -7,6 +7,9 @@ import {
 } from '../../shared/events/event-capacity';
 
 import {
+  notifyPendingCapacityReached,
+} from '../../shared/events/event-capacity-notifications';
+import {
   eventPaymentConflict,
 } from '../../shared/events/event-payment-rules';
 
@@ -264,24 +267,27 @@ export async function reconcileRevisionPaymentTerms(
   }
 
   if (capacity.isFull) {
-    await tx.paymentAttempt.updateMany({
-      where: {
-        payment: {
-          eventRegistration: {
-            eventId,
-          },
-        },
-
-        eventInvalidatedAt: null,
-
-        status: {
-          in: [
-            'INITIATED',
-            'PROCESSING',
-            'UNKNOWN',
-          ],
+    const invalidationWhere: Prisma.PaymentAttemptWhereInput = {
+      payment: {
+        eventRegistration: {
+          eventId,
         },
       },
+
+      eventInvalidatedAt: null,
+
+      status: {
+        in: [
+          'INITIATED',
+          'PROCESSING',
+          'UNKNOWN',
+        ],
+      },
+    };
+
+
+    await tx.paymentAttempt.updateMany({
+      where: invalidationWhere,
 
       data: {
         eventInvalidatedAt: now,
@@ -290,5 +296,24 @@ export async function reconcileRevisionPaymentTerms(
           'CAPACITY_FILLED',
       },
     });
+
+    // Only a capacity change from the published base can fill the event.
+    const revision = await tx.eventRevision.findUnique({
+      where: { eventId_proposedRevision: { eventId, proposedRevision: event.revision } },
+      select: { baseRevision: true },
+    });
+    const baseApproval = revision && await tx.eventApproval.findFirst({
+      where: { eventId, revision: revision.baseRevision, status: 'APPROVED' },
+      orderBy: { round: 'desc' },
+      select: { proposalSnapshot: true },
+    });
+    const snapshot = baseApproval?.proposalSnapshot;
+    const previousCapacity = snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)
+      ? snapshot.capacity
+      : undefined;
+    if (previousCapacity === null ||
+      (typeof previousCapacity === 'number' && previousCapacity > capacity.confirmedAttendeeCount)) {
+      await notifyPendingCapacityReached(tx, eventId, `revision:${event.revision}`, now);
+    }
   }
 }

@@ -46,6 +46,12 @@ import { EventFinanceAccessService } from './event-finance-access.service';
 import { EventFinancesService } from './event-finances.service';
 import { EventFinancesController } from './event-finances.controller';
 
+import { EventInvitationsService } from './event-invitations.service';
+import { EventInvitationsController } from './event-invitations.controller';
+
+import { EventNotificationsService } from './event-notifications.service';
+import { EventNotificationsController } from './event-notifications.controller';
+
 @Module({
   imports: [
     AuthModule,
@@ -69,6 +75,8 @@ import { EventFinancesController } from './event-finances.controller';
     EventCancellationController,
     EventRevisionsController,
     EventFinancesController,
+    EventInvitationsController,
+    EventNotificationsController,
   ],
 
   providers: [
@@ -86,6 +94,8 @@ import { EventFinancesController } from './event-finances.controller';
     EventRevisionsService,
     EventFinanceAccessService,
     EventFinancesService,
+    EventInvitationsService,
+    EventNotificationsService,
   ],
 })
 export class EventsModule {}

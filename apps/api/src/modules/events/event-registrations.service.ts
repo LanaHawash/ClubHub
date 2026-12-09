@@ -55,8 +55,16 @@ import {
   EventPaymentExpirationService,
 } from '../payments/event-payment-expiration.service';
 
+import {
+  resolveEventInvitationKind,
+} from '../../shared/events/event-invitation-eligibility';
 
 import { EventWithdrawalExpirationService } from '../payments/event-withdrawal-expiration.service';
+
+import {
+  notifyPendingCapacityReached,
+} from '../../shared/events/event-capacity-notifications';
+
 
 @Injectable()
 export class EventRegistrationsService {
@@ -172,6 +180,8 @@ export class EventRegistrationsService {
         imageUrl: true,
 
         legacyHistorical: true,
+
+        issuesCertificate: true,
 
         registrationOpen: true,
 
@@ -561,22 +571,40 @@ const canRequestMaterialChangeWithdrawal =
     paidMaterialChangeEligible
   );
 
-  const invitation =
-    await tx.eventInvitation.findFirst({
-      where: {
-        registrationId:
-          registration.id,
+ const invitationKind =
+  resolveEventInvitationKind(
+    event,
 
-        generation:
-          registration.generation,
+    registration,
+  );
 
-        revokedAt: null,
-      },
+const invitation =
+  invitationKind
+    ? await tx.eventInvitation.findFirst({
+        where: {
+          eventId:
+            event.id,
 
-      select: {
-        id: true,
-      },
-    });
+          registrationId:
+            registration.id,
+
+          generation:
+            registration.generation,
+
+          revision:
+            event.revision,
+
+          kind:
+            invitationKind,
+
+          revokedAt: null,
+        },
+
+        select: {
+          id: true,
+        },
+      })
+    : null;
 
   return {
     ...this.serialize(registration),
@@ -627,10 +655,14 @@ const canRequestMaterialChangeWithdrawal =
           }
         : null,
 
-    invitationAvailable:
+      invitationAvailable:
       isConfirmed &&
 
-      !event.cancelledAt &&
+      registration.registeredRevision !== null &&
+
+      registration.confirmedAt !== null &&
+
+      invitationKind !== null &&
 
       invitation !== null,
 
@@ -1138,40 +1170,50 @@ for (const registration of dueRegistrations) {
     }
   }
 
-  private async invalidateAttemptsWhenFull(
-    tx: Prisma.TransactionClient,
+ private async invalidateAttemptsWhenFull(
+  tx: Prisma.TransactionClient,
 
-    eventId: string,
+  eventId: string,
 
-    now: Date,
-  ) {
-    await tx.paymentAttempt.updateMany({
-      where: {
-        payment: {
-          eventRegistration: {
-            eventId,
-          },
+  transitionId: string,
+
+  now: Date,
+) {
+  const invalidationWhere:
+    Prisma.PaymentAttemptWhereInput = {
+      payment: {
+        eventRegistration: {
+          eventId,
         },
-
-        status: {
-          in: [
-            'INITIATED',
-            'PROCESSING',
-            'UNKNOWN',
-          ],
-        },
-
-        eventInvalidatedAt: null,
       },
 
-      data: {
-        eventInvalidatedAt: now,
-
-        eventInvalidationReason:
-          'CAPACITY_FILLED',
+      status: {
+        in: [
+          'INITIATED',
+          'PROCESSING',
+          'UNKNOWN',
+        ],
       },
-    });
-  }
+
+      eventInvalidatedAt: null,
+    };
+
+
+  await tx.paymentAttempt.updateMany({
+    where:
+      invalidationWhere,
+
+    data: {
+      eventInvalidatedAt:
+        now,
+
+      eventInvalidationReason:
+        'CAPACITY_FILLED',
+    },
+  });
+
+  await notifyPendingCapacityReached(tx, eventId, transitionId, now);
+}
 
 private async withTransactionRetry<T>(
   operation: () => Promise<T>,
@@ -1426,9 +1468,12 @@ await this.assertActiveStudent(
             existing.id,
           );
 
-          await tx.eventInvitation.updateMany({
+        await tx.eventInvitation.updateMany({
             where: {
               registrationId: existing.id,
+
+              generation:
+                existing.generation,
 
               revokedAt: null,
             },
@@ -1631,6 +1676,8 @@ await this.assertActiveStudent(
               tx,
 
               eventId,
+
+              `attendee:${registration.id}:${registration.generation}`,
 
               finalNow,
             );

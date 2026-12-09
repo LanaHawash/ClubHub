@@ -1,3 +1,6 @@
+import { notifyEventTransition } from '../../shared/events/event-transition-notifications';
+import { eventNotificationCancellationTarget } from '../../shared/events/event-notification-targets';
+
 import {
   BadRequestException,
   ConflictException,
@@ -580,6 +583,24 @@ private async resolveCancellationAccess(
               },
             });
 
+          await notifyEventTransition(tx, {
+            eventId,
+            kind: kind === 'RECOMMENDATION'
+              ? "CANCELLATION_RECOMMENDED"
+              : "CANCELLATION_REQUESTED",
+            transitionId: cancellationRequest.id,
+            occurredAt: now,
+            title: kind === 'RECOMMENDATION'
+              ? "Event cancellation recommended"
+              : "Event cancellation requested",
+            body: kind === 'RECOMMENDATION'
+              ? "A cancellation recommendation has been submitted for an event. Open the cancellation workflow to review it."
+              : "A formal event cancellation request has been submitted for Deanship review.",
+            targetReference: eventNotificationCancellationTarget(cancellationRequest.id),
+            includePrimaryAdmins: kind === 'RECOMMENDATION',
+            includeDeanship: true,
+          });
+
           return {
             request:
               cancellationRequest,
@@ -946,6 +967,24 @@ private async resolveCancellationAccess(
                 },
               });
 
+            await notifyEventTransition(tx, {
+              eventId,
+              kind: decision === 'FORWARD'
+                ? "CANCELLATION_RECOMMENDATION_FORWARDED"
+                : "CANCELLATION_RECOMMENDATION_DECLINED",
+              transitionId: updated.id,
+              occurredAt: now,
+              title: decision === 'FORWARD'
+                ? "Cancellation recommendation forwarded"
+                : "Cancellation recommendation declined",
+              body: decision === 'FORWARD'
+                ? "The primary organizer has forwarded the event cancellation recommendation to Deanship for review."
+                : "The primary organizer has declined the cancellation recommendation. Deanship retains its independent cancellation authority.",
+              targetReference: eventNotificationCancellationTarget(updated.id),
+              accountIds: [updated.requesterAccountId],
+              includeDeanship: true,
+            });
+
             return {
               request: updated,
 
@@ -1096,6 +1135,24 @@ private async resolveCancellationAccess(
                     normalizedNote,
                 },
               });
+
+            await notifyEventTransition(tx, {
+              eventId,
+              kind: decision === 'APPROVE'
+                ? "CANCELLATION_REQUEST_APPROVED"
+                : "CANCELLATION_REQUEST_DECLINED",
+              transitionId: updated.id,
+              occurredAt: now,
+              title: decision === 'APPROVE'
+                ? "Event cancellation approved"
+                : "Event cancellation declined",
+              body: decision === 'APPROVE'
+                ? "Deanship has approved the event cancellation request. The event cancellation and applicable financial settlement workflow will take effect together."
+                : "Deanship has declined the event cancellation request. Open the event management workflow to review its current status.",
+              targetReference: eventNotificationCancellationTarget(updated.id),
+              accountIds: [updated.requesterAccountId],
+              includePrimaryAdmins: true,
+            });
 
             if (decision === 'DECLINE') {
               return {

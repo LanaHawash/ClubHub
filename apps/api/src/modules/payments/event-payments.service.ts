@@ -53,6 +53,11 @@ import {
 } from './event-payment-expiration.service';
 
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
+
 @Injectable()
 export class EventPaymentsService {
   constructor(
@@ -409,6 +414,24 @@ export class EventPaymentsService {
                 },
               });
 
+              await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'CASH_PAYMENT_SELECTED',
+
+    registrationId:
+      registration.id,
+
+    transitionId:
+      payment.id,
+
+    occurredAt:
+      payment.createdAt,
+  },
+);
+
             if (
               registration.paymentStatus ===
               'FAILED'
@@ -658,6 +681,48 @@ export class EventPaymentsService {
             `event-refund:${payment.id}`,
         },
       });
+
+      await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'PAYMENT_REFUND_REQUIRED',
+
+    registrationId:
+      registration.id,
+
+    refundId:
+      refund.id,
+
+    transitionId:
+      refund.id,
+
+    occurredAt:
+      now,
+  },
+);
+
+await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'CASH_REFUND_DUE',
+
+    registrationId:
+      registration.id,
+
+    refundId:
+      refund.id,
+
+    transitionId:
+      refund.id,
+
+    occurredAt:
+      now,
+  },
+);
 
     /*
      * Reconciliation does not grant participation.
@@ -1122,6 +1187,48 @@ if (unresolvedAttempt) {
                   },
                 });
 
+                await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'PAYMENT_REFUND_REQUIRED',
+
+    registrationId:
+      registration.id,
+
+    refundId:
+      refund.id,
+
+    transitionId:
+      refund.id,
+
+    occurredAt:
+      now,
+  },
+);
+
+await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'CASH_REFUND_DUE',
+
+    registrationId:
+      registration.id,
+
+    refundId:
+      refund.id,
+
+    transitionId:
+      refund.id,
+
+    occurredAt:
+      now,
+  },
+);
+
               return {
                 kind: 'SUCCESS' as const,
 
@@ -1157,6 +1264,26 @@ if (unresolvedAttempt) {
                     administratorAccountId,
                 },
               );
+
+              if (!confirmed.alreadyConfirmed) {
+  await notifyEventFinancialTransition(
+    tx,
+
+    {
+      kind:
+        'CASH_PAYMENT_CONFIRMED',
+
+      registrationId:
+        confirmed.registration.id,
+
+      transitionId:
+        confirmed.payment.id,
+
+      occurredAt:
+        now,
+    },
+  );
+}
 
             return {
               kind: 'SUCCESS' as const,

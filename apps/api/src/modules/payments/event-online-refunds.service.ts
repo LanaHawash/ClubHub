@@ -47,6 +47,11 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import { ConfigService } from '@nestjs/config';
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
+
 @Injectable()
 export class EventOnlineRefundsService {
   private recoveryCursor: { requestedAt: Date; id: string } | null = null;
@@ -846,6 +851,27 @@ await tx.paymentProviderEvent.create({
                 lastErrorSafe: null,
               },
             });
+
+            await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'ONLINE_REFUND_PROCESSING',
+
+    registrationId:
+      registration.id,
+
+    refundId:
+      processing.id,
+
+    transitionId:
+      initiationEventId,
+
+    occurredAt:
+      initiatedAt,
+  },
+);
 
           return {
             refundId: processing.id,

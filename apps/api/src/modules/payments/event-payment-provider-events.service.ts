@@ -50,6 +50,10 @@ import {
   EventPaymentExpirationService,
 } from './event-payment-expiration.service';
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
 @Injectable()
 export class EventPaymentProviderEventsService {
   constructor(
@@ -479,6 +483,24 @@ export class EventPaymentProviderEventsService {
                 registration.id,
             );
             }
+
+            await notifyEventFinancialTransition(
+  tx,
+
+  {
+    kind:
+      'ONLINE_PAYMENT_FAILED',
+
+    registrationId:
+      registration.id,
+
+    transitionId:
+      attempt.id,
+
+    occurredAt:
+      processedAt,
+  },
+);
           await finishEvent(
             'APPLIED',
             'Definitive payment failure recorded.',
@@ -528,7 +550,8 @@ export class EventPaymentProviderEventsService {
             },
           });
 
-          await tx.eventRefund.upsert({
+         const refund =
+         await tx.eventRefund.upsert({
             where: {
               paymentId: payment.id,
             },
@@ -566,6 +589,27 @@ export class EventPaymentProviderEventsService {
               requestedAt: processedAt,
             },
           });
+
+          await notifyEventFinancialTransition(
+            tx,
+
+            {
+              kind:
+                'PAYMENT_REFUND_REQUIRED',
+
+              registrationId:
+                registration.id,
+
+              refundId:
+                refund.id,
+
+              transitionId:
+                refund.id,
+
+              occurredAt:
+                processedAt,
+            },
+          );
 
           if (
             pendingAttendee &&
@@ -828,6 +872,26 @@ if (
           },
         });
 
+
+        if (!confirmed.alreadyConfirmed) {
+  await notifyEventFinancialTransition(
+    tx,
+
+    {
+      kind:
+        'ONLINE_PAYMENT_CONFIRMED',
+
+      registrationId:
+        confirmed.registration.id,
+
+      transitionId:
+        confirmed.payment.id,
+
+      occurredAt:
+        processedAt,
+    },
+  );
+}
         await finishEvent(
           'APPLIED',
           'Online event payment confirmed.',

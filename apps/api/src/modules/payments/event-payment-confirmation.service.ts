@@ -22,6 +22,11 @@ import {
   EventRegistrationLifecycleService,
 } from '../events/event-registration-lifecycle.service';
 
+import {
+  notifyPendingCapacityReached,
+} from '../../shared/events/event-capacity-notifications';
+
+
 @Injectable()
 export class EventPaymentConfirmationService {
   constructor(
@@ -185,38 +190,47 @@ export class EventPaymentConfirmationService {
       );
 
     if (updatedCapacity.isFull) {
-      await tx.paymentAttempt.updateMany({
-        where: {
-          payment: {
-            eventRegistration: {
-              eventId: event.id,
-            },
-
-            id: {
-              not: payment.id,
-            },
-          },
-
-          eventInvalidatedAt: null,
-
-          status: {
-            in: [
-              'INITIATED',
-              'PROCESSING',
-              'UNKNOWN',
-            ],
-          },
+  const invalidationWhere:
+    Prisma.PaymentAttemptWhereInput = {
+      payment: {
+        eventRegistration: {
+          eventId: event.id,
         },
 
-        data: {
-          eventInvalidatedAt:
-            confirmedAt,
-
-          eventInvalidationReason:
-            'CAPACITY_FILLED',
+        id: {
+          not: payment.id,
         },
-      });
-    }
+      },
+
+      eventInvalidatedAt: null,
+
+      status: {
+        in: [
+          'INITIATED',
+
+          'PROCESSING',
+
+          'UNKNOWN',
+        ],
+      },
+    };
+
+
+  await tx.paymentAttempt.updateMany({
+    where:
+      invalidationWhere,
+
+    data: {
+      eventInvalidatedAt:
+        confirmedAt,
+
+      eventInvalidationReason:
+        'CAPACITY_FILLED',
+    },
+  });
+
+  await notifyPendingCapacityReached(tx, event.id, `attendee:${confirmedRegistration.id}:${confirmedRegistration.generation}`, confirmedAt);
+}
 
     return {
       registration:

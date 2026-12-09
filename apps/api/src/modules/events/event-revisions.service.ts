@@ -1,3 +1,6 @@
+import { notifyEventTransition } from '../../shared/events/event-transition-notifications';
+import { eventNotificationRevisionTarget } from '../../shared/events/event-notification-targets';
+
 import {
   BadRequestException,
   ConflictException,
@@ -72,6 +75,20 @@ import {
 import {
   EventOrganizerParticipationService,
 } from './event-organizer-participation.service';
+
+
+import {
+  reconcileEventInvitations,
+} from '../../shared/events/event-invitation-lifecycle';
+
+import {
+  getEventParticipatingClubIds,
+  getEventSupervisorRecipients,
+} from '../../shared/events/event-notification-recipients';
+
+import {
+  getMaterialWithdrawalRecipients,
+} from '../../shared/events/event-material-withdrawal-recipients';
 
 const revisionInclude = {
   collaborators: {
@@ -1800,6 +1817,45 @@ async findRevision(
       ),
     });
 
+    const notificationTime = await getEventTransactionTime(tx);
+
+    await notifyEventTransition(tx, {
+  eventId: event.id,
+
+  kind: 'MATERIAL_REVISION_APPROVAL_REQUESTED',
+
+  transitionId:
+    `${revision.id}:round:${revision.round}`,
+
+  occurredAt:
+    notificationTime,
+
+  title:
+    'Event revision approval required',
+
+  body:
+    'A proposed material event revision requires your review. Open the assigned approval workflow to examine the candidate changes.',
+
+  targetReference:
+    eventNotificationRevisionTarget(
+      revision.id,
+    ),
+
+  accountIds:
+    reviewers.flatMap(
+      reviewer =>
+        reviewer.reviewerAccountId
+          ? [reviewer.reviewerAccountId]
+          : [],
+    ),
+
+  includeDeanship:
+    reviewers.some(
+      reviewer =>
+        reviewer.reviewerType === 'DEANSHIP',
+    ),
+});
+
     return tx.eventRevision.update({
       where: {
         id: revision.id,
@@ -1999,6 +2055,32 @@ async findRevision(
               },
             });
 
+            await notifyEventTransition(tx, {
+              eventId,
+              kind: "MATERIAL_REVISION_SUBMITTED",
+              transitionId: submitted.id,
+              occurredAt: now,
+              title: "Event changes under review",
+              body: "A material change has been proposed for this event. New registrations are temporarily frozen while the proposal is reviewed. The existing approved event remains authoritative until a revision is applied.",
+              targetReference: eventNotificationRevisionTarget(submitted.id),
+              includeConfirmedParticipants: true,
+            });
+
+            if (submitted.collaborators.length > 0) {
+              await notifyEventTransition(tx, {
+                eventId,
+                kind: "MATERIAL_REVISION_COLLABORATION_REQUESTED",
+                transitionId: submitted.id,
+                occurredAt: now,
+                title: "Event revision collaboration requested",
+                body: "Your club has been included in a proposed material event revision. An effective club administrator must review the proposed collaboration before the approval workflow can proceed.",
+                targetReference: eventNotificationRevisionTarget(submitted.id),
+                additionalClubAdminIds: submitted.collaborators
+                  .filter(collaborator => collaborator.status === 'PENDING')
+                  .map(collaborator => collaborator.clubId),
+              });
+            }
+
             if (
               submitted.collaborators.length === 0
             ) {
@@ -2030,10 +2112,22 @@ async findRevision(
 
   revision: EventRevision,
 ) {
-  const now =
-    await getEventTransactionTime(
-      tx,
-    );
+const now =
+  await getEventTransactionTime(
+    tx,
+  );
+
+const previousParticipatingClubIds =
+  await getEventParticipatingClubIds(
+    tx,
+    event.id,
+  );
+
+const previousSupervisorAccountIds =
+  await getEventSupervisorRecipients(
+    tx,
+    previousParticipatingClubIds,
+  );
 
   this.assertRevisionAllowed(
     event,
@@ -2391,7 +2485,6 @@ for (const approval of approvals) {
       },
     },
   });
-
   for (const collaboration of collaborators) {
     await tx.eventClub.upsert({
       where: {
@@ -2470,32 +2563,23 @@ for (const approval of approvals) {
   now,
 );
 
-  /*
-   * Invitations from the previous approved
-   * revision must no longer grant access.
-   *
-   * Reissuance is implemented in Sprint 9H.
-   */
-  await tx.eventInvitation.updateMany({
-    where: {
-      eventId:
-        event.id,
+ /*
+ * Reconcile invitations against the newly
+ * approved event and confirmed participation.
+ *
+ * Preserve valid credentials when possible.
+ * Revoke or replace them when eligibility,
+ * generation or invitation kind changes.
+ */
+await reconcileEventInvitations(
+  tx,
 
-      revokedAt: null,
+  event.id,
 
-      revision: {
-        not:
-          revision.proposedRevision,
-      },
-    },
+  now,
+);
 
-    data: {
-      revokedAt:
-        now,
-    },
-  });
-
-  return tx.eventRevision.update({
+  const applied = await tx.eventRevision.update({
     where: {
       id:
         revision.id,
@@ -2512,6 +2596,91 @@ for (const approval of approvals) {
     include:
       revisionInclude,
   });
+
+ await notifyEventTransition(tx, {
+  eventId: event.id,
+
+  kind: 'MATERIAL_REVISION_APPLIED',
+
+  transitionId:
+    applied.id,
+
+  occurredAt:
+    now,
+
+  title:
+    'Event changes approved',
+
+  body:
+    'The material event revision has been approved and applied. Open the event to review the updated approved details, participation status and any applicable invitation changes.',
+
+  targetReference:
+    eventNotificationRevisionTarget(
+      applied.id,
+    ),
+
+  accountIds: [
+    applied.createdById,
+    ...previousSupervisorAccountIds,
+  ],
+
+  additionalClubAdminIds:
+    previousParticipatingClubIds,
+
+  includeParticipatingAdmins:
+    true,
+
+  includeParticipatingSupervisors:
+    true,
+
+  includeConfirmedParticipants:
+    true,
+
+  includeDeanship:
+    true,
+});
+
+ const eligibleRecipientIds =
+  await getMaterialWithdrawalRecipients(
+    tx,
+
+    event.id,
+
+    applied.id,
+
+    now,
+  );
+
+if (eligibleRecipientIds.length > 0) {
+  await notifyEventTransition(tx, {
+    eventId:
+      event.id,
+
+    kind:
+      'MATERIAL_CHANGE_WITHDRAWAL_AVAILABLE',
+
+    transitionId:
+      applied.id,
+
+    occurredAt:
+      now,
+
+    title:
+      'Exceptional event withdrawal available',
+
+    body:
+      'An approved material change affects your existing event registration. Open your registration to review your exceptional withdrawal entitlement, applicable deadline and full refund eligibility.',
+
+    targetReference:
+      eventNotificationRevisionTarget(
+        applied.id,
+      ),
+
+    accountIds:
+      eligibleRecipientIds,
+  });
+}
+  return applied;
 }
 
 async withdrawRevision(
@@ -2642,6 +2811,21 @@ async withdrawRevision(
                 registrationFrozenAt:
                   null,
               },
+            });
+          }
+
+          if (revision.submittedAt) {
+            await notifyEventTransition(tx, {
+              eventId,
+              kind: "MATERIAL_REVISION_WITHDRAWN",
+              transitionId: withdrawn.id,
+              occurredAt: now,
+              title: "Proposed event changes withdrawn",
+              body: "The primary organizer has withdrawn the proposed material event revision. The existing approved event remains in effect.",
+              targetReference: eventNotificationRevisionTarget(withdrawn.id),
+              includePrimaryAdmins: true,
+              includeConfirmedParticipants: true,
+              additionalClubAdminIds: withdrawn.collaborators.map(collaborator => collaborator.clubId),
             });
           }
 
@@ -3042,6 +3226,20 @@ if (
               },
             });
 
+            await notifyEventTransition(tx, {
+              eventId,
+              kind: "MATERIAL_REVISION_REJECTED",
+              transitionId: rejected.id,
+              occurredAt: now,
+              title: "Proposed event changes rejected",
+              body: "The proposed material event revision has been rejected. The existing approved event remains in effect, and the temporary registration freeze has been removed.",
+              targetReference: eventNotificationRevisionTarget(rejected.id),
+              accountIds: [rejected.createdById],
+              includePrimaryAdmins: true,
+              includeConfirmedParticipants: true,
+              additionalClubAdminIds: rejected.collaborators.map(collaborator => collaborator.clubId),
+            });
+
             return {
               revision:
                 rejected,
@@ -3299,6 +3497,20 @@ const normalizedNote =
                   registrationFrozenAt:
                     null,
                 },
+              });
+
+              await notifyEventTransition(tx, {
+                eventId,
+                kind: "MATERIAL_REVISION_REJECTED",
+                transitionId: rejected.id,
+                occurredAt: now,
+                title: "Proposed event changes rejected",
+                body: "A proposed collaborating club declined participation in the material revision. The existing approved event remains in effect, and the temporary registration freeze has been removed.",
+                targetReference: eventNotificationRevisionTarget(rejected.id),
+                accountIds: [rejected.createdById],
+                includePrimaryAdmins: true,
+                includeConfirmedParticipants: true,
+                additionalClubAdminIds: rejected.collaborators.map(collaborator => collaborator.clubId),
               });
 
               return rejected;

@@ -1,3 +1,6 @@
+import { notifyEventTransition } from '../../shared/events/event-transition-notifications';
+import { notifyEventFinancialTransition } from '../../shared/events/event-financial-notifications';
+
 import {
   ConflictException,
   Injectable,
@@ -397,6 +400,23 @@ export class EventCancellationSettlementService {
           },
         });
       }
+
+      const cancellationRefund = await tx.eventRefund.findUniqueOrThrow({
+        where: { paymentId: payment.id },
+      });
+
+      if (
+        cancellationRefund.method === 'IN_PERSON' &&
+        (cancellationRefund.status === 'REQUIRED' || cancellationRefund.status === 'FAILED')
+      ) {
+        await notifyEventFinancialTransition(tx, {
+          kind: 'CASH_REFUND_DUE',
+          registrationId: cancellationRefund.registrationId,
+          refundId: cancellationRefund.id,
+          transitionId: `event-cancelled:${cancellationRefund.id}`,
+          occurredAt: now,
+        });
+      }
     }
 
     /*
@@ -488,6 +508,27 @@ export class EventCancellationSettlementService {
         },
       );
     }
+
+    const affectedAccountIds = new Set(activeRegistrations.map(registration => registration.accountId));
+
+    // Include participants with financial obligations from historical generations.
+    for (const payment of capturedPayments) {
+      if (payment.eventRegistration) {
+        affectedAccountIds.add(payment.eventRegistration.accountId);
+      }
+    }
+
+    await notifyEventTransition(tx, {
+      eventId: event.id,
+      kind: "EVENT_CANCELLED",
+      transitionId: event.id,
+      occurredAt: now,
+      title: "Event cancelled",
+      body: "This event has been cancelled. Previous participation invitations are no longer valid. Open your registration or event management details to review the cancellation and any applicable refund obligations.",
+      accountIds: [...affectedAccountIds],
+      includeParticipatingAdmins: true,
+      includeParticipatingSupervisors: true,
+    });
 
     const outstandingRefunds =
       await tx.eventRefund.count({

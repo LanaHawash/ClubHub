@@ -23,6 +23,14 @@ import {
   reconcileApplicationById,
 } from '../../shared/membership/membership-lifecycle';
 
+import {
+  aggregateClubEventFinances,
+} from '../../shared/events/club-event-financial-aggregation';
+
+import {
+  serializeEventFinancialTotals,
+} from '../../shared/events/event-financial-totals';
+
 function zero() {
   return new Prisma.Decimal(0);
 }
@@ -622,6 +630,51 @@ export class ClubFinancesService {
                 : null,
           }));
 
+          /*
+ * Event receipts, refunds and expenses use
+ * their actual transaction dates for the
+ * selected reporting year.
+ *
+ * Current liabilities and pending amounts
+ * are reported independently of that year.
+ */
+  const eventFinances =
+    await aggregateClubEventFinances(
+      tx,
+
+      clubId,
+
+      now,
+
+      {
+        startsAt: yearStart,
+
+        endsAt: yearEnd,
+      },
+    );
+
+  const eventTotals =
+    eventFinances.totals;
+
+  const totalRecognizedIncome =
+    membershipIncome.plus(
+      eventTotals.grossRevenue,
+    );
+
+  const balance =
+    totalRecognizedIncome
+      .minus(
+        eventTotals.completedRefunds,
+      )
+      .minus(
+        eventTotals.expenses,
+      );
+
+    const balanceAfterEventLiabilities =
+      balance.minus(
+        eventTotals.refundDue,
+      );
+
         await this.adminAssignmentsService.assertCanManageClub(
           clubId,
 
@@ -652,6 +705,18 @@ export class ClubFinancesService {
           income: {
             membership:
               membershipIncome.toFixed(2),
+
+              eventGross:
+                eventTotals.grossRevenue.toFixed(2),
+
+          eventCompletedRefunds:
+            eventTotals.completedRefunds.toFixed(2),
+
+          eventNet:
+            eventTotals.netRevenue.toFixed(2),
+
+          totalRecognized:
+            totalRecognizedIncome.toFixed(2),
 
             confirmedPayments:
               confirmedPayments.length,
@@ -732,15 +797,94 @@ export class ClubFinancesService {
            *
            * Null means unavailable, not zero.
            */
-          future: {
-            eventIncome: null,
+         /*
+ * Event financial ownership is exclusive
+ * to the primary organizing club.
+ */
+      events: {
+        ...serializeEventFinancialTotals(
+          eventTotals,
+        ),
+            realizedAmountsBasis:
+              'SELECTED_REPORTING_YEAR' as const,
 
-            expenses: null,
+            outstandingAmountsBasis:
+              'CURRENT_STATE' as const,
 
-            budgetRemaining: null,
-          },
+    outstandingAmountsCheckedAt:
+      now,
 
-          history,
+        eventCount:
+          eventFinances.eventCount,
+
+        items:
+          eventFinances.items,
+
+        financialOwnership:
+          'PRIMARY_ONLY',
+      },
+
+      balance: {
+        membershipIncome:
+          membershipIncome.toFixed(2),
+
+        eventGrossRevenue:
+          eventTotals.grossRevenue.toFixed(2),
+
+        completedEventRefunds:
+          eventTotals.completedRefunds.toFixed(2),
+
+        eventExpenses:
+          eventTotals.expenses.toFixed(2),
+
+        amount:
+          balance.toFixed(2),
+
+        outstandingEventRefunds:
+          eventTotals.refundDue.toFixed(2),
+
+        amountAfterEventLiabilities:
+          balanceAfterEventLiabilities.toFixed(2),
+
+
+          amountAfterEventLiabilitiesBasis:
+            'REPORTING_YEAR_BALANCE_MINUS_CURRENT_EVENT_LIABILITIES' as const,
+
+        currency:
+          'ILS',
+      },
+
+            reportingYear:
+        year,
+
+      realizedAmountsBasis:
+        'SELECTED_REPORTING_YEAR' as const,
+
+      outstandingLiabilitiesBasis:
+        'CURRENT_STATE' as const,
+
+      liabilitiesCheckedAt:
+        now,
+
+      isHistoricalYearEndSnapshot:
+        false,
+
+      /*
+      * Preserve the existing response keys
+      * for frontend compatibility.
+      */
+      future: {
+        eventIncome:
+          eventTotals.netRevenue.toFixed(2),
+
+        expenses:
+          eventTotals.expenses.toFixed(2),
+
+        budgetRemaining:
+          balance.toFixed(2),
+      },
+
+history,
         };
       },
 

@@ -1,3 +1,6 @@
+import { MembershipApplicationsService } from '../src/modules/membership-applications/membership-applications.service';
+import { PaymentsService } from '../src/modules/payments/payments.service';
+import { EventFinancesService } from '../src/modules/events/event-finances.service';
 import {
   BadRequestException,
   ConflictException,
@@ -18001,6 +18004,762 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 
   });
 
+
+
+  describe('Sprint 9G - event finances and expenses', () => {
+    let app: INestApplication;
+    let finances: EventFinancesService;
+    const readEvent = (id: string) => prisma.event.findUniqueOrThrow({ where: { id } });
+    const clock = async () => (await prisma.$queryRaw<{ now: Date }[]> `SELECT clock_timestamp() AS now`)[0].now;
+    const http = () => request(app.getHttpServer());
+    type Fixture = Awaited<ReturnType<typeof registrationFixture>>;
+
+    beforeAll(async () => {
+      const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
+      app = module.createNestApplication({ logger: false });
+      app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+      await app.init();
+      finances = app.get(EventFinancesService);
+    });
+
+    afterAll(async () => { await app?.close(); });
+
+    async function auth(id: string, role = 'STUDENT') {
+      const token = await new JwtService().signAsync({ sub: id, role, purpose: 'access' }, {
+        secret: app.get(ConfigService).getOrThrow<string>('JWT_ACCESS_SECRET'), expiresIn: '5m',
+      });
+      return `Bearer ${token}`;
+    }
+
+    async function setEventEnd(f: Fixture, offsetMs: number) {
+      const endsAt = new Date((await clock()).getTime() + offsetMs);
+      const startsAt = new Date(endsAt.getTime() - 2 * DAY_MS);
+      await prisma.event.update({ where: { id: f.event.id }, data: {
+        endsAt, startsAt, registrationDeadlineAt: new Date(startsAt.getTime() - DAY_MS),
+      } });
+      return endsAt;
+    }
+
+    async function createExpense(f: Fixture, amount = '2.35') {
+      return finances.createExpense(f.event.id, f.admin.account.id, { label: 'Room hire', amount });
+    }
+
+    async function paidCash(f: Fixture) {
+      const attendee = await createPendingCashAttendee(f.event.id);
+      await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, attendee.payment.id);
+      return attendee;
+    }
+
+    async function startOnline(f: Fixture) {
+      const student = await createStudent();
+      const registration = await registrationService().register(f.event.id, student.account.id);
+      const services = eventOnlinePaymentServices();
+      const payment = await services.online.initiateOnlinePayment(student.account.id, registration.id);
+      const sign = (outcome: ProviderPaymentOutcome) => createEventProviderCallback(services.provider, payment.attemptId, outcome);
+      return { student, registration, payment, sign, ...services };
+    }
+
+    async function collaborator(f: Fixture) {
+      const club = await createClub();
+      const admin = await createAdmin(club.id);
+      const event = await readEvent(f.event.id);
+      await prisma.eventClub.create({ data: {
+        eventId: event.id, clubId: club.id, status: 'ACCEPTED', acceptedRevision: event.revision,
+        invitedByAccountId: f.admin.account.id, respondedByAccountId: admin.account.id, respondedAt: await clock(),
+      } });
+      return { club, admin };
+    }
+
+    const read = (f: Fixture) => finances.getFinances(f.event.id, f.admin.account.id);
+    const clubRoute = (clubId: string) => `/clubs/${clubId}/admin/finances/memberships`;
+    const zero = {
+      currency: 'ILS', grossRevenue: '0.00', completedRefunds: '0.00', refundDue: '0.00',
+      expiredRefundAmount: '0.00', pendingAmount: '0.00', expenses: '0.00', netRevenue: '0.00',
+      netContribution: '0.00', netRevenueAfterLiabilities: '0.00', netContributionAfterLiabilities: '0.00',
+    };
+
+    it('T49 returns zero financial totals for a free attendee and organizer participation', async () => {
+      const f = await registrationFixture({ isFree: true });
+      const student = await createStudent();
+      await registrationService().register(f.event.id, student.account.id);
+      expect(await prisma.eventRegistration.count({ where: { eventId: f.event.id, participationType: 'ORGANIZER' } })).toBeGreaterThan(0);
+      expect(await read(f)).toMatchObject(zero);
+    });
+
+    it('T49 recognizes each capture once and quotes unsettled registrations once', async () => {
+      const f = await registrationFixture({ nonMemberFee: '20.29' });
+      expect(await read(f)).toMatchObject(zero);
+      const cash = await createPendingCashAttendee(f.event.id);
+      const failed = await startOnline(f);
+      const online = await startOnline(f);
+      const unselected = await createStudent();
+      await registrationService().register(f.event.id, unselected.account.id);
+      await failed.callbacks.processSignedEvent(await failed.sign('FAILED'));
+      expect(await read(f)).toMatchObject({ ...zero, pendingAmount: '81.16' });
+
+      const retried = await failed.online.initiateOnlinePayment(failed.student.account.id, failed.registration.id);
+      expect(retried.attemptId).not.toBe(failed.payment.attemptId);
+      await failed.callbacks.processSignedEvent(await createEventProviderCallback(failed.provider, retried.attemptId, 'FAILED'));
+      expect(await read(f)).toMatchObject({ ...zero, pendingAmount: '81.16' });
+
+      const finalAttempt = await failed.online.initiateOnlinePayment(failed.student.account.id, failed.registration.id);
+      expect(finalAttempt.attemptId).not.toBe(retried.attemptId);
+      const retriedCapture = await createEventProviderCallback(failed.provider, finalAttempt.attemptId, 'SUCCEEDED');
+      await failed.callbacks.processSignedEvent(retriedCapture);
+      const capture = await online.sign('SUCCEEDED');
+      await online.callbacks.processSignedEvent(capture);
+      await online.callbacks.processSignedEvent(capture);
+      await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, cash.payment.id);
+      expect(await read(f)).toMatchObject({
+        ...zero, grossRevenue: '60.87', pendingAmount: '20.29',
+        netRevenue: '60.87', netContribution: '60.87',
+        netRevenueAfterLiabilities: '60.87', netContributionAfterLiabilities: '60.87',
+      });
+    });
+
+    it('T48/T49 keeps cancelled receipts, separates cash liabilities, and preserves primary ownership', async () => {
+      const f = await registrationFixture({ nonMemberFee: '21.43' });
+      const cash = await paidCash(f);
+      const partner = await collaborator(f);
+      const online = await startOnline(f);
+      await online.callbacks.processSignedEvent(await online.sign('SUCCEEDED'));
+      await app.get(EventCancellationService).cancelDirectly(f.event.id, f.admin.deanship.id, 'Cancelled');
+      expect(await read(f)).toMatchObject({
+        grossRevenue: '42.86', completedRefunds: '0.00', refundDue: '42.86', netRevenue: '42.86',
+        netContributionAfterLiabilities: '0.00', pendingAmount: '0.00',
+      });
+
+      const refund = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: cash.payment.id } });
+      await app.get(EventRefundsService).confirmCashRefund(f.event.id, refund.id, f.admin.account.id);
+      const expected = { grossRevenue: '42.86', completedRefunds: '21.43', refundDue: '21.43', netRevenue: '21.43' };
+      expect(await read(f)).toMatchObject(expected);
+      const primary = await http().get(clubRoute(f.club.id)).set('Authorization', await auth(f.admin.account.id)).expect(200);
+      expect(primary.body).toMatchObject({
+        income: { membership: '0.00' }, current: expect.any(Object), reportingPeriod: expect.any(Object), history: [],
+        balance: { membershipIncome: '0.00', eventGrossRevenue: '42.86', completedEventRefunds: '21.43',
+          outstandingEventRefunds: '21.43', eventExpenses: '0.00', amount: '21.43', amountAfterEventLiabilities: '0.00' },
+      });
+      const partnerToken = await auth(partner.admin.account.id);
+      const secondary = await http().get(clubRoute(partner.club.id)).set('Authorization', partnerToken).expect(200);
+      expect(secondary.body.balance).toMatchObject({ eventGrossRevenue: '0.00', completedEventRefunds: '0.00', eventExpenses: '0.00', amount: '0.00' });
+      await http().get(clubRoute(f.club.id)).set('Authorization', partnerToken).expect(403);
+      await prisma.eventClub.updateMany({ where: { eventId: f.event.id, clubId: partner.club.id }, data: { status: 'DECLINED', acceptedRevision: null } });
+      expect(await read(f)).toMatchObject(expected);
+    });
+
+    it('T49 preserves verified late capture and liability through completed refund', async () => {
+      const f = await registrationFixture({ nonMemberFee: '25.17' });
+      const attendee = await startOnline(f);
+      await app.get(EventCancellationService).cancelDirectly(f.event.id, f.admin.deanship.id, 'Cancelled before capture');
+      const capture = await attendee.sign('SUCCEEDED');
+      await attendee.callbacks.processSignedEvent(capture);
+      await attendee.callbacks.processSignedEvent(capture);
+      expect(await prisma.payment.findUnique({ where: { id: attendee.payment.paymentId } })).toMatchObject({ confirmedAt: null, status: 'REFUND_REQUIRED' });
+      expect(await read(f)).toMatchObject({
+        grossRevenue: '25.17', refundDue: '25.17', netRevenueAfterLiabilities: '0.00',
+      });
+      let refund = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: attendee.payment.paymentId } });
+      await app.get(EventOnlineRefundsService).initiateOrRetryRefund(f.event.id, refund.id, f.admin.account.id);
+      refund = await prisma.eventRefund.findUniqueOrThrow({ where: { id: refund.id } });
+      expect(refund).toMatchObject({ status: 'PROCESSING', currentOperationId: expect.any(String) });
+      const signed = app.get(SimulatedPaymentProvider).createSignedRefundEvent({
+        operationId: refund.currentOperationId!, providerRefundRef: refund.providerRefundRef!,
+        outcome: 'SUCCEEDED', amount: refund.amount.toFixed(2), currency: refund.currency, occurredAt: await clock(),
+      });
+      await app.get(EventRefundProviderEventsService).processSignedEvent(signed);
+      expect(await read(f)).toMatchObject({
+        ...zero, grossRevenue: '25.17', completedRefunds: '25.17',
+      });
+    });
+
+    it('T50 validates expense HTTP input and confirms original audit and removal evidence', async () => {
+      const f = await registrationFixture();
+      await setEventEnd(f, -DAY_MS);
+      const token = await auth(f.admin.account.id);
+      const path = `/events/${f.event.id}/expenses`;
+      for (const body of [
+        { label: 'Room', amount: 1 }, { label: 'Room', amount: null }, { label: null, amount: '1.00' },
+        { label: 'Room', amount: '1.00', currency: 'USD' }, { label: 'Room', amount: '1.00', eventId: f.event.id },
+        { label: 'Room', amount: '1.00', createdById: f.admin.account.id },
+      ]) await http().post(path).set('Authorization', token).send(body).expect(400);
+      const created = await http().post(path).set('Authorization', token).send({ label: '   Room   ', amount: '1.29' }).expect(201);
+      expect(created.body).toMatchObject({ label: 'Room', amount: '1.29', currency: 'ILS', createdById: f.admin.account.id, removedAt: null });
+      const item = `${path}/${created.body.id}`;
+      await http().patch(item).set('Authorization', token).send({}).expect(400);
+      const updated = await http().patch(item).set('Authorization', token).send({ amount: '2.37' }).expect(200);
+      expect(updated.body).toMatchObject({ amount: '2.37', createdById: f.admin.account.id, updatedById: f.admin.account.id, createdAt: created.body.createdAt });
+      expect(new Date(updated.body.updatedAt).getTime()).toBeGreaterThanOrEqual(new Date(created.body.updatedAt).getTime());
+      expect(await read(f)).toMatchObject({ expenses: '2.37', netContribution: '-2.37' });
+      const removed = await http().delete(item).set('Authorization', token).expect(200);
+      expect(removed.body.removedAt).toEqual(expect.any(String));
+      expect((await http().delete(item).set('Authorization', token).expect(200)).body).toEqual(removed.body);
+      const retained = await prisma.eventExpense.findUniqueOrThrow({ where: { id: created.body.id } });
+      expect(retained.removedAt?.toISOString()).toBe(removed.body.removedAt);
+      await http().patch(item).set('Authorization', token).send({ label: 'Forbidden' }).expect(404);
+      expect((await http().get(path).set('Authorization', token).expect(200)).body).toMatchObject({ total: '0.00', items: [] });
+      expect(await read(f)).toMatchObject({ expenses: '0.00', netContribution: '0.00' });
+    });
+    it.each(['upcoming', 'ongoing', 'closed', 'cancelled'] as const)(
+      'T50 rejects expense changes and first filing when the event is %s',
+      async mode => {
+        const f = await registrationFixture();
+        if (mode === 'ongoing') await setEventEnd(f, DAY_MS);
+        if (mode === 'closed') await setEventEnd(f, -8 * DAY_MS);
+        if (mode === 'cancelled') {
+          await app.get(EventCancellationService).cancelDirectly(f.event.id, f.admin.deanship.id, 'Cancelled before conclusion');
+        }
+        const expected = { upcoming: 'NOT_OPEN', ongoing: 'NOT_OPEN', closed: 'CLOSED', cancelled: 'UNAVAILABLE' };
+        const path = `/events/${f.event.id}/expenses`;
+        const token = await auth(f.admin.account.id);
+        const view = await http().get(path).set('Authorization', token).expect(200);
+        expect(view.body.expenseWindow).toMatchObject({ state: expected[mode], canManageExpenses: false, canFileExpenses: false });
+        if (mode === 'cancelled') expect(view.body.expenseWindow).toMatchObject({ opensAt: null, closesAt: null });
+        await http().post(path).set('Authorization', token).send({ label: 'Room', amount: '1.00' }).expect(409);
+        await http().post(`${path}/file`).set('Authorization', token).send({}).expect(409);
+        expect(await prisma.eventExpense.count({ where: { eventId: f.event.id } })).toBe(0);
+        expect((await readEvent(f.event.id)).expensesFiledAt).toBeNull();
+      },
+    );
+
+    it('T50 date-only conclusion uses local midnight and exact timestamps take precedence', async () => {
+      const f = await registrationFixture();
+      const endDate = new Date('2025-03-27T00:00:00.000Z');
+      await prisma.event.update({ where: { id: f.event.id }, data: { endsAt: null, endDate } });
+      const legacy = await read(f);
+      expect(legacy.expenseWindow).toMatchObject({
+        opensAt: new Date('2025-03-27T22:00:00.000Z'), closesAt: new Date('2025-04-03T22:00:00.000Z'),
+      });
+      const endsAt = new Date('2025-03-27T19:15:00.000Z');
+      expect(await prisma.event.update({ where: { id: f.event.id }, data: { endsAt } })).toMatchObject({ endsAt, endDate });
+      expect((await read(f)).expenseWindow.opensAt).toEqual(endsAt);
+      const startsAt = new Date('2025-03-27T18:00:00.000Z');
+      await prisma.event.update({ where: { id: f.event.id }, data: { endsAt: null, endDate: null, startsAt } });
+      expect((await read(f)).expenseWindow.opensAt).toEqual(startsAt);
+    });
+
+    it('T50 rejects cross-event expense IDs and retains native expense constraints', async () => {
+      const first = await registrationFixture();
+      await setEventEnd(first, -DAY_MS);
+      const expense = await createExpense(first);
+      const second = await registrationFixture();
+      await setEventEnd(second, -DAY_MS);
+      const path = `/events/${second.event.id}/expenses/${expense.id}`;
+      const token = await auth(second.admin.account.id);
+      await http().patch(path).set('Authorization', token).send({ amount: '1.00' }).expect(404);
+      await http().delete(path).set('Authorization', token).expect(404);
+      await expect(prisma.eventExpense.update({ where: { id: expense.id }, data: { amount: '0.00' } }))
+        .rejects.toThrow('s9_expense_amount_positive');
+      await expect(prisma.eventExpense.update({ where: { id: expense.id }, data: { currency: 'USD' } }))
+        .rejects.toThrow('s9_expense_currency_ils');
+      const retained = await prisma.eventExpense.findUniqueOrThrow({ where: { id: expense.id } });
+      expect(retained).toMatchObject({ eventId: first.event.id, currency: 'ILS', removedAt: null, label: expense.label });
+      expect(retained.amount.toFixed(2)).toBe(expense.amount);
+    });
+
+    it.each(['create', 'update', 'remove'] as const)(
+      'T50 concurrent %s and filing preserve the durable locked expense state',
+      async mode => {
+        const f = await registrationFixture();
+        const eventId = f.event.id;
+        const admin = f.admin.account.id;
+        await setEventEnd(f, -DAY_MS);
+        const initial = mode === 'create' ? undefined : await createExpense(f);
+        const mutate = () => mode === 'create'
+          ? createExpense(f)
+          : mode === 'update'
+            ? finances.updateExpense(eventId, initial!.id, admin, { amount: '5.67' })
+            : finances.removeExpense(eventId, initial!.id, admin);
+        const [mutation, filing] = await Promise.allSettled([mutate(), finances.fileExpenses(eventId, admin)]);
+        expect(filing.status).toBe('fulfilled');
+        const durable = await readEvent(eventId);
+        expect(durable).toMatchObject({ expensesFiledAt: expect.any(Date), expensesFiledByAccountId: admin });
+        const applied = mutation.status === 'fulfilled';
+        if (!applied) expect(mutation.reason).toMatchObject({ response: { code: 'EXPENSE_WINDOW_CLOSED' } });
+        const totals = await read(f);
+        const amount = mode === 'create' ? (applied ? '2.35' : '0.00')
+          : mode === 'update' ? (applied ? '5.67' : '2.35') : (applied ? '0.00' : '2.35');
+        expect(totals).toMatchObject({ expenses: amount, expenseWindow: { state: 'FILED' } });
+        if (filing.status === 'fulfilled') expect(filing.value.expenses).toBe(amount);
+        if (applied) expect(mutation.value.updatedAt.getTime()).toBeLessThanOrEqual(durable.expensesFiledAt!.getTime());
+        await expect(mutate()).rejects.toMatchObject({ response: { code: 'EXPENSE_WINDOW_CLOSED' } });
+        expect(await readEvent(eventId)).toEqual(durable);
+      },
+    );
+
+    it('T50 simultaneous filing locks an empty expense list and preserves the first actor and timestamp', async () => {
+      const f = await registrationFixture();
+      const deputy = await createAdmin(f.club.id, 'SECOND_ADMIN');
+      await setEventEnd(f, -DAY_MS);
+      const eventId = f.event.id;
+      const filed = await Promise.all([f.admin.account.id, deputy.account.id].map(id => finances.fileExpenses(eventId, id)));
+      const durable = await readEvent(eventId);
+      expect([f.admin.account.id, deputy.account.id]).toContain(durable.expensesFiledByAccountId);
+      for (const response of filed) expect(response).toMatchObject({
+        expenses: '0.00', expensesFiledByAccountId: durable.expensesFiledByAccountId,
+        expenseWindow: { state: 'FILED', filedAt: durable.expensesFiledAt, canManageExpenses: false },
+      });
+      const path = `/events/${eventId}/expenses`;
+      const token = await auth(deputy.account.id);
+      await http().post(`${path}/file`).set('Authorization', token).send({ filedAt: '2025-01-01' }).expect(400);
+      const replay = await http().post(`${path}/file`).set('Authorization', token).send({}).expect(201);
+      expect(replay.body.expenseWindow.filedAt).toBe(durable.expensesFiledAt!.toISOString());
+      await http().post(path).set('Authorization', token).send({ label: 'Room', amount: '1.00' }).expect(409);
+      expect(await readEvent(eventId)).toEqual(durable);
+    });
+
+    it('T51 all finance and expense routes enforce auth and UUID parsing', async () => {
+      const f = await registrationFixture();
+      const token = await auth(f.admin.account.id);
+      const id = f.event.id;
+      const expenseId = randomUUID();
+      const routes = [
+        ['get', 'finances'], ['get', 'expenses'], ['post', 'expenses'],
+        ['patch', `expenses/${expenseId}`], ['delete', `expenses/${expenseId}`], ['post', 'expenses/file'],
+      ] as const;
+      for (const [method, suffix] of routes) {
+        await http()[method](`/events/${id}/${suffix}`).expect(401);
+        await http()[method](`/events/invalid/${suffix}`).set('Authorization', token).expect(400);
+      }
+      await http().patch(`/events/${id}/expenses/invalid`).set('Authorization', token).send({ amount: '1.00' }).expect(400);
+      await http().delete(`/events/${id}/expenses/invalid`).set('Authorization', token).expect(400);
+    });
+
+    it('T51 authorized readers have no mutation rights or access to private financial identities', async () => {
+      const f = await registrationFixture();
+      const partner = await collaborator(f);
+      const captured = await paidCash(f);
+      await setEventEnd(f, -DAY_MS);
+      const expense = await createExpense(f);
+      const path = `/events/${f.event.id}`;
+      const readers = [
+        [partner.admin.account.id, 'STUDENT', 'COLLABORATOR_ADMIN'],
+        [f.reviewer.account.id, 'SUPERVISOR', 'SUPERVISOR'],
+        [f.admin.deanship.id, 'DEANSHIP', 'DEANSHIP'],
+      ];
+      for (const [id, role, access] of readers) {
+        const token = await auth(id, role);
+        const summary = await http().get(`${path}/finances`).set('Authorization', token).expect(200);
+        expect(summary.body).toMatchObject({
+          access, informationalOnly: true, grossRevenue: '20.00', expenses: '2.35', expensesFiledByAccountId: null,
+          expenseWindow: { state: 'OPEN', canManageExpenses: false, canFileExpenses: false },
+        });
+        const list = await http().get(`${path}/expenses`).set('Authorization', token).expect(200);
+        expect(list.body).toMatchObject({ access, items: [{ id: expense.id, amount: '2.35' }] });
+        expect(list.body.items[0]).not.toHaveProperty('createdById');
+        expect(list.body.items[0]).not.toHaveProperty('updatedById');
+        const response = JSON.stringify([list.body, summary.body]);
+        expect(response).not.toMatch(/providerSecret|providerPaymentId|passwordHash|studentId/);
+        expect(response).not.toContain(captured.student.account.id);
+        expect(response).not.toContain(captured.payment.id);
+        await http().post(`${path}/expenses`).set('Authorization', token).send({ label: 'No', amount: '1.00' }).expect(403);
+        await http().patch(`${path}/expenses/${expense.id}`).set('Authorization', token).send({ amount: '1.00' }).expect(403);
+        await http().delete(`${path}/expenses/${expense.id}`).set('Authorization', token).expect(403);
+        await http().post(`${path}/expenses/file`).set('Authorization', token).send({}).expect(403);
+      }
+      expect(await prisma.eventExpense.count({ where: { eventId: f.event.id } })).toBe(1);
+      expect(await readEvent(f.event.id)).toMatchObject({ expensesFiledAt: null });
+    });
+
+    it('T51 denies ordinary students, unrelated staff, and former or ineffective administrators', async () => {
+      const f = await registrationFixture();
+      const partner = await collaborator(f);
+      const stranger = await createStudent();
+      const unrelatedClub = await createClub();
+      const unrelated = await createAdmin(unrelatedClub.id);
+      const supervisor = await createSupervisor([unrelatedClub.id]);
+      const revoked = await createAdmin(f.club.id, 'SECOND_ADMIN');
+      await prisma.clubAdminAssignment.update({ where: { id: revoked.assignment.id }, data: {
+        revokedAt: await clock(), revokedById: f.admin.deanship.id,
+      } });
+      await prisma.eventClub.updateMany({ where: { eventId: f.event.id, clubId: partner.club.id }, data: {
+        status: 'DECLINED', acceptedRevision: null,
+      } });
+      for (const id of [stranger.account.id, unrelated.account.id, supervisor.account.id, partner.admin.account.id, revoked.account.id]) {
+        await expect(finances.getFinances(f.event.id, id)).rejects.toBeInstanceOf(ForbiddenException);
+        await expect(finances.listExpenses(f.event.id, id)).rejects.toBeInstanceOf(ForbiddenException);
+      }
+      await prisma.account.update({ where: { id: f.admin.account.id }, data: { status: 'DISABLED' } });
+      await expect(finances.getFinances(f.event.id, f.admin.account.id)).rejects.toBeInstanceOf(ForbiddenException);
+      await http().get(`/events/${f.event.id}/finances`).set('Authorization', await auth(stranger.account.id)).expect(403);
+    });
+
+    it('T48 combines actual membership income, multiple primary events, and recorded expenses', async () => {
+      const f = await registrationFixture({ nonMemberFee: '20.71' });
+      const member = await createStudent();
+      const applications = app.get(MembershipApplicationsService);
+      const payments = app.get(PaymentsService);
+      const { application } = await applications.createOrdinaryApplication(member.account.id, f.club.id);
+      const { payment } = await payments.selectCashPayment(member.account.id, application.id);
+      await payments.confirmCashPayment(f.admin.account.id, f.club.id, payment.id);
+      await paidCash(f);
+
+      const otherDto = createDto(f.club.id);
+      otherDto.nonMemberFee = '14.13';
+      const other = await service.createDraft(f.admin.account.id, otherDto);
+      await service.submitEvent(other.id, f.admin.account.id, 1);
+      await f.approvals.decide(other.id, f.reviewer.account.id, f.decisionDto, 'APPROVED');
+      await f.approvals.decide(other.id, f.admin.deanship.id, f.decisionDto, 'APPROVED');
+      await paidCash({ ...f, event: other });
+      await setEventEnd(f, -DAY_MS);
+      const expense = await createExpense(f, '2.35');
+      const token = await auth(f.admin.account.id);
+      const ledger = async () => (await http().get(clubRoute(f.club.id)).set('Authorization', token).expect(200)).body;
+      const totals = { membershipIncome: '30.00', eventGrossRevenue: '34.84', completedEventRefunds: '0.00', outstandingEventRefunds: '0.00' };
+      expect(await ledger()).toMatchObject({
+        income: { membership: '30.00', cash: '30.00', online: '0.00', ordinary: '30.00', confirmedPayments: 1 },
+        history: [expect.objectContaining({ amount: '30.00' })],
+        balance: { ...totals, eventExpenses: '2.35', amount: '62.49', amountAfterEventLiabilities: '62.49' },
+      });
+      await finances.updateExpense(f.event.id, expense.id, f.admin.account.id, { amount: '3.57' });
+      expect((await ledger()).balance).toMatchObject({ ...totals, eventExpenses: '3.57', amount: '61.27' });
+      await finances.removeExpense(f.event.id, expense.id, f.admin.account.id);
+      expect((await ledger()).balance).toMatchObject({ ...totals, eventExpenses: '0.00', amount: '64.84' });
+    });
+
+    it('T48 allocates a cash capture to inclusive Hebron year start and its refund to the next reporting year', async () => {
+      const f = await registrationFixture({ nonMemberFee: '17.23' });
+      const cash = await paidCash(f);
+      const next = await paidCash(f);
+      const years = [2024, 2025];
+      const start = new Date('2023-12-31T22:00:00.000Z');
+      const nextStart = new Date('2024-12-31T22:00:00.000Z');
+      await prisma.payment.update({ where: { id: cash.payment.id }, data: { createdAt: start, confirmedAt: start } });
+      await prisma.payment.update({ where: { id: next.payment.id }, data: { createdAt: nextStart, confirmedAt: nextStart } });
+      await app.get(EventCancellationService).cancelDirectly(f.event.id, f.admin.deanship.id, 'Cancelled');
+      const refund = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: cash.payment.id } });
+      await app.get(EventRefundsService).confirmCashRefund(f.event.id, refund.id, f.admin.account.id);
+      await prisma.eventRefund.update({ where: { id: refund.id }, data: { requestedAt: nextStart, completedAt: nextStart } });
+      const token = await auth(f.admin.account.id);
+      const [first, second] = await Promise.all(years.map(year => http().get(clubRoute(f.club.id))
+        .query({ year }).set('Authorization', token).expect(200)));
+      const basis = {
+        realizedAmountsBasis: 'SELECTED_REPORTING_YEAR', outstandingLiabilitiesBasis: 'CURRENT_STATE',
+        isHistoricalYearEndSnapshot: false, liabilitiesCheckedAt: expect.any(String),
+        events: {
+          realizedAmountsBasis: 'SELECTED_REPORTING_YEAR', outstandingAmountsBasis: 'CURRENT_STATE',
+          outstandingAmountsCheckedAt: expect.any(String), pendingAmountBasis: 'OUTSTANDING_REGISTRATION_QUOTES',
+          pendingAmountIsImmediatelyCollectible: false,
+        },
+      };
+      expect(first.body).toMatchObject({
+        ...basis, reportingYear: 2024,
+        reportingPeriod: { year: 2024, timezone: 'Asia/Hebron', startsAt: start.toISOString(), endsAt: nextStart.toISOString() },
+        balance: { eventGrossRevenue: '17.23', completedEventRefunds: '0.00', amount: '17.23', outstandingEventRefunds: '17.23',
+          amountAfterEventLiabilities: '0.00',
+          amountAfterEventLiabilitiesBasis: 'REPORTING_YEAR_BALANCE_MINUS_CURRENT_EVENT_LIABILITIES' },
+      });
+      expect(second.body).toMatchObject({
+        ...basis, reportingYear: 2025,
+        reportingPeriod: { year: 2025, startsAt: nextStart.toISOString() },
+        balance: { eventGrossRevenue: '17.23', completedEventRefunds: '17.23', amount: '0.00', outstandingEventRefunds: '17.23',
+          amountAfterEventLiabilities: '-17.23',
+          amountAfterEventLiabilitiesBasis: 'REPORTING_YEAR_BALANCE_MINUS_CURRENT_EVENT_LIABILITIES' },
+      });
+    });
+
+    it('T48 uses recorded expense time rather than event year or last-update time', async () => {
+      const f = await registrationFixture();
+      const boundary = new Date('2024-12-31T22:00:00.000Z');
+      const end = new Date(boundary.getTime() - DAY_MS);
+      await prisma.event.update({ where: { id: f.event.id }, data: {
+        startsAt: new Date(end.getTime() - DAY_MS), endsAt: end, registrationDeadlineAt: new Date(end.getTime() - 2 * DAY_MS),
+      } });
+      const time = jest.spyOn(eventClock, 'getEventTransactionTime');
+      try {
+        time.mockResolvedValue(new Date(boundary.getTime() - 1));
+        const before = await createExpense(f, '3.41');
+        time.mockResolvedValue(boundary);
+        await createExpense(f, '2.59');
+        await finances.updateExpense(f.event.id, before.id, f.admin.account.id, { amount: '3.42' });
+      } finally {
+        time.mockRestore();
+      }
+      const token = await auth(f.admin.account.id);
+      const ledger = async (year: number) => (await http().get(clubRoute(f.club.id)).query({ year }).set('Authorization', token).expect(200)).body.balance;
+      expect(await ledger(2024)).toMatchObject({ eventExpenses: '3.42', amount: '-3.42' });
+      expect(await ledger(2025)).toMatchObject({ eventExpenses: '2.59', amount: '-2.59' });
+    });
+
+    it('T48 attributes a verified online capture to provider occurrence when processing crosses the year boundary', async () => {
+      const f = await registrationFixture({ nonMemberFee: '13.29' });
+      const boundary = new Date('2024-12-31T22:00:00.000Z');
+      const initiated = new Date(boundary.getTime() - 200);
+      const occurredAt = new Date(boundary.getTime() - 1);
+      const time = jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(initiated);
+      try {
+        const attendee = await startOnline(f);
+        const signed = await createEventProviderCallback(attendee.provider, attendee.payment.attemptId, 'SUCCEEDED', { occurredAt });
+        time.mockResolvedValue(boundary);
+        await attendee.callbacks.processSignedEvent(signed);
+        expect(await prisma.payment.findUnique({ where: { id: attendee.payment.paymentId } })).toMatchObject({
+          confirmedAt: boundary, status: 'CONFIRMED',
+        });
+      } finally {
+        time.mockRestore();
+      }
+      const token = await auth(f.admin.account.id);
+      const ledger = async (year: number) => (await http().get(clubRoute(f.club.id)).query({ year }).set('Authorization', token).expect(200)).body.balance;
+      const prior = await ledger(2024);
+      const current = await ledger(2025);
+      expect({ prior: prior.eventGrossRevenue, current: current.eventGrossRevenue }).toEqual({ prior: '13.29', current: '0.00' });
+
+      const payment = await prisma.payment.findFirstOrThrow({ where: { eventRegistration: { eventId: f.event.id } } });
+      const registrationBefore = await prisma.eventRegistration.findUniqueOrThrow({ where: { id: payment.eventRegistrationId! } });
+      expect(registrationBefore.confirmedAt).toEqual(boundary);
+      await app.get(EventCancellationService).cancelDirectly(f.event.id, f.admin.deanship.id, 'Cancelled');
+      const refund = await prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: payment.id } });
+      await app.get(EventOnlineRefundsService).initiateOrRetryRefund(f.event.id, refund.id, f.admin.account.id);
+      const active = await prisma.eventRefund.findUniqueOrThrow({ where: { id: refund.id } });
+      const signed = app.get(SimulatedPaymentProvider).createSignedRefundEvent({
+        operationId: active.currentOperationId!, providerRefundRef: active.providerRefundRef!, outcome: 'SUCCEEDED',
+        amount: active.amount.toFixed(2), currency: active.currency, occurredAt: await clock(),
+      });
+      await app.get(EventRefundProviderEventsService).processSignedEvent(signed);
+      const settled = await prisma.eventRefund.findUniqueOrThrow({ where: { id: refund.id } });
+      expect(settled.status).toBe('COMPLETED');
+      const settlementYear = Number(new Intl.DateTimeFormat('en', { timeZone: 'Asia/Hebron', year: 'numeric' }).format(settled.completedAt!));
+      expect(settlementYear).toBeGreaterThan(2024);
+      expect(await ledger(2024)).toMatchObject({ eventGrossRevenue: '13.29', completedEventRefunds: '0.00', outstandingEventRefunds: '0.00' });
+      expect(await ledger(settlementYear)).toMatchObject({ eventGrossRevenue: '0.00', completedEventRefunds: '13.29', outstandingEventRefunds: '0.00' });
+      expect(await prisma.payment.findUnique({ where: { id: payment.id } })).toMatchObject({
+        confirmedAt: boundary, status: 'REFUNDED',
+      });
+      expect(await prisma.eventRegistration.findUnique({ where: { id: registrationBefore.id } })).toMatchObject({
+        registeredAt: registrationBefore.registeredAt, confirmedAt: registrationBefore.confirmedAt,
+      });
+    });
+
+    it('T49 reports an expired voluntary cash refund separately and preserves its capture', async () => {
+      const f = await registrationFixture({ nonMemberFee: '16.19' });
+      const cash = await paidCash(f);
+      const withdrawals = app.get(EventWithdrawalsService);
+      const withdrawal = await withdrawals.requestWithdrawal(cash.registration.id, cash.student.account.id);
+      await withdrawals.decideWithdrawal(f.event.id, withdrawal.id, f.admin.account.id, 'APPROVE');
+      const deadline = new Date((await clock()).getTime() - 1_000);
+      await moveEventPaymentDeadline(f.event.id, deadline);
+      expect(await app.get(EventWithdrawalExpirationService).expireEventWithdrawals(f.event.id)).toBe(1);
+      expect(await read(f)).toMatchObject({
+        grossRevenue: '16.19', expiredRefundAmount: '16.19', completedRefunds: '0.00', refundDue: '0.00',
+        netRevenue: '16.19', netRevenueAfterLiabilities: '16.19',
+      });
+    });
+
+    it('T49 retains actual cash history and liability across attendee-to-organizer conversion', async () => {
+      const f = await registrationFixture({ nonMemberFee: '19.83' });
+      const cash = await paidCash(f);
+      await addActiveMembership(f.club.id, cash.student.student.id);
+      const now = await clock();
+      await prisma.boardAppointment.create({ data: {
+        clubId: f.club.id, studentId: cash.student.student.id, position: 'Board Member',
+        startDate: new Date(now.getTime() - DAY_MS), endDate: new Date(now.getTime() + 60 * DAY_MS),
+      } });
+      await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
+      expect(await prisma.eventRegistration.findUnique({ where: { id: cash.registration.id } })).toMatchObject({
+        generation: 2, participationType: 'ORGANIZER',
+      });
+      expect(await read(f)).toMatchObject({
+        grossRevenue: '19.83', refundDue: '19.83', netRevenueAfterLiabilities: '0.00', pendingAmount: '0.00',
+      });
+    });
+
+    it('T49 pending amount is quoted while full and excludes expired or permanently invalidated attempts past the cutoff', async () => {
+      const f = await registrationFixture({ capacity: 1, nonMemberFee: '24.71' });
+      const inFlight = await startOnline(f);
+      const unpaid = await createPendingCashAttendee(f.event.id);
+      await paidCash(f);
+      expect(await read(f)).toMatchObject({
+        grossRevenue: '24.71', pendingAmount: '49.42',
+        pendingAmountBasis: 'OUTSTANDING_REGISTRATION_QUOTES', pendingAmountIsImmediatelyCollectible: false,
+      });
+      const club = await http().get(clubRoute(f.club.id)).set('Authorization', await auth(f.admin.account.id)).expect(200);
+      expect(club.body.balance).toMatchObject({ eventGrossRevenue: '24.71', amount: '24.71' });
+      expect(await prisma.paymentAttempt.findUnique({ where: { id: inFlight.payment.attemptId } }))
+        .toMatchObject({ eventInvalidationReason: 'CAPACITY_FILLED' });
+      await moveEventPaymentDeadline(f.event.id, new Date((await clock()).getTime() - 1_000));
+      expect(await read(f)).toMatchObject({ grossRevenue: '24.71', pendingAmount: '0.00' });
+      expect(await app.get(EventPaymentExpirationService).expireRegistration(unpaid.registration.id)).toBe(true);
+      expect(await read(f)).toMatchObject({ grossRevenue: '24.71', pendingAmount: '0.00' });
+    });
+
+    it('T49 a frozen quote survives submission, then processing is counted only until the persisted revised grace', async () => {
+      const f = await registrationFixture({ nonMemberFee: '23.67' });
+      const attendee = await startOnline(f);
+      const current = await readEvent(f.event.id);
+      const deadline = new Date(current.registrationDeadlineAt!.getTime() - DAY_MS);
+      const revisions = app.get(EventRevisionsService);
+      const revision = await revisions.createDraft(f.event.id, f.admin.account.id, {
+        baseRevision: current.revision, startsAt: current.startsAt!.toISOString(),
+        endsAt: current.endsAt?.toISOString() ?? null, registrationDeadlineAt: deadline.toISOString(),
+        deliveryMode: current.deliveryMode!, location: 'Revised room', capacity: current.capacity,
+        issuesCertificate: current.issuesCertificate, collaboratingClubIds: [],
+      });
+      await revisions.submitRevision(f.event.id, revision.id, f.admin.account.id);
+      expect(await read(f)).toMatchObject({ grossRevenue: '0.00', pendingAmount: '23.67' });
+      await revisions.decideRevision(f.event.id, revision.id, f.reviewer.account.id, 'APPROVE');
+      await revisions.decideRevision(f.event.id, revision.id, f.admin.deanship.id, 'APPROVE');
+
+      const attempt = await prisma.paymentAttempt.findUniqueOrThrow({ where: { id: attendee.payment.attemptId } });
+      expect(attempt.eventEffectiveDeadlineAt).toEqual(deadline);
+      const grace = attempt.eventEffectiveGraceEndsAt!.getTime();
+      const time = jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(new Date(grace - 1));
+      try {
+        expect(await read(f)).toMatchObject({ grossRevenue: '0.00', pendingAmount: '23.67' });
+        time.mockResolvedValue(new Date(grace));
+        expect(await read(f)).toMatchObject({ grossRevenue: '0.00', pendingAmount: '0.00' });
+        expect(await app.get(EventPaymentExpirationService).expireRegistration(attendee.registration.id)).toBe(true);
+        expect(await prisma.eventRegistration.findUnique({ where: { id: attendee.registration.id } }))
+          .toMatchObject({ status: 'EXPIRED' });
+        expect(await read(f)).toMatchObject({ grossRevenue: '0.00', pendingAmount: '0.00' });
+      } finally {
+        time.mockRestore();
+      }
+    });
+
+    it('T51 candidate-only collaborators cannot read event finances before publication', async () => {
+      const f = await registrationFixture();
+      const club = await createClub();
+      const admin = await createAdmin(club.id);
+      await prisma.club.update({ where: { id: club.id }, data: { supervisorId: f.reviewer.supervisor.id } });
+      const current = await readEvent(f.event.id);
+      const revisions = app.get(EventRevisionsService);
+      const candidate = await revisions.createDraft(f.event.id, f.admin.account.id, {
+        baseRevision: current.revision, startsAt: current.startsAt!.toISOString(),
+        endsAt: current.endsAt?.toISOString() ?? null, registrationDeadlineAt: current.registrationDeadlineAt!.toISOString(),
+        deliveryMode: current.deliveryMode!, location: 'Candidate-only room', capacity: current.capacity,
+        issuesCertificate: current.issuesCertificate, collaboratingClubIds: [club.id],
+      });
+      await revisions.submitRevision(f.event.id, candidate.id, f.admin.account.id);
+      await revisions.decideCollaboration(f.event.id, candidate.id, club.id, admin.account.id, 'ACCEPT');
+      expect(await prisma.eventRevision.findUnique({ where: { id: candidate.id } })).toMatchObject({ state: 'PENDING_APPROVAL' });
+      const token = await auth(admin.account.id);
+      await http().get(`/events/${f.event.id}/finances`).set('Authorization', token).expect(403);
+      await http().get(`/events/${f.event.id}/expenses`).set('Authorization', token).expect(403);
+    });
+
+    it.each(['cash', 'online'] as const)(
+      'T51 confirmed %s refunds settle after expense filing and cutoff without altering expenses',
+      async method => {
+        const f = await registrationFixture({ nonMemberFee: '21.37' });
+        let attendee;
+        let paymentId: string;
+        if (method === 'cash') {
+          const paid = await paidCash(f);
+          attendee = paid.student;
+          paymentId = paid.payment.id;
+        } else {
+          const pending = await startOnline(f);
+          await pending.callbacks.processSignedEvent(await pending.sign('SUCCEEDED'));
+          attendee = pending.student;
+          paymentId = pending.payment.paymentId;
+        }
+        await addActiveMembership(f.club.id, attendee.student.id);
+        const now = await clock();
+        await prisma.boardAppointment.create({ data: {
+          clubId: f.club.id, studentId: attendee.student.id, position: 'Board Member',
+          startDate: new Date(now.getTime() - DAY_MS), endDate: new Date(now.getTime() + 60 * DAY_MS),
+        } });
+        await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
+        const readRefund = () => prisma.eventRefund.findUniqueOrThrow({ where: { paymentId } });
+        let refund = await readRefund();
+        expect(refund).toMatchObject({ reason: 'ORGANIZER_CONVERSION', status: 'REQUIRED' });
+
+        const end = await setEventEnd(f, -DAY_MS);
+        await createExpense(f, '2.13');
+        await finances.fileExpenses(f.event.id, f.admin.account.id);
+        const filed = await readEvent(f.event.id);
+        const evidence = await prisma.eventExpense.findMany({ where: { eventId: f.event.id } });
+        expect(await read(f)).toMatchObject({ expenses: '2.13', refundDue: '21.37', expenseWindow: { state: 'FILED' } });
+
+        let settle: () => Promise<void> = async () => { await app.get(EventRefundsService).confirmCashRefund(f.event.id, refund.id, f.admin.account.id); };
+        if (method === 'online') {
+          const service = app.get(EventOnlineRefundsService);
+          await service.initiateOrRetryRefund(f.event.id, refund.id, f.admin.account.id);
+          refund = await readRefund();
+          expect(await read(f)).toMatchObject({ refundDue: '21.37', completedRefunds: '0.00' });
+          const provider = app.get(SimulatedPaymentProvider);
+          const callbacks = app.get(EventRefundProviderEventsService);
+          const sign = async (outcome: 'FAILED' | 'SUCCEEDED') => provider.createSignedRefundEvent({
+            operationId: refund.currentOperationId!, providerRefundRef: refund.providerRefundRef!,
+            outcome, amount: refund.amount.toFixed(2), currency: refund.currency, occurredAt: await clock(),
+          });
+          await callbacks.processSignedEvent(await sign('FAILED'));
+          expect(await readRefund()).toMatchObject({ status: 'FAILED' });
+          expect(await read(f)).toMatchObject({ refundDue: '21.37', completedRefunds: '0.00' });
+          await service.initiateOrRetryRefund(f.event.id, refund.id, f.admin.account.id);
+          refund = await readRefund();
+          const success = await sign('SUCCEEDED');
+          settle = async () => { await callbacks.processSignedEvent(success); };
+        }
+        const time = jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(new Date(end.getTime() + 8 * DAY_MS));
+        try {
+          await settle();
+          expect(await readRefund()).toMatchObject({ status: 'COMPLETED' });
+          expect(await read(f)).toMatchObject({
+            grossRevenue: '21.37', completedRefunds: '21.37', refundDue: '0.00', expenses: '2.13',
+            netRevenue: '0.00', netContribution: '-2.13', expenseWindow: { state: 'FILED', canManageExpenses: false },
+          });
+        } finally {
+          time.mockRestore();
+        }
+        expect(await readEvent(f.event.id)).toEqual(filed);
+        expect(await prisma.eventExpense.findMany({ where: { eventId: f.event.id } })).toEqual(evidence);
+      },
+    );
+
+    it('T48 uses confirmation time when a historical confirmed online payment lacks provider occurrence', async () => {
+      const f = await registrationFixture({ nonMemberFee: '18.61' });
+      const boundary = new Date('2024-12-31T22:00:00.000Z');
+      const time = jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(new Date(boundary.getTime() - 200));
+      try {
+        const attendee = await startOnline(f);
+        const occurredAt = new Date(boundary.getTime() - 1);
+        const signed = await createEventProviderCallback(attendee.provider, attendee.payment.attemptId, 'SUCCEEDED', { occurredAt });
+        time.mockResolvedValue(boundary);
+        await attendee.callbacks.processSignedEvent(signed);
+        // Model legacy evidence missing on an otherwise legitimately captured payment.
+        await prisma.paymentAttempt.update({ where: { id: attendee.payment.attemptId }, data: { providerEventAt: null } });
+      } finally {
+        time.mockRestore();
+      }
+      const token = await auth(f.admin.account.id);
+      const ledger = async (year: number) => (await http().get(clubRoute(f.club.id)).query({ year }).set('Authorization', token).expect(200)).body.balance;
+      expect(await ledger(2024)).toMatchObject({ eventGrossRevenue: '0.00' });
+      expect(await ledger(2025)).toMatchObject({ eventGrossRevenue: '18.61' });
+    });
+
+    it.each(['wrong generation', 'wrong amount', 'initiation at effective cutoff'] as const)(
+      'T49 indexed pending lookup excludes %s and does not share entitlement with another registration',
+      async evidence => {
+        const f = await registrationFixture({ nonMemberFee: '12.47' });
+        const attendee = await startOnline(f);
+        const other = await createStudent();
+        await registrationService().register(f.event.id, other.account.id);
+        const attempt = await prisma.paymentAttempt.findUniqueOrThrow({ where: { id: attendee.payment.attemptId } });
+        const cutoff = new Date(attempt.initiatedAt.getTime() + 5 * 60_000);
+        await moveEventPaymentDeadline(f.event.id, cutoff);
+        const time = jest.spyOn(eventClock, 'getEventTransactionTime').mockResolvedValue(new Date(cutoff.getTime() + 1));
+        try {
+          expect(await read(f)).toMatchObject({ grossRevenue: '0.00', pendingAmount: '12.47' });
+          if (evidence === 'wrong generation') {
+            await prisma.eventRegistration.update({
+              where: { id: attendee.registration.id }, data: { generation: { increment: 1 } },
+            });
+          } else if (evidence === 'wrong amount') {
+            await prisma.payment.update({ where: { id: attendee.payment.paymentId }, data: { amount: '12.46' } });
+          } else {
+            await prisma.paymentAttempt.update({ where: { id: attempt.id }, data: {
+              eventEffectiveDeadlineAt: attempt.initiatedAt,
+              eventEffectiveGraceEndsAt: new Date(attempt.initiatedAt.getTime() + 30 * 60_000),
+            } });
+          }
+          expect(await read(f)).toMatchObject({ grossRevenue: '0.00', pendingAmount: '0.00' });
+        } finally {
+          time.mockRestore();
+        }
+      },
+    );
+
+  });
 
   describe('Sprint 9F consolidated - material revisions and exceptional refunds', () => {
     let app: INestApplication;

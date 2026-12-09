@@ -1289,9 +1289,9 @@ describe('Sprint 7 - Simulated online payment timeout', () => {
     expect(result.history).toEqual([]);
 
     expect(result.future).toEqual({
-      eventIncome: null,
-      expenses: null,
-      budgetRemaining: null,
+      eventIncome: '0.00',
+      expenses: '0.00',
+      budgetRemaining: '0.00',
     });
   });
 

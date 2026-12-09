@@ -42,6 +42,10 @@ import { EventCancellationController } from './event-cancellation.controller';
 import { EventRevisionsService } from './event-revisions.service';
 import { EventRevisionsController } from './event-revisions.controller';
 
+import { EventFinanceAccessService } from './event-finance-access.service';
+import { EventFinancesService } from './event-finances.service';
+import { EventFinancesController } from './event-finances.controller';
+
 @Module({
   imports: [
     AuthModule,
@@ -64,6 +68,7 @@ import { EventRevisionsController } from './event-revisions.controller';
     EventWithdrawalsController,
     EventCancellationController,
     EventRevisionsController,
+    EventFinancesController,
   ],
 
   providers: [
@@ -79,6 +84,8 @@ import { EventRevisionsController } from './event-revisions.controller';
     EventCancellationService,
     EventCancellationSettlementService,
     EventRevisionsService,
+    EventFinanceAccessService,
+    EventFinancesService,
   ],
 })
 export class EventsModule {}

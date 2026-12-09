@@ -35,6 +35,10 @@ describe('ClubsService - Sprint 3.2', () => {
       updateMany: jest.fn(),
     },
 
+    eventRevision: {
+      findFirst: jest.fn(),
+    },
+
     $queryRaw: jest.fn(),
 
     $transaction: jest.fn(),
@@ -435,6 +439,27 @@ describe('Sprint 3.3 - Archive clubs', () => {
   const clubId = 'club-1';
 
   it('archives an active club', async () => {
+  const queryRaw = prismaMock.$queryRaw.getMockImplementation();
+  if (!queryRaw) throw new Error('Missing raw SQL fixture');
+
+  prismaMock.$queryRaw.mockImplementation(async (...args: unknown[]) => {
+    const [strings] = args as [TemplateStringsArray, ...unknown[]];
+    const sql = strings.join(' ').replace(/\s+/g, ' ').trim();
+    if (
+      sql.startsWith('SELECT DISTINCT e."id", e."title" FROM "Event" e') &&
+      sql.includes('e."status" = \'PUBLISHED\'') &&
+      sql.includes('e."startsAt" >') &&
+      sql.includes('FROM "EventClub" ec') &&
+      sql.includes('ec."acceptedRevision" = e."revision"') &&
+      sql.endsWith('ORDER BY e."id" LIMIT 20')
+    ) {
+      return [];
+    }
+
+    return queryRaw(...args);
+  });
+  prismaMock.eventRevision.findFirst.mockResolvedValueOnce(null as never);
+
   prismaMock.club.updateMany.mockResolvedValue({
     count: 1,
   } as never);
@@ -469,6 +494,24 @@ describe('Sprint 3.3 - Archive clubs', () => {
   });
 
   expect(result.status).toBe('ARCHIVED');
+
+  expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
+    expect.arrayContaining([
+      expect.stringContaining('FROM "Event" e'),
+      expect.stringContaining('FROM "EventClub" ec'),
+    ]),
+    expect.any(Date),
+    clubId,
+    clubId,
+  );
+  expect(prismaMock.eventRevision.findFirst).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: expect.objectContaining({
+        state: { in: ['AWAITING_COLLABORATORS', 'PENDING_APPROVAL'] },
+        collaborators: { some: { clubId } },
+      }),
+    }),
+  );
 
   expect(
     prismaMock.membershipApplication.findMany,

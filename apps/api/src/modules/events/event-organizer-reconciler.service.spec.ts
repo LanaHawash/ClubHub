@@ -73,6 +73,61 @@ describe('EventOrganizerReconcilerService', () => {
     );
   }
 
+
+  it('keeps automatic reconciliation off in test mode and allows an explicit scan', async () => {
+    const f = setup();
+    const env = jest.replaceProperty(process, 'env', { ...process.env, NODE_ENV: 'test' });
+    jest.useFakeTimers();
+
+    try {
+      const [event] = makeEvents(1);
+      f.queryRaw.mockResolvedValueOnce([event]);
+
+      f.service.onModuleInit();
+
+      expect(f.queryRaw).not.toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(0);
+
+      await f.service.reconcile();
+
+      expect(f.queryRaw).toHaveBeenCalledTimes(1);
+      expect(f.reconcileEvent).toHaveBeenCalledWith(event.id);
+    } finally {
+      await f.service.onModuleDestroy();
+      jest.useRealTimers();
+      env.restore();
+    }
+  });
+
+  it.each(['development', 'production'])('starts automatic reconciliation in %s and clears its interval on shutdown', async mode => {
+    const f = setup();
+    const env = jest.replaceProperty(process, 'env', { ...process.env, NODE_ENV: mode });
+    jest.useFakeTimers();
+
+    try {
+      f.queryRaw.mockResolvedValue([]);
+
+      f.service.onModuleInit();
+
+      expect(f.queryRaw).toHaveBeenCalledTimes(1);
+      expect(jest.getTimerCount()).toBe(1);
+
+      await jest.advanceTimersByTimeAsync(5_000);
+
+      expect(f.queryRaw).toHaveBeenCalledTimes(2);
+
+      await f.service.onModuleDestroy();
+      await jest.advanceTimersByTimeAsync(5_000);
+
+      expect(f.queryRaw).toHaveBeenCalledTimes(2);
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      await f.service.onModuleDestroy();
+      jest.useRealTimers();
+      env.restore();
+    }
+  });
+
   it('processes events from a bounded batch', async () => {
     const f = setup();
 

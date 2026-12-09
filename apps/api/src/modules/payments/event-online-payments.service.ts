@@ -117,6 +117,7 @@ export class EventOnlinePaymentsService {
       attemptId: attempt.id,
 
       graceEndsAt:
+        attempt.eventEffectiveGraceEndsAt ??
         attempt.processingGraceEndsAt,
 
       payment: {
@@ -137,6 +138,14 @@ export class EventOnlinePaymentsService {
 
         processingGraceEndsAt:
           attempt.processingGraceEndsAt,
+
+          eventEffectiveDeadlineAt:
+        attempt.eventEffectiveDeadlineAt ??
+        attempt.nominalDeadlineAt,
+
+      eventEffectiveGraceEndsAt:
+        attempt.eventEffectiveGraceEndsAt ??
+        attempt.processingGraceEndsAt,
 
         invalidatedAt:
           attempt.eventInvalidatedAt,
@@ -283,6 +292,45 @@ export class EventOnlinePaymentsService {
               unresolved.payment,
             );
 
+            const effectiveDeadline = new Date(
+  Math.min(
+    unresolved.nominalDeadlineAt.getTime(),
+
+    unresolved.eventEffectiveDeadlineAt
+      ?.getTime() ??
+      unresolved.nominalDeadlineAt.getTime(),
+
+    registration.paymentDeadlineAt
+      ?.getTime() ??
+      Number.POSITIVE_INFINITY,
+
+    event.registrationDeadlineAt
+      ?.getTime() ??
+      Number.POSITIVE_INFINITY,
+
+    event.startsAt
+      ?.getTime() ??
+      Number.POSITIVE_INFINITY,
+  ),
+);
+
+const effectiveGrace = new Date(
+  Math.min(
+    unresolved.processingGraceEndsAt.getTime(),
+
+    unresolved.eventEffectiveGraceEndsAt
+      ?.getTime() ??
+      unresolved.processingGraceEndsAt.getTime(),
+
+    effectiveDeadline.getTime() +
+      30 * 60 * 1000,
+
+    event.startsAt
+      ?.getTime() ??
+      Number.POSITIVE_INFINITY,
+  ),
+);
+
             if (
               unresolved.eventInvalidatedAt ||
               unresolved.status ===
@@ -293,12 +341,22 @@ export class EventOnlinePaymentsService {
               event.cancelledAt ||
               event.legacyHistorical ||
               capacity.isFull ||
-              !event.startsAt ||
-              !isWithinEventPaymentGrace(
-                now,
-                unresolved.processingGraceEndsAt,
-                event.startsAt,
-              )
+             !event.startsAt ||
+
+!event.registrationDeadlineAt ||
+
+          !registration.paymentDeadlineAt ||
+
+          unresolved.initiatedAt >=
+            effectiveDeadline ||
+
+          !isWithinEventPaymentGrace(
+            now,
+
+            effectiveGrace,
+
+            event.startsAt,
+          )
             ) {
               eventPaymentConflict(
                 'PAYMENT_ALREADY_PROCESSING',

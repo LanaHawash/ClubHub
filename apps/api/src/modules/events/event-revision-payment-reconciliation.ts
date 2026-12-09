@@ -1,0 +1,294 @@
+import {
+  Prisma,
+} from '../../generated/prisma/client';
+
+import {
+  getEventCapacity,
+} from '../../shared/events/event-capacity';
+
+import {
+  eventPaymentConflict,
+} from '../../shared/events/event-payment-rules';
+
+/**
+ * Executes under the event and participating club locks
+ * during atomic material revision publication.
+ */
+export async function reconcileRevisionPaymentTerms(
+  tx: Prisma.TransactionClient,
+
+  eventId: string,
+
+  now: Date,
+): Promise<void> {
+  const event =
+    await tx.event.findUniqueOrThrow({
+      where: {
+        id: eventId,
+      },
+    });
+
+  if (
+    event.status !== 'PUBLISHED' ||
+    event.cancelledAt ||
+    event.legacyHistorical ||
+    !event.startsAt
+  ) {
+    return eventPaymentConflict(
+      'EVENT_REVISION_NOT_ALLOWED',
+      'Payment reconciliation requires a valid published event.',
+    );
+  }
+
+  if (!event.registrationOpen) {
+    return;
+  }
+
+  if (!event.registrationDeadlineAt) {
+    return eventPaymentConflict(
+      'EVENT_REVISION_NOT_ALLOWED',
+      'The revised registration deadline is missing.',
+    );
+  }
+
+  const revisedCutoff = new Date(
+    Math.min(
+      event.startsAt.getTime(),
+
+      event.registrationDeadlineAt.getTime(),
+    ),
+  );
+
+  /*
+   * Existing registration deadlines may only
+   * become earlier.
+   */
+  await tx.eventRegistration.updateMany({
+    where: {
+      eventId,
+
+      participationType: 'ATTENDEE',
+
+      status: {
+        in: [
+          'PENDING_PAYMENT',
+          'CONFIRMED',
+        ],
+      },
+
+      paymentDeadlineAt: {
+        gt: revisedCutoff,
+      },
+    },
+
+    data: {
+      paymentDeadlineAt: revisedCutoff,
+    },
+  });
+
+  const attempts =
+    await tx.paymentAttempt.findMany({
+      where: {
+        payment: {
+          eventRegistration: {
+            eventId,
+          },
+
+          status: 'PROCESSING',
+        },
+
+        eventInvalidatedAt: null,
+
+        status: {
+          in: [
+            'INITIATED',
+            'PROCESSING',
+            'UNKNOWN',
+          ],
+        },
+      },
+
+      select: {
+        id: true,
+
+        initiatedAt: true,
+
+        nominalDeadlineAt: true,
+
+        processingGraceEndsAt: true,
+
+        eventEffectiveDeadlineAt: true,
+
+        eventEffectiveGraceEndsAt: true,
+
+        payment: {
+          select: {
+            eventRegistrationGeneration: true,
+
+            eventRegistration: {
+              select: {
+                generation: true,
+
+                participationType: true,
+
+                status: true,
+
+                paymentDeadlineAt: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+  for (const attempt of attempts) {
+    const registration =
+      attempt.payment.eventRegistration;
+
+    if (
+      !registration ||
+
+      registration.generation !==
+        attempt.payment.eventRegistrationGeneration ||
+
+      registration.participationType !== 'ATTENDEE' ||
+
+      registration.status !== 'PENDING_PAYMENT' ||
+
+      !registration.paymentDeadlineAt
+    ) {
+      continue;
+    }
+
+    /*
+     * Include previously shortened effective
+     * deadlines so later revisions cannot restore
+     * time that was already removed.
+     */
+    const effectiveDeadline = new Date(
+      Math.min(
+        attempt.nominalDeadlineAt.getTime(),
+
+        attempt.eventEffectiveDeadlineAt
+          ?.getTime() ??
+          attempt.nominalDeadlineAt.getTime(),
+
+        registration.paymentDeadlineAt.getTime(),
+
+        revisedCutoff.getTime(),
+      ),
+    );
+
+    const effectiveGrace = new Date(
+      Math.min(
+        attempt.processingGraceEndsAt.getTime(),
+
+        attempt.eventEffectiveGraceEndsAt
+          ?.getTime() ??
+          attempt.processingGraceEndsAt.getTime(),
+
+        effectiveDeadline.getTime() +
+          30 * 60 * 1000,
+
+        event.startsAt.getTime(),
+      ),
+    );
+
+    /*
+     * The original nominal deadline, initiation
+     * timestamp and grace remain immutable.
+     */
+    await tx.paymentAttempt.update({
+      where: {
+        id: attempt.id,
+      },
+
+      data: {
+        eventEffectiveDeadlineAt:
+          effectiveDeadline,
+
+        eventEffectiveGraceEndsAt:
+          effectiveGrace,
+      },
+    });
+  }
+
+  /*
+   * Expire cash selections that are no longer
+   * collectible under the revised cutoff.
+   */
+  await tx.payment.updateMany({
+    where: {
+      method: 'IN_PERSON',
+
+      status: 'AWAITING_CASH',
+
+      eventRegistration: {
+        eventId,
+
+        participationType: 'ATTENDEE',
+
+        status: 'PENDING_PAYMENT',
+
+        paymentDeadlineAt: {
+          lte: now,
+        },
+      },
+    },
+
+    data: {
+      status: 'EXPIRED',
+    },
+  });
+
+  const capacity =
+    await getEventCapacity(
+      tx,
+
+      eventId,
+
+      event.capacity,
+    );
+
+  if (
+    event.capacity !== null &&
+
+    capacity.confirmedAttendeeCount >
+      event.capacity
+  ) {
+    return eventPaymentConflict(
+      'CAPACITY_BELOW_CONFIRMED',
+
+      'The revised capacity is below confirmed attendee participation.',
+    );
+  }
+
+  if (capacity.isFull) {
+    await tx.paymentAttempt.updateMany({
+      where: {
+        payment: {
+          eventRegistration: {
+            eventId,
+          },
+        },
+
+        eventInvalidatedAt: null,
+
+        status: {
+          in: [
+            'INITIATED',
+            'PROCESSING',
+            'UNKNOWN',
+          ],
+        },
+      },
+
+      data: {
+        eventInvalidatedAt: now,
+
+        eventInvalidationReason:
+          'CAPACITY_FILLED',
+      },
+    });
+  }
+}

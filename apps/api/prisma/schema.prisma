@@ -869,6 +869,7 @@ model EventRevisionCollaborator {
   acceptedBy Account? @relation("EventRevisionCollaboratorAcceptedBy", fields: [acceptedById], references: [id], onDelete: Restrict)
 
   decidedAt DateTime? @db.Timestamptz(6)
+  decisionNote String? @db.Text
 
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
@@ -910,6 +911,9 @@ model EventCancellationRequest {
   deanshipDecisionBy Account? @relation("EventCancellationDeanshipDecisionBy", fields: [deanshipDecisionById], references: [id], onDelete: Restrict)
 
   decisionNote String? @db.Text
+
+  organizerDecisionNote String? @db.Text
+  deanshipDecisionNote  String? @db.Text
 
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
@@ -1339,6 +1343,9 @@ model PaymentAttempt {
 
   nominalDeadlineAt     DateTime @db.Timestamptz(6)
   processingGraceEndsAt DateTime @db.Timestamptz(6)
+
+  eventEffectiveDeadlineAt  DateTime? @db.Timestamptz(6)
+  eventEffectiveGraceEndsAt DateTime? @db.Timestamptz(6)
 
   eventInvalidatedAt      DateTime?                       @db.Timestamptz(6)
   eventInvalidationReason EventPaymentInvalidationReason?

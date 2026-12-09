@@ -142,12 +142,43 @@ export class EventOnlineRefundsService {
 }
 
 
-  async initiateOrRetryRefund(
-    eventId: string,
-    refundId: string,
-    administratorAccountId: string,
-  ) {
-    this.assertSimulationAvailable();
+ async initiateOrRetryRefund(
+  eventId: string,
+
+  refundId: string,
+
+  administratorAccountId: string,
+) {
+  return this.executeRefund(
+    eventId,
+
+    refundId,
+
+    {
+      kind: 'ADMINISTRATOR',
+
+      accountId:
+        administratorAccountId,
+    },
+  );
+}
+
+private async executeRefund(
+  eventId: string,
+
+  refundId: string,
+
+  authorization:
+    | {
+        kind: 'ADMINISTRATOR';
+
+        accountId: string;
+      }
+    | {
+        kind: 'SYSTEM';
+      },
+) {
+  this.assertSimulationAvailable();
 
     return withEventTransactionRetry(
       () => this.prisma.$transaction(
@@ -164,11 +195,17 @@ export class EventOnlineRefundsService {
               },
             });
 
-          await this.adminAssignments.assertCanManageClub(
-            event.clubId,
-            administratorAccountId,
-            tx,
-          );
+         if (
+  authorization.kind === 'ADMINISTRATOR'
+) {
+  await this.adminAssignments.assertCanManageClub(
+    event.clubId,
+
+    authorization.accountId,
+
+    tx,
+  );
+}
 
           await this.organizers.synchronizeOrganizers(
             tx,
@@ -206,23 +243,83 @@ export class EventOnlineRefundsService {
           const payment =
             refund.payment;
 
-          if (
-            registration.accountId ===
-            administratorAccountId
-          ) {
-            throw new ForbiddenException({
-              code: 'SELF_CONFIRMATION_FORBIDDEN',
+         if (
+  authorization.kind === 'ADMINISTRATOR'
+) {
+  if (
+    registration.accountId ===
+      authorization.accountId
+  ) {
+    throw new ForbiddenException({
+      code: 'SELF_CONFIRMATION_FORBIDDEN',
 
-              message:
-                'Administrators cannot initiate their own refunds.',
-            });
-          }
+      message:
+        'Administrators cannot initiate their own refunds.',
+    });
+  }
 
-          await this.assertPrimaryAdministrator(
-            tx,
-            event.clubId,
-            administratorAccountId,
-          );
+  await this.assertPrimaryAdministrator(
+    tx,
+
+    event.clubId,
+
+    authorization.accountId,
+  );
+} else {
+  /*
+   * Internal recovery is permitted only for
+   * guaranteed, independently established
+   * financial obligations.
+   */
+  if (
+    refund.reason !== 'EVENT_CANCELLED' &&
+
+    refund.reason !== 'MATERIAL_CHANGE'
+  ) {
+    throw new ForbiddenException({
+      code: 'SYSTEM_REFUND_NOT_ALLOWED',
+
+      message:
+        'This refund requires administrator authorization.',
+    });
+  }
+
+  if (
+    refund.reason === 'EVENT_CANCELLED' &&
+
+    (
+      event.status !== 'CANCELLED' ||
+
+      !event.cancelledAt ||
+
+      !event.cancelledByAccountId
+    )
+  ) {
+    return eventPaymentConflict(
+      'REFUND_NOT_DUE',
+
+      'Valid event cancellation evidence is required.',
+    );
+  }
+
+  /*
+   * System recovery starts only uninitiated
+   * persistent obligations.
+   */
+  if (
+    refund.status !== 'REQUIRED' ||
+
+    refund.providerRefundRef !== null ||
+
+    refund.currentOperationId !== null
+  ) {
+    return eventPaymentConflict(
+      'REFUND_NOT_DUE',
+
+      'This refund is not awaiting initial system recovery.',
+    );
+  }
+}
 
           if (
             refund.method !== 'ONLINE' ||
@@ -426,6 +523,24 @@ const capturedAttempt =
           const withdrawal =
             refund.withdrawalRequest;
 
+            if (
+            refund.reason === 'EVENT_CANCELLED' &&
+
+            (
+                event.status !== 'CANCELLED' ||
+
+                !event.cancelledAt ||
+
+                !event.cancelledByAccountId
+            )
+            ) {
+            return eventPaymentConflict(
+                'REFUND_NOT_DUE',
+
+                'The event does not have valid cancellation evidence.',
+            );
+            }
+
           if (refund.reason === 'VOLUNTARY') {
             if (
               !withdrawal ||
@@ -500,7 +615,102 @@ const capturedAttempt =
     );
   }
 }
-          } else if (
+          }else if (
+  refund.reason === 'MATERIAL_CHANGE'
+) {
+  if (
+    !withdrawal ||
+
+    withdrawal.kind !== 'MATERIAL_CHANGE' ||
+
+    withdrawal.status !== 'APPROVED' ||
+
+    !withdrawal.revisionId ||
+
+    withdrawal.registrationId !==
+      registration.id ||
+
+    withdrawal.generation !==
+      refund.generation ||
+
+    registration.generation !==
+      refund.generation ||
+
+    registration.participationType !==
+      'ATTENDEE' ||
+
+    registration.status !== 'CONFIRMED' ||
+
+    registration.paymentStatus !== 'PAID' ||
+
+    event.status !== 'PUBLISHED' ||
+
+    event.cancelledAt ||
+
+    event.legacyHistorical ||
+
+    !withdrawal.decidedAt ||
+
+    withdrawal.decidedById !==
+      withdrawal.requestedById ||
+
+    withdrawal.requestedById !==
+      registration.accountId ||
+
+    withdrawal.requestedAt >=
+      withdrawal.deadlineAt ||
+
+    withdrawal.requestedAt > now
+  ) {
+    return eventPaymentConflict(
+      'REFUND_NOT_DUE',
+
+      'The refund does not have valid material-change withdrawal evidence.',
+    );
+  }
+
+  const appliedRevision =
+    await tx.eventRevision.findFirst({
+      where: {
+        id:
+          withdrawal.revisionId,
+
+        eventId,
+
+        state:
+          'APPLIED',
+
+        resolvedAt: {
+          not: null,
+
+          lte:
+            withdrawal.requestedAt,
+        },
+      },
+
+      select: {
+        id: true,
+
+        proposedRevision: true,
+      },
+    });
+
+ if (
+  !appliedRevision ||
+
+  registration.registeredRevision === null ||
+
+  appliedRevision.proposedRevision <=
+    registration.registeredRevision
+) {
+    return eventPaymentConflict(
+      'REFUND_NOT_DUE',
+
+      'The refund does not reference an applicable approved material revision.',
+    );
+  }
+}
+         else if (
             refund.reason !== 'EVENT_CANCELLED' &&
 
             refund.reason !== 'ORGANIZER_CONVERSION' &&
@@ -686,15 +896,13 @@ await tx.paymentProviderEvent.create({
     const refunds =
       await this.prisma.eventRefund.findMany({
         where: {
-          method: 'ONLINE',
+         method: 'ONLINE',
 
-          reason: 'VOLUNTARY',
+        status: 'REQUIRED',
 
-          status: 'REQUIRED',
+        providerRefundRef: null,
 
-          providerRefundRef: null,
-
-          currentOperationId: null,
+        currentOperationId: null,
 
           ...(cursor ? {
             OR: [
@@ -707,22 +915,75 @@ await tx.paymentProviderEvent.create({
             provider: 'SIMULATED',
           },
 
-          withdrawalRequest: {
-            is: {
-              kind: 'VOLUNTARY',
+         AND: [
+  {
+    OR: [
+      {
+        reason: 'VOLUNTARY',
 
-              status: 'APPROVED',
+        withdrawalRequest: {
+          is: {
+            kind: 'VOLUNTARY',
 
-              decidedById: {
-                not: null,
-              },
+            status: 'APPROVED',
+
+            decidedById: {
+              not: null,
             },
           },
+        },
+      },
+
+      {
+        reason: 'EVENT_CANCELLED',
+
+        registration: {
+          event: {
+            status: 'CANCELLED',
+
+            cancelledAt: {
+              not: null,
+            },
+
+            cancelledByAccountId: {
+              not: null,
+            },
+          },
+        },
+      },
+
+      {
+        reason: 'MATERIAL_CHANGE',
+
+        withdrawalRequest: {
+          is: {
+            kind: 'MATERIAL_CHANGE',
+
+            status: 'APPROVED',
+
+            revisionId: {
+              not: null,
+            },
+
+            decidedAt: {
+              not: null,
+            },
+
+            decidedById: {
+              not: null,
+            },
+          },
+        },
+      },
+    ],
+  },
+],
         },
 
         select: {
           id: true,
           requestedAt: true,
+          reason: true,
           registration: {
             select: {
               eventId: true,
@@ -762,9 +1023,51 @@ await tx.paymentProviderEvent.create({
 
     let recovered = 0;
 
-    for (const refund of refunds) {
-      const originalApproverId =
-        refund.withdrawalRequest?.decidedById;
+for (const refund of refunds) {
+  /*
+   * Guaranteed cancellation and material-change
+   * obligations must not depend on the existence
+   * of an effective club administrator.
+   */
+  if (
+    refund.reason === 'EVENT_CANCELLED' ||
+
+    refund.reason === 'MATERIAL_CHANGE'
+  ) {
+    try {
+      const result =
+        await this.executeRefund(
+          refund.registration.eventId,
+
+          refund.id,
+
+          {
+            kind: 'SYSTEM',
+          },
+        );
+
+      if (
+        result.status === 'PROCESSING' &&
+
+        !result.existingRefund
+      ) {
+        recovered++;
+      }
+    } catch {
+      this.logger.warn(
+        `System recovery could not initiate guaranteed refund ${refund.id}. Reconciliation remains required.`,
+      );
+    }
+
+    continue;
+  }
+
+  /*
+   * Ordinary voluntary refunds retain
+   * their existing administrator workflow.
+   */
+  const originalApproverId =
+    refund.withdrawalRequest?.decidedById;
 
       const assignments =
         await this.prisma.clubAdminAssignment.findMany({

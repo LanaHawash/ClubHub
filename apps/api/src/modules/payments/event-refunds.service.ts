@@ -290,8 +290,33 @@ export class EventRefundsService {
           const withdrawal =
             refund.withdrawalRequest;
 
+            if (
+  refund.reason === 'EVENT_CANCELLED' &&
+
+  (
+    event.status !== 'CANCELLED' ||
+
+    !event.cancelledAt ||
+
+    !event.cancelledByAccountId
+  )
+) {
+  return eventPaymentConflict(
+    'REFUND_NOT_DUE',
+
+    'The event does not have valid cancellation evidence.',
+  );
+}
+
+
           const voluntary =
             refund.reason === 'VOLUNTARY';
+
+            const materialChange =
+            refund.reason === 'MATERIAL_CHANGE';
+
+            const attendanceWithdrawal =
+            voluntary || materialChange;
 
           if (voluntary) {
             if (
@@ -340,17 +365,109 @@ export class EventRefundsService {
                 'The voluntary cash refund is no longer payable.',
               );
             }
-          } else if (
-            refund.reason !== 'ORGANIZER_CONVERSION' &&
-            refund.reason !== 'EVENT_CANCELLED' &&
-            refund.reason !== 'CAPACITY' &&
-            refund.reason !== 'LATE_CAPTURE'
-          ) {
-            return eventPaymentConflict(
-              'REFUND_NOT_DUE',
-              'This refund requires a different settlement workflow.',
-            );
-          }
+         } else if (materialChange) {
+  if (
+    !withdrawal ||
+
+    withdrawal.kind !== 'MATERIAL_CHANGE' ||
+
+    withdrawal.status !== 'APPROVED' ||
+
+    !withdrawal.revisionId ||
+
+    withdrawal.registrationId !==
+      registration.id ||
+
+    withdrawal.generation !==
+      refund.generation ||
+
+    registration.generation !==
+      refund.generation ||
+
+    registration.participationType !==
+      'ATTENDEE' ||
+
+    registration.status !== 'CONFIRMED' ||
+
+    registration.paymentStatus !== 'PAID' ||
+
+    event.status !== 'PUBLISHED' ||
+
+    event.cancelledAt ||
+
+    event.legacyHistorical ||
+
+    !withdrawal.decidedAt ||
+
+    withdrawal.decidedById !==
+      withdrawal.requestedById ||
+
+    withdrawal.requestedById !==
+      registration.accountId ||
+
+    withdrawal.requestedAt >=
+      withdrawal.deadlineAt
+  ) {
+    return eventPaymentConflict(
+      'REFUND_NOT_DUE',
+
+      'Valid material-change withdrawal evidence is required.',
+    );
+  }
+
+  const appliedRevision =
+    await tx.eventRevision.findFirst({
+      where: {
+        id:
+          withdrawal.revisionId,
+
+        eventId:
+          event.id,
+
+        state:
+          'APPLIED',
+
+        resolvedAt: {
+          not: null,
+
+          lte:
+            withdrawal.requestedAt,
+        },
+      },
+
+      select: {
+        id: true,
+
+        proposedRevision: true,
+      },
+    });
+
+if (
+  !appliedRevision ||
+
+  registration.registeredRevision === null ||
+
+  appliedRevision.proposedRevision <=
+    registration.registeredRevision
+) {
+    return eventPaymentConflict(
+      'REFUND_NOT_DUE',
+
+      'The exceptional refund does not reference an applicable approved material revision.',
+    );
+  }
+} else if (
+  refund.reason !== 'ORGANIZER_CONVERSION' &&
+  refund.reason !== 'EVENT_CANCELLED' &&
+  refund.reason !== 'CAPACITY' &&
+  refund.reason !== 'LATE_CAPTURE'
+) {
+  return eventPaymentConflict(
+    'REFUND_NOT_DUE',
+
+    'This refund requires a different settlement workflow.',
+  );
+}
 
           const completed =
             await tx.eventRefund.update({
@@ -380,11 +497,15 @@ export class EventRefundsService {
             },
           });
 
-          let finalRegistration =
+         let finalRegistration =
             registration;
 
-          if (voluntary) {
-            finalRegistration =
+            if (attendanceWithdrawal) {
+            const endReason =
+            materialChange
+            ? 'MATERIAL_CHANGE_WITHDRAWAL'
+            : 'VOLUNTARY_WITHDRAWAL';
+                    finalRegistration =
               await tx.eventRegistration.update({
                 where: {
                   id: registration.id,
@@ -397,8 +518,7 @@ export class EventRefundsService {
 
                   cancelledAt: now,
 
-                  endReason:
-                    'VOLUNTARY_WITHDRAWAL',
+                  endReason,
                 },
               });
 
@@ -433,8 +553,7 @@ export class EventRefundsService {
                 actorId:
                   administratorAccountId,
 
-                reason:
-                  'VOLUNTARY_WITHDRAWAL',
+                reason: endReason,
               },
             );
           } else if (
@@ -626,29 +745,47 @@ export class EventRefundsService {
                   },
                 },
 
-                withdrawalRequest: {
-                  select: {
+              withdrawalRequest: {
+                select: {
                     id: true,
+
                     status: true,
+
                     deadlineAt: true,
-                  },
+
+                    kind: true,
+
+                    revisionId: true,
+
+                    registrationId: true,
+
+                    generation: true,
+
+                    decidedAt: true,
+
+                    decidedById: true,
+
+                    requestedById: true,
+
+                    requestedAt: true,
+                },
                 },
 
-               payment: {
-  select: {
-    id: true,
-    status: true,
-    method: true,
-    provider: true,
-    confirmedAt: true,
+                            payment: {
+                select: {
+                    id: true,
+                    status: true,
+                    method: true,
+                    provider: true,
+                    confirmedAt: true,
 
-    membershipApplicationId: true,
-    eventRegistrationId: true,
-    eventRegistrationGeneration: true,
-    amount: true,
-    currency: true,
-  },
-},
+                    membershipApplicationId: true,
+                    eventRegistrationId: true,
+                    eventRegistrationGeneration: true,
+                    amount: true,
+                    currency: true,
+                },
+                },
               },
             });
 
@@ -713,7 +850,54 @@ export class EventRefundsService {
                   event.startsAt > now &&
                   event.registrationDeadlineAt !== null &&
                   event.registrationDeadlineAt > now;
-              } else {
+              }
+              else if (
+            refund.reason === 'MATERIAL_CHANGE'
+            ) {
+            canConfirmCash =
+                canConfirmCash &&
+
+                withdrawal !== null &&
+
+                withdrawal.kind === 'MATERIAL_CHANGE' &&
+
+                withdrawal.status === 'APPROVED' &&
+
+                withdrawal.revisionId !== null &&
+
+                withdrawal.registrationId ===
+                registration.id &&
+
+                withdrawal.generation ===
+                refund.generation &&
+
+                registration.generation ===
+                refund.generation &&
+
+                registration.participationType ===
+                'ATTENDEE' &&
+
+                registration.status === 'CONFIRMED' &&
+
+                registration.paymentStatus === 'PAID' &&
+
+                withdrawal.decidedAt !== null &&
+
+                withdrawal.decidedById ===
+                withdrawal.requestedById &&
+
+                withdrawal.requestedById ===
+                registration.accountId &&
+
+                withdrawal.requestedAt <
+                withdrawal.deadlineAt &&
+
+                event.status === 'PUBLISHED' &&
+
+                !event.cancelledAt &&
+
+                !event.legacyHistorical
+             }else {
                 canConfirmCash =
                   canConfirmCash &&
                   (

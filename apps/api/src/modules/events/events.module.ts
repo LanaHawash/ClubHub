@@ -35,6 +35,12 @@ import { EventRosterController } from './event-roster.controller';
 
 import { EventWithdrawalsService } from './event-withdrawals.service';
 import { EventWithdrawalsController } from './event-withdrawals.controller';
+import { EventCancellationService } from './event-cancellation.service';
+
+import { EventCancellationSettlementService } from './event-cancellation-settlement.service';
+import { EventCancellationController } from './event-cancellation.controller';
+import { EventRevisionsService } from './event-revisions.service';
+import { EventRevisionsController } from './event-revisions.controller';
 
 @Module({
   imports: [
@@ -56,6 +62,8 @@ import { EventWithdrawalsController } from './event-withdrawals.controller';
     EventRegistrationsController,
     EventRosterController,
     EventWithdrawalsController,
+    EventCancellationController,
+    EventRevisionsController,
   ],
 
   providers: [
@@ -68,6 +76,9 @@ import { EventWithdrawalsController } from './event-withdrawals.controller';
     EventRegistrationsService,
     EventRosterService,
     EventWithdrawalsService,
+    EventCancellationService,
+    EventCancellationSettlementService,
+    EventRevisionsService,
   ],
 })
 export class EventsModule {}

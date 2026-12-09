@@ -159,6 +159,8 @@ export class EventRegistrationsService {
 
         status: true,
 
+        revision: true,
+
         capacity: true,
 
         startsAt: true,
@@ -323,6 +325,242 @@ export class EventRegistrationsService {
     select: { id: true },
   });
 
+  const materialChangeWindowOpen =
+  isAttendee &&
+
+  isConfirmed &&
+
+  event.status === 'PUBLISHED' &&
+
+  !event.cancelledAt &&
+
+  !event.legacyHistorical &&
+
+  event.registrationOpen &&
+
+  event.startsAt !== null &&
+
+  event.startsAt > now &&
+
+  registration.registeredRevision !== null &&
+
+  registration.confirmedAt !== null;
+
+const appliedMaterialRevision =
+  materialChangeWindowOpen
+    ? await tx.eventRevision.findFirst({
+        where: {
+          eventId:
+            event.id,
+
+          state:
+            'APPLIED',
+
+          proposedRevision:
+            event.revision,
+
+          resolvedAt: {
+            not: null,
+
+            lte: now,
+          },
+        },
+
+        select: {
+          id: true,
+
+          proposedRevision: true,
+
+          resolvedAt: true,
+        },
+      })
+    : null;
+
+const hasMaterialChangeEntitlement =
+  appliedMaterialRevision !== null &&
+
+  appliedMaterialRevision.resolvedAt !== null &&
+
+  registration.registeredRevision !== null &&
+
+  registration.registeredRevision <
+    appliedMaterialRevision.proposedRevision &&
+
+  registration.confirmedAt !== null &&
+
+  registration.confirmedAt <=
+    appliedMaterialRevision.resolvedAt;
+
+const freeMaterialChangeEligible =
+  registration.amountDue.isZero() &&
+
+  registration.paymentStatus ===
+    'NOT_REQUIRED' &&
+
+  !activeWithdrawal &&
+
+  !unresolvedRefund;
+
+let paidMaterialChangeEligible = false;
+
+if (
+  hasMaterialChangeEntitlement &&
+
+  registration.amountDue.gt(0) &&
+
+  registration.paymentStatus === 'PAID'
+) {
+  const applicablePayments =
+    await tx.payment.findMany({
+      where: {
+        eventRegistrationId:
+          registration.id,
+
+        eventRegistrationGeneration:
+          registration.generation,
+
+        status: {
+          in: [
+            'CONFIRMED',
+
+            'REFUND_REQUIRED',
+          ],
+        },
+      },
+
+      include: {
+        eventRefund: true,
+      },
+
+      take: 2,
+    });
+
+  if (
+    applicablePayments.length === 1
+  ) {
+    const payment =
+      applicablePayments[0];
+
+    const refund =
+      payment.eventRefund;
+
+    const unrelatedRefund =
+      await tx.eventRefund.findFirst({
+        where: {
+          registrationId:
+            registration.id,
+
+          paymentId: {
+            not: payment.id,
+          },
+
+          status: {
+            in: [
+              'REQUIRED',
+
+              'PROCESSING',
+
+              'FAILED',
+            ],
+          },
+        },
+
+        select: {
+          id: true,
+        },
+      });
+
+    const activeExceptional =
+      await tx.eventWithdrawalRequest.findFirst({
+        where: {
+          registrationId:
+            registration.id,
+
+          generation:
+            registration.generation,
+
+          kind:
+            'MATERIAL_CHANGE',
+
+          status: {
+            in: [
+              'APPROVED',
+
+              'COMPLETED',
+            ],
+          },
+        },
+
+        select: {
+          id: true,
+        },
+      });
+
+    paidMaterialChangeEligible =
+      payment.amount.eq(
+        registration.amountDue,
+      ) &&
+
+      payment.currency ===
+        registration.currency &&
+
+      !unrelatedRefund &&
+
+      !activeExceptional &&
+
+      (
+        !activeWithdrawal ||
+
+        withdrawal?.kind === 'VOLUNTARY'
+      ) &&
+
+      (
+        (
+          refund === null &&
+
+          payment.status === 'CONFIRMED'
+        ) ||
+
+        (
+          refund !== null &&
+
+          refund.reason === 'VOLUNTARY' &&
+
+          refund.status !== 'COMPLETED' &&
+
+          refund.registrationId ===
+            registration.id &&
+
+          refund.generation ===
+            registration.generation &&
+
+          refund.amount.eq(
+            payment.amount,
+          ) &&
+
+          refund.currency ===
+            payment.currency &&
+
+          refund.method ===
+            payment.method
+        )
+      );
+  }
+}
+
+const canRequestMaterialChangeWithdrawal =
+  materialChangeWindowOpen &&
+
+  hasMaterialChangeEntitlement &&
+
+  !unresolvedAttempt &&
+
+  (
+    freeMaterialChangeEligible ||
+
+    paidMaterialChangeEligible
+  );
+
   const invitation =
     await tx.eventInvitation.findFirst({
       where: {
@@ -454,7 +692,17 @@ export class EventRegistrationsService {
       !unresolvedRefund &&
 
       !activeWithdrawal,
+
+      canRequestMaterialChangeWithdrawal,
+
+materialChangeWithdrawalDeadlineAt:
+  hasMaterialChangeEntitlement
+    ? event.startsAt?.toISOString() ??
+      null
+    : null,
   };
+
+
 }
 
 private async assertActiveStudent(

@@ -134,6 +134,74 @@ export class EventWithdrawalsController {
     );
   }
 
+  @Post(
+  'event-registrations/:id/material-change-withdrawal',
+)
+requestMaterialChangeWithdrawal(
+  @Param('id', ParseUUIDPipe)
+  registrationId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+
+  @Body()
+  body: unknown,
+) {
+  if (
+    body === null ||
+
+    typeof body !== 'object' ||
+
+    Array.isArray(body)
+  ) {
+    throw new BadRequestException(
+      'Invalid material-change withdrawal request.',
+    );
+  }
+
+  const input =
+    body as Record<string, unknown>;
+
+  if (
+    Object.keys(input).some(
+      key =>
+        key !== 'reason',
+    )
+  ) {
+    throw new BadRequestException(
+      'Only the withdrawal reason may be supplied.',
+    );
+  }
+
+  const reason =
+    input.reason;
+
+  if (
+    reason !== undefined &&
+
+    (
+      typeof reason !== 'string' ||
+
+      reason.length > 1000
+    )
+  ) {
+    throw new BadRequestException(
+      'Withdrawal reason must contain at most 1000 characters.',
+    );
+  }
+
+  return this.withdrawals
+    .requestMaterialChangeWithdrawal(
+      registrationId,
+
+      request.user.id,
+
+      typeof reason === 'string'
+        ? reason
+        : undefined,
+    );
+}
+
     @Get('events/:id/withdrawals')
   listWithdrawals(
     @Param('id', ParseUUIDPipe)

@@ -368,8 +368,9 @@ private async reconcileConvertedAttendeePayments(
   await tx.eventWithdrawalRequest.updateMany({
   where: {
     registrationId: registration.id,
-
     generation: registration.generation,
+
+     kind: 'VOLUNTARY',
 
     status: {
       in: [
@@ -386,6 +387,32 @@ private async reconcileConvertedAttendeePayments(
 
     decisionNote:
       'Attendee participation replaced by effective organizer qualification.',
+  },
+});
+
+await tx.eventWithdrawalRequest.updateMany({
+  where: {
+    registrationId:
+      registration.id,
+
+    generation:
+      registration.generation,
+
+    kind:
+      'MATERIAL_CHANGE',
+
+    status: {
+      in: [
+        'REQUESTED',
+
+        'APPROVED',
+      ],
+    },
+  },
+
+  data: {
+    status:
+      'SUPERSEDED',
   },
 });
 
@@ -462,18 +489,31 @@ private async reconcileConvertedAttendeePayments(
     },
 
     update:
-      payment.eventRefund &&
-      payment.eventRefund.status !== 'COMPLETED' &&
-      payment.eventRefund.reason === 'VOLUNTARY'
-        ? {
-            reason:
-              EventRefundReason.ORGANIZER_CONVERSION,
+  payment.eventRefund &&
 
-            ...(payment.eventRefund.status === 'EXPIRED'
-              ? { status: EventRefundStatus.REQUIRED }
-              : {}),
-          }
-        : {},
+  payment.eventRefund.status !==
+    'COMPLETED' &&
+
+  (
+    payment.eventRefund.reason ===
+      'VOLUNTARY' ||
+
+    payment.eventRefund.reason ===
+      'MATERIAL_CHANGE'
+  )
+    ? {
+        reason:
+          EventRefundReason
+            .ORGANIZER_CONVERSION,
+
+        ...(payment.eventRefund.status === 'EXPIRED'
+          ? {
+              status:
+                EventRefundStatus.REQUIRED,
+            }
+          : {}),
+      }
+    : {},
         create: {
           paymentId: payment.id,
 

@@ -164,38 +164,74 @@ async expireUnderEventLock(
       registration.generation,
   };
 
-  const qualifyingAttempt =
-    await tx.paymentAttempt.findFirst({
-      where: {
-        payment: {
-          ...target,
+  const unresolvedAttempts =
+  await tx.paymentAttempt.findMany({
+    where: {
+      payment: {
+        ...target,
 
-          status: 'PROCESSING',
-        },
-
-        status: {
-          in: [
-            'INITIATED',
-            'PROCESSING',
-            'UNKNOWN',
-          ],
-        },
-
-        eventInvalidatedAt: null,
-
-        initiatedAt: {
-          lt: nominalCutoff,
-        },
-
-        processingGraceEndsAt: {
-          gt: now,
-        },
+        status: 'PROCESSING',
       },
 
-      select: {
-        id: true,
+      status: {
+        in: [
+          'INITIATED',
+          'PROCESSING',
+          'UNKNOWN',
+        ],
       },
-    });
+
+      eventInvalidatedAt: null,
+    },
+
+    select: {
+      initiatedAt: true,
+
+      nominalDeadlineAt: true,
+
+      processingGraceEndsAt: true,
+
+      eventEffectiveDeadlineAt: true,
+
+      eventEffectiveGraceEndsAt: true,
+    },
+  });
+
+const qualifyingAttempt =
+  unresolvedAttempts.some(attempt => {
+    const effectiveDeadline =
+      Math.min(
+        nominalCutoff.getTime(),
+
+        attempt.nominalDeadlineAt.getTime(),
+
+        attempt.eventEffectiveDeadlineAt
+          ?.getTime() ??
+          attempt.nominalDeadlineAt.getTime(),
+      );
+
+    const effectiveGrace =
+      Math.min(
+        attempt.processingGraceEndsAt.getTime(),
+
+        attempt.eventEffectiveGraceEndsAt
+          ?.getTime() ??
+          attempt.processingGraceEndsAt.getTime(),
+
+        effectiveDeadline +
+          30 * 60 * 1000,
+
+        event.startsAt!.getTime(),
+      );
+
+    return (
+      attempt.initiatedAt.getTime() <
+        effectiveDeadline &&
+
+      now.getTime() <
+        effectiveGrace
+    );
+  });
 
   if (
     qualifyingAttempt &&
@@ -342,15 +378,40 @@ async expireUnderEventLock(
 
               AND a."eventInvalidatedAt" IS NULL
 
-              AND a."initiatedAt" < LEAST(
-                r."paymentDeadlineAt",
-                e."registrationDeadlineAt",
-                e."startsAt"
-              )
+             AND a."initiatedAt" < LEAST(
+  r."paymentDeadlineAt",
+  e."registrationDeadlineAt",
+  e."startsAt",
+  a."nominalDeadlineAt",
+  COALESCE(
+    a."eventEffectiveDeadlineAt",
+    a."nominalDeadlineAt"
+  )
+)
 
-              AND a."processingGraceEndsAt" > ${now}
+AND LEAST(
+  a."processingGraceEndsAt",
 
-              AND e."startsAt" > ${now}
+  COALESCE(
+    a."eventEffectiveGraceEndsAt",
+    a."processingGraceEndsAt"
+  ),
+
+  LEAST(
+    r."paymentDeadlineAt",
+    e."registrationDeadlineAt",
+    e."startsAt",
+    a."nominalDeadlineAt",
+    COALESCE(
+      a."eventEffectiveDeadlineAt",
+      a."nominalDeadlineAt"
+    )
+  ) + INTERVAL '30 minutes',
+
+  e."startsAt"
+) > ${now}
+
+AND e."startsAt" > ${now}
           )
 
         ORDER BY

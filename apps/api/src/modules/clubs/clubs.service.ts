@@ -3159,6 +3159,126 @@ async archive(id: string) {
     const now =
       await getMembershipTransactionTime(tx);
 
+
+      /*
+ * Sprint 9: Prevent archiving a club that still
+ * participates in an upcoming approved event.
+ *
+ * The club lock acquired above serializes this
+ * check against event publication and revision.
+ */
+const blockingEvents =
+  await tx.$queryRaw<
+    {
+      id: string;
+
+      title: string;
+    }[]
+  >`
+    SELECT DISTINCT
+      e."id",
+      e."title"
+
+    FROM "Event" e
+
+    WHERE e."status" = 'PUBLISHED'
+
+      AND e."legacyHistorical" = false
+
+      AND e."cancelledAt" IS NULL
+
+      AND e."startsAt" > ${now}
+
+      AND (
+        e."clubId" = ${id}::uuid
+
+        OR EXISTS (
+          SELECT 1
+
+          FROM "EventClub" ec
+
+          WHERE ec."eventId" = e."id"
+
+            AND ec."clubId" = ${id}::uuid
+
+            AND ec."status" = 'ACCEPTED'
+
+            AND ec."acceptedRevision" =
+              e."revision"
+        )
+      )
+
+    ORDER BY e."id"
+
+    LIMIT 20
+  `;
+
+if (blockingEvents.length > 0) {
+  throw new ConflictException({
+    code: 'CLUB_HAS_UPCOMING_EVENTS',
+
+    message:
+      'The club cannot be archived while it participates in upcoming published events.',
+
+    events: blockingEvents,
+  });
+}
+
+/*
+ * Submitted material revisions also require
+ * participating clubs to remain active.
+ */
+const blockingRevision =
+  await tx.eventRevision.findFirst({
+    where: {
+      state: {
+        in: [
+          'AWAITING_COLLABORATORS',
+          'PENDING_APPROVAL',
+        ],
+      },
+
+      event: {
+        status: 'PUBLISHED',
+
+        legacyHistorical: false,
+
+        cancelledAt: null,
+
+        startsAt: {
+          gt: now,
+        },
+      },
+
+      collaborators: {
+        some: {
+          clubId: id,
+        },
+      },
+    },
+
+    select: {
+      id: true,
+
+      eventId: true,
+    },
+  });
+
+    if (blockingRevision) {
+      throw new ConflictException({
+        code: 'CLUB_HAS_PENDING_EVENT_REVISION',
+
+        message:
+          'The club cannot be archived while it participates in a submitted material event revision.',
+
+        eventId:
+          blockingRevision.eventId,
+
+        revisionId:
+          blockingRevision.id,
+      });
+    }
+
     const result =
       await tx.club.updateMany({
         where: {

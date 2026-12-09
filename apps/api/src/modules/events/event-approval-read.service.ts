@@ -74,7 +74,11 @@ const reviewEventInclude = {
     },
   },
 
-  approvals: true,
+  approvals: {
+  where: {
+    eventRevisionId: null,
+  },
+},
 } satisfies Prisma.EventInclude;
 
 type ReviewEvent =
@@ -429,6 +433,7 @@ export class EventApprovalReadService {
       const candidates =
         await tx.eventApproval.findMany({
           where: {
+             eventRevisionId: null,
             status:
               EventApprovalStatus.PENDING,
 
@@ -595,6 +600,7 @@ export class EventApprovalReadService {
       const limit = query.limit ?? 20;
 
       const where: Prisma.EventApprovalWhereInput = {
+         eventRevisionId: null,
         reviewerAccountId: account.id,
 
         decidedAt: {

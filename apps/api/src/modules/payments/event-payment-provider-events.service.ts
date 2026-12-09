@@ -544,9 +544,13 @@ export class EventPaymentProviderEventsService {
               generation:
                 payment.eventRegistrationGeneration!,
 
-              reason: capacityConflict
-                ? 'CAPACITY'
-                : 'LATE_CAPTURE',
+             reason:
+              storedEvent.status === 'CANCELLED' ||
+              storedEvent.cancelledAt !== null
+                ? 'EVENT_CANCELLED'
+                : capacityConflict
+                  ? 'CAPACITY'
+                  : 'LATE_CAPTURE',
 
               amount: payment.amount,
 
@@ -739,31 +743,63 @@ if (
           );
         }
 
-        if (
-          attempt.initiatedAt >=
-            attempt.nominalDeadlineAt ||
+      const effectiveNominalCutoff = new Date(
+  Math.min(
+    attempt.nominalDeadlineAt.getTime(),
 
-          !isWithinEventPaymentGrace(
-            event.occurredAt,
+    (
+      attempt.eventEffectiveDeadlineAt ??
+      attempt.nominalDeadlineAt
+    ).getTime(),
 
-            attempt.processingGraceEndsAt,
+    registration.paymentDeadlineAt.getTime(),
 
-            storedEvent.startsAt,
-          ) ||
+    storedEvent.registrationDeadlineAt.getTime(),
 
-          !isWithinEventPaymentGrace(
-            processedAt,
+    storedEvent.startsAt.getTime(),
+  ),
+);
 
-            attempt.processingGraceEndsAt,
+const effectiveGraceEndsAt = new Date(
+  Math.min(
+    attempt.processingGraceEndsAt.getTime(),
 
-            storedEvent.startsAt,
-          )
-        ) {
-          return requireRefund(
-            'Payment confirmation cutoff has passed.',
-          );
-        }
+    (
+      attempt.eventEffectiveGraceEndsAt ??
+      attempt.processingGraceEndsAt
+    ).getTime(),
 
+    effectiveNominalCutoff.getTime() +
+      30 * 60 * 1000,
+
+    storedEvent.startsAt.getTime(),
+  ),
+);
+
+if (
+  attempt.initiatedAt >=
+    effectiveNominalCutoff ||
+
+  !isWithinEventPaymentGrace(
+    event.occurredAt,
+
+    effectiveGraceEndsAt,
+
+    storedEvent.startsAt,
+  ) ||
+
+  !isWithinEventPaymentGrace(
+    processedAt,
+
+    effectiveGraceEndsAt,
+
+    storedEvent.startsAt,
+  )
+) {
+  return requireRefund(
+    'Payment confirmation cutoff has passed.',
+  );
+}
         const confirmed =
           await this.confirmation.confirm(
             tx,

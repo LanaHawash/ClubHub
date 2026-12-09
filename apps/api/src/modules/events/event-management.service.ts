@@ -69,6 +69,18 @@ import {
   parseEventInstant,
 } from './event-time';
 
+import {
+  UpdatePublishedEventMinorDto,
+} from './dto/update-published-event-minor.dto';
+
+import {
+  getEventTransactionTime,
+} from '../../shared/events/event-lock';
+
+import {
+  isStoredImageFilename,
+} from '../../shared/uploads/image-validation';
+
 const managementClubSelect = {
   id: true,
 
@@ -2459,6 +2471,282 @@ event.status !==
     );
   });
 }
+
+
+async updatePublishedMinorFields(
+  eventId: string,
+
+  accountId: string,
+
+  dto: UpdatePublishedEventMinorDto,
+) {
+  const allowedKeys = [
+    'expectedRevision',
+    'expectedUpdatedAt',
+    'title',
+    'description',
+    'imageUrl',
+  ];
+
+  if (
+    !dto ||
+    typeof dto !== 'object' ||
+    Array.isArray(dto) ||
+    Object.keys(dto).some(
+      key => !allowedKeys.includes(key),
+    )
+  ) {
+    throw new BadRequestException(
+      'Only minor published-event fields may be edited.',
+    );
+  }
+
+  return this.prisma.$transaction(
+    async tx => {
+      const event =
+        await this.lockManagedEvent(
+          tx,
+
+          eventId,
+
+          accountId,
+        );
+
+      this.assertExpectedRevision(
+        event,
+
+        dto.expectedRevision,
+      );
+
+      const expectedUpdatedAt =
+        parseEventInstant(
+          dto.expectedUpdatedAt,
+
+          'expectedUpdatedAt',
+        );
+
+      if (
+        !expectedUpdatedAt ||
+
+        expectedUpdatedAt.getTime() !==
+          event.updatedAt.getTime()
+      ) {
+        throw new ConflictException({
+          code: 'STALE_EVENT_UPDATE',
+
+          message:
+            'The event has changed. Refresh before editing it.',
+
+          currentUpdatedAt:
+            event.updatedAt,
+        });
+      }
+
+      const now =
+        await getEventTransactionTime(
+          tx,
+        );
+
+      if (
+        event.status !==
+          EventStatus.PUBLISHED ||
+
+        event.legacyHistorical ||
+
+        event.cancelledAt ||
+
+        !event.startsAt ||
+
+        hasEventEnded(
+          event,
+          now,
+        )
+      ) {
+        throw new ConflictException({
+          code: 'EVENT_NOT_EDITABLE',
+
+          message:
+            'Only active published events may receive minor corrections.',
+        });
+      }
+
+      /*
+       * Minor changes are blocked while
+       * a submitted candidate is under review.
+       *
+       * This prevents a reviewed snapshot
+       * from overwriting newer public content.
+       */
+      if (event.registrationFrozenAt) {
+        throw new ConflictException({
+          code: 'EVENT_REVISION_PENDING',
+
+          message:
+            'Minor edits are temporarily unavailable while a material revision is under review.',
+        });
+      }
+
+      const data:
+        Prisma.EventUpdateInput = {};
+
+      if (dto.title !== undefined) {
+        if (
+          typeof dto.title !== 'string' ||
+
+          dto.title.trim().length < 3 ||
+
+          dto.title.trim().length > 70
+        ) {
+          throw new BadRequestException(
+          'Event title must contain between 3 and 70 characters.'          );
+        }
+
+        const title =
+          dto.title.trim();
+
+        if (title !== event.title) {
+          data.title = title;
+        }
+      }
+
+      if (dto.description !== undefined) {
+        if (
+          typeof dto.description !== 'string' ||
+
+          dto.description.trim().length < 20 ||
+
+          dto.description.length > 10000
+        ) {
+          throw new BadRequestException(
+            'Event description must contain between 20 and 10000 characters.',
+          );
+        }
+
+        const description =
+          dto.description.trim();
+
+        if (
+          description !==
+            event.description
+        ) {
+          data.description =
+            description;
+        }
+      }
+
+      if (dto.imageUrl !== undefined) {
+        if (
+          dto.imageUrl !== null &&
+
+          (
+            typeof dto.imageUrl !==
+              'string' ||
+
+            dto.imageUrl.length > 2048
+          )
+        ) {
+          throw new BadRequestException(
+            'Invalid event image URL.',
+          );
+        }
+
+        const imageUrl =
+          dto.imageUrl?.trim() ||
+          null;
+
+        if (imageUrl) {
+          if (imageUrl.startsWith('/')) {
+            const match =
+              imageUrl.match(
+                /^\/api\/events\/images\/([^/]+)$/,
+              );
+
+            if (
+              !match ||
+
+              !isStoredImageFilename(
+                match[1],
+              )
+            ) {
+              throw new BadRequestException(
+                'Invalid uploaded event image URL.',
+              );
+            }
+          } else {
+            let url: URL;
+
+            try {
+              url = new URL(imageUrl);
+            } catch {
+              throw new BadRequestException(
+                'Invalid event image URL.',
+              );
+            }
+
+            if (
+              url.protocol !== 'https:' ||
+
+              url.username ||
+
+              url.password ||
+
+              !url.hostname
+            ) {
+              throw new BadRequestException(
+                'Event images must use valid HTTPS URLs without embedded credentials.',
+              );
+            }
+          }
+        }
+
+        if (
+          imageUrl !== event.imageUrl
+        ) {
+          data.imageUrl =
+            imageUrl;
+        }
+      }
+
+      /*
+       * Preserve revision, approval round,
+       * collaborator consent and registrations.
+       */
+      if (
+        Object.keys(data).length === 0
+      ) {
+        return this.formatManagementEvent(
+          event,
+        );
+      }
+
+      data.updatedAt =
+        new Date(
+          Math.max(
+            now.getTime(),
+
+            event.updatedAt.getTime() + 1,
+          ),
+        );
+
+      const updated =
+        await tx.event.update({
+          where: {
+            id: eventId,
+          },
+
+          data,
+
+          include:
+            managementEventInclude,
+        });
+
+      return this.formatManagementEvent(
+        updated,
+      );
+    },
+  );
+}
+
 
 async updateMeetingLink(
   eventId: string,

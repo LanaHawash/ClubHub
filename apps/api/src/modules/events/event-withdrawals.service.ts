@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   ForbiddenException,
   NotFoundException,
@@ -474,6 +475,764 @@ constructor(
     return response;
   }
 
+async requestMaterialChangeWithdrawal(
+  registrationId: string,
+
+  accountId: string,
+
+  reason?: string,
+) {
+  if (
+    reason !== undefined &&
+
+    (
+      typeof reason !== 'string' ||
+
+      reason.length > 1000
+    )
+  ) {
+    throw new BadRequestException(
+      'Withdrawal reason must contain at most 1000 characters.',
+    );
+  }
+
+  const normalizedReason =
+    reason?.trim() || null;
+
+  return withEventTransactionRetry(
+    () =>
+      this.prisma.$transaction(
+        async tx => {
+          const registration =
+            await this.loadOwnedRegistration(
+              tx,
+
+              registrationId,
+
+              accountId,
+            );
+
+          const event =
+            registration.event;
+
+          if (
+            registration.participationType !==
+              'ATTENDEE'
+          ) {
+            return eventPaymentConflict(
+              'ORGANIZER_PARTICIPATION',
+
+              'Organizers cannot request material-change attendee withdrawal.',
+            );
+          }
+
+          /*
+           * Preserve the original result when
+           * an exceptional withdrawal is repeated.
+           */
+          const existingExceptional =
+            await tx.eventWithdrawalRequest.findFirst({
+              where: {
+                registrationId:
+                  registration.id,
+
+                generation:
+                  registration.generation,
+
+                kind:
+                  'MATERIAL_CHANGE',
+
+                status: {
+                  in: [
+                    'APPROVED',
+
+                    'COMPLETED',
+                  ],
+                },
+              },
+
+              orderBy: [
+                {
+                  requestedAt: 'desc',
+                },
+
+                {
+                  id: 'asc',
+                },
+              ],
+
+              include: {
+                refunds: true,
+              },
+            });
+
+          if (existingExceptional) {
+            return {
+              withdrawal:
+                existingExceptional,
+
+              registrationId:
+                registration.id,
+
+              registrationStatus:
+                registration.status,
+
+              existingRequest:
+                true,
+            };
+          }
+
+          const now =
+            await getEventTransactionTime(
+              tx,
+            );
+
+          if (
+            event.status !== 'PUBLISHED' ||
+
+            event.cancelledAt ||
+
+            event.legacyHistorical ||
+
+            !event.registrationOpen ||
+
+            !event.startsAt ||
+
+            now >= event.startsAt ||
+
+            registration.status !==
+              'CONFIRMED'
+          ) {
+            return eventPaymentConflict(
+              'WITHDRAWAL_NOT_ALLOWED',
+
+              'This registration is not eligible for material-change withdrawal.',
+            );
+          }
+
+          /*
+           * Only a genuinely applied material
+           * revision creates exceptional entitlement.
+           */
+          const revision =
+            await tx.eventRevision.findFirst({
+              where: {
+                eventId:
+                  event.id,
+
+                state:
+                  'APPLIED',
+
+                proposedRevision:
+                  event.revision,
+
+                resolvedAt: {
+                  not: null,
+
+                  lte: now,
+                },
+              },
+            });
+
+         if (
+  !revision ||
+
+  !revision.resolvedAt ||
+
+  registration.registeredRevision === null ||
+
+  registration.registeredRevision >=
+    revision.proposedRevision ||
+
+  !registration.confirmedAt ||
+
+  registration.confirmedAt >
+    revision.resolvedAt
+) {
+            return eventPaymentConflict(
+              'WITHDRAWAL_NOT_ALLOWED',
+
+              'No applicable approved material change exists for this registration.',
+            );
+          }
+
+          /*
+           * Do not apply the ordinary registration
+           * deadline to an exceptional withdrawal.
+           */
+          const deadline =
+            event.startsAt;
+
+          const freeConfirmed =
+            registration.amountDue.isZero() &&
+
+            registration.paymentStatus ===
+              'NOT_REQUIRED';
+
+          const paidConfirmed =
+            registration.amountDue.gt(0) &&
+
+            registration.paymentStatus ===
+              'PAID';
+
+          if (
+            !freeConfirmed &&
+
+            !paidConfirmed
+          ) {
+            return eventPaymentConflict(
+              'WITHDRAWAL_NOT_ALLOWED',
+
+              'The registration does not have valid confirmed participation evidence.',
+            );
+          }
+
+          await this.assertNoUnresolvedAttempt(
+            tx,
+
+            registration.id,
+
+            registration.generation,
+          );
+
+          /*
+           * Find any outstanding ordinary
+           * withdrawal for the same generation.
+           */
+          const existingWithdrawal =
+            await tx.eventWithdrawalRequest.findFirst({
+              where: {
+                registrationId:
+                  registration.id,
+
+                generation:
+                  registration.generation,
+
+                status: {
+                  in: [
+                    'REQUESTED',
+
+                    'APPROVED',
+                  ],
+                },
+              },
+
+              include: {
+                refunds: true,
+              },
+            });
+
+          if (freeConfirmed) {
+            const outstandingPayment =
+              await tx.payment.findFirst({
+                where: {
+                  eventRegistrationId:
+                    registration.id,
+
+                  eventRegistrationGeneration:
+                    registration.generation,
+
+                  status: {
+                    in: [
+                      'PROCESSING',
+
+                      'CONFIRMED',
+
+                      'REFUND_REQUIRED',
+                    ],
+                  },
+                },
+
+                select: {
+                  id: true,
+                },
+              });
+
+            const outstandingRefund =
+              await tx.eventRefund.findFirst({
+                where: {
+                  registrationId:
+                    registration.id,
+
+                  status: {
+                    in: [
+                      'REQUIRED',
+
+                      'PROCESSING',
+
+                      'FAILED',
+                    ],
+                  },
+                },
+
+                select: {
+                  id: true,
+                },
+              });
+
+            if (
+              outstandingPayment ||
+
+              outstandingRefund ||
+
+              existingWithdrawal
+            ) {
+              return eventPaymentConflict(
+                'WITHDRAWAL_NOT_ALLOWED',
+
+                'Existing payment or withdrawal evidence requires reconciliation.',
+              );
+            }
+
+            /*
+             * No administrator approval is needed.
+             *
+             * Record the student exercising the
+             * exceptional entitlement.
+             */
+            const withdrawal =
+              await tx.eventWithdrawalRequest.create({
+                data: {
+                  registrationId:
+                    registration.id,
+
+                  generation:
+                    registration.generation,
+
+                  requestedById:
+                    accountId,
+
+                  kind:
+                    'MATERIAL_CHANGE',
+
+                  status:
+                    'COMPLETED',
+
+                  reason:
+                    normalizedReason,
+
+                  revisionId:
+                    revision.id,
+
+                  requestedAt:
+                    now,
+
+                  deadlineAt:
+                    deadline,
+
+                  decidedAt:
+                    now,
+
+                  decidedById:
+                    accountId,
+
+                  decisionNote:
+                    'Exceptional withdrawal entitlement exercised after an approved material revision.',
+
+                  completedAt:
+                    now,
+                },
+
+                include: {
+                  refunds: true,
+                },
+              });
+
+            const cancelled =
+              await tx.eventRegistration.update({
+                where: {
+                  id:
+                    registration.id,
+                },
+
+                data: {
+                  status:
+                    'CANCELLED',
+
+                  cancelledAt:
+                    now,
+
+                  endReason:
+                    'MATERIAL_CHANGE_WITHDRAWAL',
+                },
+              });
+
+            await tx.eventInvitation.updateMany({
+              where: {
+                registrationId:
+                  registration.id,
+
+                generation:
+                  registration.generation,
+
+                revokedAt: null,
+              },
+
+              data: {
+                revokedAt:
+                  now,
+              },
+            });
+
+            await this.lifecycle.appendHistory(
+              tx,
+
+              {
+                registration:
+                  cancelled,
+
+                kind:
+                  'CANCELLED',
+
+                revision:
+                  event.revision,
+
+                occurredAt:
+                  now,
+
+                actorId:
+                  accountId,
+
+                reason:
+                  'MATERIAL_CHANGE_WITHDRAWAL',
+              },
+            );
+
+            return {
+              withdrawal,
+
+              registrationId:
+                cancelled.id,
+
+              registrationStatus:
+                cancelled.status,
+
+              existingRequest:
+                false,
+            };
+          }
+
+          /*
+           * Paid attendees retain their seat
+           * until actual repayment completes.
+           */
+          const capturedPayments =
+            await tx.payment.findMany({
+              where: {
+                eventRegistrationId:
+                  registration.id,
+
+                eventRegistrationGeneration:
+                  registration.generation,
+
+                status: {
+                  in: [
+                    'CONFIRMED',
+
+                    'REFUND_REQUIRED',
+                  ],
+                },
+              },
+
+              include: {
+                eventRefund: true,
+              },
+
+              take: 2,
+            });
+
+          if (
+            capturedPayments.length !== 1
+          ) {
+            return eventPaymentConflict(
+              'WITHDRAWAL_NOT_ALLOWED',
+
+              'Exactly one applicable captured payment is required.',
+            );
+          }
+
+          const payment =
+            capturedPayments[0];
+
+          assertEventPaymentMatchesQuote(
+            registration,
+
+            payment,
+          );
+
+          const existingRefund =
+            payment.eventRefund;
+
+          if (existingRefund) {
+            if (
+              existingRefund.reason !==
+                'VOLUNTARY' ||
+
+              existingRefund.registrationId !==
+                registration.id ||
+
+              existingRefund.generation !==
+                registration.generation ||
+
+              !existingRefund.amount.eq(
+                payment.amount,
+              ) ||
+
+              existingRefund.currency !==
+                payment.currency ||
+
+              existingRefund.method !==
+                payment.method ||
+
+              existingRefund.status ===
+                'COMPLETED'
+            ) {
+              return eventPaymentConflict(
+                'REFUND_NOT_DUE',
+
+                'The existing refund obligation requires reconciliation.',
+              );
+            }
+          }
+
+          if (
+            payment.status ===
+              'REFUND_REQUIRED' &&
+
+            !existingRefund
+          ) {
+            return eventPaymentConflict(
+              'REFUND_NOT_DUE',
+
+              'Existing refund evidence is missing.',
+            );
+          }
+
+          /*
+           * Do not silently merge unrelated
+           * historical refund obligations.
+           */
+          const unrelatedRefund =
+            await tx.eventRefund.findFirst({
+              where: {
+                registrationId:
+                  registration.id,
+
+                paymentId: {
+                  not:
+                    payment.id,
+                },
+
+                status: {
+                  in: [
+                    'REQUIRED',
+
+                    'PROCESSING',
+
+                    'FAILED',
+                  ],
+                },
+              },
+
+              select: {
+                id: true,
+              },
+            });
+
+          if (unrelatedRefund) {
+            return eventPaymentConflict(
+              'PREVIOUS_REFUND_UNRESOLVED',
+
+              'An unrelated refund obligation requires reconciliation.',
+            );
+          }
+
+          /*
+           * Preserve earlier voluntary request
+           * history rather than rewriting its kind.
+           */
+          if (existingWithdrawal) {
+            if (
+              existingWithdrawal.kind !==
+                'VOLUNTARY' ||
+
+              existingWithdrawal.refunds.some(
+                refund =>
+                  refund.paymentId !==
+                    payment.id ||
+
+                  refund.status ===
+                    'COMPLETED',
+              )
+            ) {
+              return eventPaymentConflict(
+                'WITHDRAWAL_NOT_ALLOWED',
+
+                'The existing withdrawal cannot be safely superseded.',
+              );
+            }
+
+            await tx.eventWithdrawalRequest.update({
+              where: {
+                id:
+                  existingWithdrawal.id,
+              },
+
+              data: {
+                status:
+                  'SUPERSEDED',
+              },
+            });
+          }
+
+          const withdrawal =
+            await tx.eventWithdrawalRequest.create({
+              data: {
+                registrationId:
+                  registration.id,
+
+                generation:
+                  registration.generation,
+
+                requestedById:
+                  accountId,
+
+                reason:
+                  normalizedReason,
+
+                kind:
+                  'MATERIAL_CHANGE',
+
+                status:
+                  'APPROVED',
+
+                revisionId:
+                  revision.id,
+
+                requestedAt:
+                  now,
+
+                deadlineAt:
+                  deadline,
+
+                decidedAt:
+                  now,
+
+                decidedById:
+                  accountId,
+
+                decisionNote:
+                  'Guaranteed full refund entitlement following an approved material revision.',
+              },
+            });
+
+          /*
+           * Preserve existing payment and
+           * provider operation identity.
+           */
+          if (existingRefund) {
+            await tx.eventRefund.update({
+              where: {
+                id:
+                  existingRefund.id,
+              },
+
+              data: {
+                withdrawalRequestId:
+                  withdrawal.id,
+
+                reason:
+                  'MATERIAL_CHANGE',
+
+                status:
+                  existingRefund.status ===
+                    'EXPIRED'
+                    ? 'REQUIRED'
+                    : existingRefund.status,
+              },
+            });
+          } else {
+            await tx.eventRefund.create({
+              data: {
+                paymentId:
+                  payment.id,
+
+                registrationId:
+                  registration.id,
+
+                generation:
+                  registration.generation,
+
+                withdrawalRequestId:
+                  withdrawal.id,
+
+                reason:
+                  'MATERIAL_CHANGE',
+
+                amount:
+                  payment.amount,
+
+                currency:
+                  payment.currency,
+
+                method:
+                  payment.method,
+
+                status:
+                  'REQUIRED',
+
+                idempotencyKey:
+                  `event-refund:${payment.id}`,
+
+                requestedAt:
+                  now,
+              },
+            });
+          }
+
+          /*
+           * Keep the registration CONFIRMED
+           * and paymentStatus PAID.
+           *
+           * Actual repayment will complete
+           * the withdrawal.
+           */
+          const result =
+            await tx.eventWithdrawalRequest.findUniqueOrThrow({
+              where: {
+                id:
+                  withdrawal.id,
+              },
+
+              include: {
+                refunds: true,
+              },
+            });
+
+          return {
+            withdrawal:
+              result,
+
+            registrationId:
+              registration.id,
+
+            registrationStatus:
+              registration.status,
+
+            existingRequest:
+              false,
+          };
+        },
+
+        {
+          isolationLevel:
+            Prisma.TransactionIsolationLevel
+              .ReadCommitted,
+        },
+      ),
+  );
+}
+
   async requestWithdrawal(
     registrationId: string,
     accountId: string,
@@ -925,6 +1684,16 @@ await withEventTransactionRetry(
               'Withdrawal request not found.',
             );
           }
+
+          if (
+  withdrawal.kind !== 'VOLUNTARY'
+) {
+  return eventPaymentConflict(
+    'WITHDRAWAL_NOT_ALLOWED',
+
+    'Material-change withdrawals are guaranteed entitlements and cannot be approved or declined by an administrator.',
+  );
+}
 
           const registration =
             withdrawal.registration;

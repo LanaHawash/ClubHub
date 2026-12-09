@@ -53,6 +53,10 @@ private cursor?: {
   ) {}
 
   onModuleInit(): void {
+
+    if (process.env.NODE_ENV === 'test') {
+  return;
+}
     this.stopping = false;
 
     void this.reconcile();

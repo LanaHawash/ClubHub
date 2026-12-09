@@ -15,6 +15,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 
+
+
 import {
   AccountRole,
 } from '../../generated/prisma/client';
@@ -59,6 +61,10 @@ import {
 import {
   UpdateEventMeetingLinkDto,
 } from './dto/update-event-meeting-link.dto';
+
+import {
+  UpdatePublishedEventMinorDto,
+} from './dto/update-published-event-minor.dto';
 
 @Controller('events')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -188,6 +194,29 @@ removeCollaboratingClub(
     dto.expectedRevision,
   );
 }
+
+
+@Patch(':id/minor')
+updatePublishedMinorFields(
+  @Param('id', ParseUUIDPipe)
+  eventId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+
+  @Body()
+  dto: UpdatePublishedEventMinorDto,
+) {
+  return this.eventManagementService
+    .updatePublishedMinorFields(
+      eventId,
+
+      request.user.id,
+
+      dto,
+    );
+}
+
 @Patch(':id/clubs/:clubId/accept')
 acceptInvitation(
   @Param('id', ParseUUIDPipe)

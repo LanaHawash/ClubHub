@@ -750,19 +750,30 @@ if (
             registration.generation ===
               refund.generation;
 
-          const voluntary =
+         const voluntary =
             refund.reason === 'VOLUNTARY';
 
-          const withdrawal =
+            const materialChange =
+            refund.reason === 'MATERIAL_CHANGE';
+
+            const attendanceWithdrawal =
+            voluntary || materialChange;
+
+            const withdrawal =
             refund.withdrawalRequest;
 
           if (
-            voluntary &&
+            attendanceWithdrawal &&
 
             (
-              !withdrawal ||
+                !withdrawal ||
 
-              withdrawal.kind !== 'VOLUNTARY' ||
+                withdrawal.kind !==
+                (
+                    materialChange
+                    ? 'MATERIAL_CHANGE'
+                    : 'VOLUNTARY'
+                ) ||
 
               withdrawal.status !== 'APPROVED' ||
 
@@ -784,13 +795,88 @@ if (
           ) {
             await finishEvent(
               'RECONCILIATION_REQUIRED',
-              'Voluntary refund lifecycle requires reconciliation.',
-            );
+              'Attendance withdrawal refund lifecycle requires reconciliation.',            );
 
             return result(
               'RECONCILIATION_REQUIRED',
             );
           }
+
+
+          if (materialChange) {
+  if (
+    !withdrawal ||
+
+    !withdrawal.revisionId ||
+
+    !withdrawal.decidedAt ||
+
+    withdrawal.decidedById !==
+      withdrawal.requestedById ||
+
+    withdrawal.requestedById !==
+      registration.accountId ||
+
+    withdrawal.requestedAt >=
+      withdrawal.deadlineAt
+  ) {
+    await finishEvent(
+      'RECONCILIATION_REQUIRED',
+
+      'Material-change refund entitlement evidence is invalid.',
+    );
+
+    return result(
+      'RECONCILIATION_REQUIRED',
+    );
+  }
+
+  const appliedRevision =
+    await tx.eventRevision.findFirst({
+      where: {
+        id:
+          withdrawal.revisionId,
+
+        eventId:
+          registration.eventId,
+
+        state:
+          'APPLIED',
+
+        resolvedAt: {
+          not: null,
+
+          lte:
+            withdrawal.requestedAt,
+        },
+      },
+
+      select: {
+        id: true,
+
+        proposedRevision: true,
+      },
+    });
+
+ if (
+  !appliedRevision ||
+
+  registration.registeredRevision === null ||
+
+  appliedRevision.proposedRevision <=
+    registration.registeredRevision
+) {
+        await finishEvent(
+        'RECONCILIATION_REQUIRED',
+
+        'The refund does not reference an applicable approved material revision.',
+        );
+
+        return result(
+        'RECONCILIATION_REQUIRED',
+        );
+    }
+    }
 
           /*
            * Financial completion is recorded only
@@ -838,9 +924,14 @@ if (
             },
           });
 
-          if (voluntary) {
-            const cancelled =
-              await tx.eventRegistration.update({
+          if (attendanceWithdrawal) {
+  const endReason =
+    materialChange
+      ? 'MATERIAL_CHANGE_WITHDRAWAL'
+      : 'VOLUNTARY_WITHDRAWAL';
+
+    const cancelled =
+    await tx.eventRegistration.update({
                 where: {
                   id: registration.id,
                 },
@@ -854,8 +945,7 @@ if (
                   cancelledAt:
                     processedAt,
 
-                  endReason:
-                    'VOLUNTARY_WITHDRAWAL',
+                 endReason,
                 },
               });
 
@@ -892,8 +982,7 @@ if (
                 occurredAt:
                   processedAt,
 
-                reason:
-                  'VOLUNTARY_WITHDRAWAL',
+                reason:endReason,
               },
             );
           } else if (

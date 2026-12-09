@@ -49,7 +49,11 @@ const approvalEventInclude = {
 
   eligibleMajors: true,
 
-  approvals: true,
+  approvals: {
+    where: {
+      eventRevisionId: null,
+    },
+  },
 } satisfies Prisma.EventInclude;
 
 type ApprovalEvent =
@@ -445,12 +449,16 @@ private async reconcileCurrentReviewers(
         },
       });
 
-    const decision =
-      await tx.eventApproval.findUniqueOrThrow({
-        where: {
-          id: approvalId,
-        },
-      });
+   const decision =
+  await tx.eventApproval.findUniqueOrThrow({
+    where: {
+      id: approvalId,
+
+      eventId,
+
+      eventRevisionId: null,
+    },
+  });
 
     return {
       eventId: event.id,
@@ -713,22 +721,26 @@ if (reconciliation) {
         );
       }
 
-      await tx.eventApproval.update({
-        where: {
-          id: approval.id,
-        },
+     await tx.eventApproval.update({
+  where: {
+    id: approval.id,
 
-        data: {
-          status: decision,
+    eventId,
 
-          reviewerAccountId:
-            accountId,
+    eventRevisionId: null,
+  },
 
-          note,
+  data: {
+    status: decision,
 
-          decidedAt: now,
-        },
-      });
+    reviewerAccountId:
+      accountId,
+
+    note,
+
+    decidedAt: now,
+  },
+});
 
       if (decision === 'REJECTED') {
         // Preserve completed decisions.
@@ -737,6 +749,7 @@ if (reconciliation) {
         await tx.eventApproval.updateMany({
           where: {
             eventId,
+            eventRevisionId: null,
 
             round:
               event.approvalRound,
@@ -785,6 +798,7 @@ if (reconciliation) {
         await tx.eventApproval.count({
           where: {
             eventId,
+            eventRevisionId: null,
 
             round:
               event.approvalRound,

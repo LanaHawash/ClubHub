@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useState,
 } from 'react'
@@ -11,19 +12,40 @@ import type {
   StudentEventQuote,
 } from '../api/events.types'
 
-type QuoteState = {
-  accessToken: string
-  eventId: string
-  quote: StudentEventQuote | null
-  error: string
-}
+import {
+  useRequestState,
+} from './useRequestState'
 
 export function useStudentEventQuote(
   accessToken: string | null,
   eventId: string | null,
 ) {
-  const [result, setResult] =
-    useState<QuoteState | null>(null)
+  const [refreshVersion, setRefreshVersion] =
+    useState(0)
+
+  const enabled =
+    accessToken !== null &&
+    eventId !== null
+
+  const requestKey = JSON.stringify([
+    accessToken,
+    eventId,
+    refreshVersion,
+  ])
+
+  const {
+    data,
+    loading,
+    error,
+    succeed,
+    fail,
+  } = useRequestState<StudentEventQuote>(
+    requestKey,
+  )
+
+  const refresh = useCallback(() => {
+    setRefreshVersion(current => current + 1)
+  }, [])
 
   useEffect(() => {
     if (!accessToken || !eventId) {
@@ -32,10 +54,10 @@ export function useStudentEventQuote(
 
     const controller = new AbortController()
 
-    const token = accessToken
-    const id = eventId
-
-    async function load() {
+    async function load(
+      token: string,
+      id: string,
+    ) {
       try {
         const quote =
           await getStudentEventQuote(
@@ -45,48 +67,36 @@ export function useStudentEventQuote(
           )
 
         if (!controller.signal.aborted) {
-          setResult({
-            accessToken: token,
-            eventId: id,
-            quote,
-            error: '',
-          })
+          succeed(quote)
         }
       } catch (cause) {
         if (!controller.signal.aborted) {
-          setResult({
-            accessToken: token,
-            eventId: id,
-            quote: null,
-            error:
-              cause instanceof Error
-                ? cause.message
-                : 'Unable to load your event price.',
-          })
+          fail(
+            cause instanceof Error
+              ? cause.message
+              : 'Unable to load your event information.',
+          )
         }
       }
     }
 
-    void load()
+    void load(accessToken, eventId)
 
     return () => controller.abort()
-  }, [accessToken, eventId])
-
-  const current =
-    result &&
-    result.accessToken === accessToken &&
-    result.eventId === eventId
-      ? result
-      : null
+  }, [
+    accessToken,
+    eventId,
+    succeed,
+    fail,
+  ])
 
   return {
-    quote: current?.quote ?? null,
+    quote: enabled ? data : null,
 
-    loading:
-      !!accessToken &&
-      !!eventId &&
-      current === null,
+    loading: enabled && loading,
 
-    error: current?.error ?? '',
+    error: enabled ? error ?? '' : '',
+
+    refresh,
   }
 }

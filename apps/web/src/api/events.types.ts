@@ -1,3 +1,12 @@
+import type {
+  EventAvailability,
+  EventRegistrationTier,
+  OwnRegistrationSummary,
+  StudentEventEligibilityReason,
+} from './eventRegistrations.types.ts'
+
+
+
 export type EventStatus =
   | 'DRAFT'
   | 'AWAITING_COLLABORATORS'
@@ -13,12 +22,13 @@ export type EventDeliveryMode =
 export type EventEligibility =
   | 'ALL_STUDENTS'
   | 'CLUB_MEMBERS'
-
 export type EventRegistrationState =
   | 'NOT_REQUIRED'
   | 'OPEN'
   | 'CLOSED'
   | 'UNAVAILABLE'
+  | 'FROZEN'
+  | 'FULL'
 
 export type EventPeriod =
   | 'upcoming'
@@ -215,11 +225,19 @@ export type ManagementEvent = {
 
   blockers: string[]
   submissionErrors: string[]
+legacyHistorical: boolean
 
-  legacyHistorical: boolean
+registrationFrozenAt: string | null
 
-  submittedAt: string | null
-  publishedAt: string | null
+cancelledAt: string | null
+cancelledByAccountId: string | null
+cancellationReason: string | null
+
+expensesFiledAt: string | null
+expensesFiledByAccountId: string | null
+
+submittedAt: string | null
+publishedAt: string | null
 
   createdAt: string
   updatedAt: string
@@ -257,8 +275,15 @@ export type PublicEvent = {
   registrationDeadlineAt: string | null
   registrationState: EventRegistrationState
 
-  capacity: number | null
-  seatsLeft: null
+ capacity: number | null
+
+  confirmedAttendeeCount: number
+
+  remainingSeats: number | null
+
+  seatsLeft: number | null
+
+  frozen: boolean
 
   eligibility: EventEligibility
 
@@ -281,23 +306,30 @@ export type PublicEvent = {
 
 export type StudentEventQuote = {
   eventId: string
+
   eligible: boolean
 
-  reasons: (
-    | 'ACADEMIC_RESTRICTION'
-    | 'MEMBERSHIP_REQUIRED'
-    | 'INACTIVE_ACCOUNT'
-  )[]
+  reasons: StudentEventEligibilityReason[]
 
   isMember: boolean
 
-  tier: 'MEMBER' | 'NON_MEMBER' | null
+  isOrganizer: boolean
+
+  tier: EventRegistrationTier | null
+
   amount: string | null
 
   currency: 'ILS'
+
   registrationState: EventRegistrationState
 
-  canRegister: false
+  canRegister: boolean
+
+  availability: EventAvailability
+
+  ownRegistration: OwnRegistrationSummary | null
+
+  registeredRevision: number
 }
 
 export type EventPage<T> = {

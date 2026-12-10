@@ -3,50 +3,115 @@ import {
   useState,
 } from 'react'
 
-type RequestState<T> = {
-  key: string
+type RequestResult<T> = {
   data: T | null
   error: string | null
+}
+
+type RequestState<T> = {
+  key: string
+
+  generation: number
+
+  result: RequestResult<T> | null
 }
 
 export function useRequestState<T>(
   requestKey: string,
 ) {
-  const [result, setResult] =
-    useState<RequestState<T> | null>(null)
+  const [state, setState] =
+    useState<RequestState<T>>({
+      key: requestKey,
+
+      generation: 0,
+
+      result: null,
+    })
+
+  if (state.key !== requestKey) {
+    setState({
+      key: requestKey,
+
+      generation: state.generation + 1,
+
+      result: null,
+    })
+  }
+
+  const generation = state.generation
 
   const succeed = useCallback(
     (data: T) => {
-      setResult({
-        key: requestKey,
-        data,
-        error: null,
+      setState(current => {
+        if (
+          current.key !== requestKey ||
+
+          current.generation !== generation
+        ) {
+          return current
+        }
+
+        return {
+          ...current,
+
+          result: {
+            data,
+
+            error: null,
+          },
+        }
       })
     },
-    [requestKey],
+
+    [
+      requestKey,
+      generation,
+    ],
   )
 
   const fail = useCallback(
     (error: string) => {
-      setResult({
-        key: requestKey,
-        data: null,
-        error,
+      setState(current => {
+        if (
+          current.key !== requestKey ||
+
+          current.generation !== generation
+        ) {
+          return current
+        }
+
+        return {
+          ...current,
+
+          result: {
+            data: null,
+
+            error,
+          },
+        }
       })
     },
-    [requestKey],
+
+    [
+      requestKey,
+      generation,
+    ],
   )
 
   const current =
-    result?.key === requestKey
-      ? result
+    state.key === requestKey
+      ? state.result
       : null
 
   return {
     data: current?.data ?? null,
+
     error: current?.error ?? null,
+
     loading: current === null,
+
     succeed,
+
     fail,
   }
 }

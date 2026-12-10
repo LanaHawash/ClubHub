@@ -7,7 +7,7 @@ import type {
   EventEligibility,
   EventReviewerType,
   EventStatus,
-} from './events.types'
+} from './events.types.ts'
 
 export type ReviewEvent = {
   id: string

@@ -25,6 +25,8 @@ import type {
   ManagementEvent,
 } from '../api/events.types'
 
+import { useRequestState } from '../hooks/useRequestState'
+
 import {
   formatEventDate,
   formatEventTime,
@@ -33,17 +35,8 @@ import {
   isPastEvent,
 } from '../utils/eventDates'
 
-import {
-  Bar,
-  Btn,
-  Empty,
-  PageHead,
-  Panel,
-  Stat,
-  StatusChip,
-  cx,
-  inputCls,
-} from './EventAdminUI'
+import { Bar, Btn, Empty, PageHead, Panel, Stat, StatusChip } from './EventAdminUI'
+import { cx, inputCls } from '../utils/uiStyles'
 
 import ExpensesPanel from './EventExpensesPanel'
 import EventCollaborations from './EventCollaborations'
@@ -85,17 +78,22 @@ export default function ClubAdminEventDetail({
   onBack,
   onEdit,
 }: Props) {
-  const [event, setEvent] =
-    useState<ManagementEvent | null>(null)
+ const [retry, setRetry] =
+  useState(0)
 
-  const [loading, setLoading] =
-    useState(true)
-
-  const [error, setError] =
-    useState('')
-
-  const [retry, setRetry] =
-    useState(0)
+const {
+  data: event,
+  loading,
+  error,
+  succeed: setEvent,
+  fail: setEventFailure,
+} = useRequestState<ManagementEvent>(
+  JSON.stringify([
+    accessToken,
+    eventId,
+    retry,
+  ]),
+)
 
   const [q, setQ] =
     useState('')
@@ -123,73 +121,70 @@ const [linkVersion, setLinkVersion] =
   } | null>(null)
     const [inviting, setInviting] =
     useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
+ useEffect(() => {
+  const controller = new AbortController()
 
-    let inProgress = false
+  let inProgress = false
 
-    setEvent(null)
-    setLoading(true)
-    setError('')
-
-    async function load() {
-      if (
-        controller.signal.aborted ||
-        inProgress
-      ) {
-        return
-      }
-
-      inProgress = true
-
-      try {
-        const data = await getManagedEvent(
-          accessToken,
-          eventId,
-          controller.signal,
-        )
-
-        if (!controller.signal.aborted) {
-          setEvent(data)
-          setError('')
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : 'Unable to load event.',
-          )
-        }
-      } finally {
-        inProgress = false
-
-        if (!controller.signal.aborted) {
-          setLoading(false)
-        }
-      }
+  async function load() {
+    if (
+      controller.signal.aborted ||
+      inProgress
+    ) {
+      return
     }
 
-    void load()
+    inProgress = true
 
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void load()
+    try {
+      const data = await getManagedEvent(
+        accessToken,
+        eventId,
+        controller.signal,
+      )
+
+      if (!controller.signal.aborted) {
+        setEvent(data)
       }
-    }, 15000)
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setEventFailure(
+          cause instanceof Error
+            ? cause.message
+            : 'Unable to load event.',
+        )
+      }
+    } finally {
+      inProgress = false
+    }
+  }
 
-    function onFocus() {
+  void load()
+
+  const interval = window.setInterval(() => {
+    if (document.visibilityState === 'visible') {
       void load()
     }
+  }, 15000)
 
-    window.addEventListener('focus', onFocus)
+  function onFocus() {
+    void load()
+  }
 
-    return () => {
-      controller.abort()
-      window.clearInterval(interval)
-      window.removeEventListener('focus', onFocus)
-    }
-  }, [accessToken, eventId, retry])
+  window.addEventListener('focus', onFocus)
+
+  return () => {
+    controller.abort()
+    window.clearInterval(interval)
+    window.removeEventListener('focus', onFocus)
+  }
+}, [
+  accessToken,
+  eventId,
+  retry,
+  setEvent,
+  setEventFailure,
+])
 
   const back = (
     <button

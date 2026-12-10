@@ -13,9 +13,8 @@ import {
   Modal,
 } from './PaymentUI'
 
-import MembershipCard, {
-  formatCardDate,
-} from '../pages/MembershipCard'
+import MembershipCard from '../pages/MembershipCard'
+import { formatCardDate } from '../utils/formatCardDate'
 
 import {
   downloadMembershipCard,

@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import { Search } from 'lucide-react'
-import ClubCard, { scopeLabel, useClubs, useClubEligibility, type ClubScope } from '../components/ClubCard'
+import ClubCard from '../components/ClubCard'
+import { type ClubScope } from '../api/clubs.types'
+import { scopeLabel } from '../utils/clubPresentation'
+import { useClubEligibility } from '../hooks/useClubEligibility'
+import { useClubs } from '../hooks/usePublicClubs'
 
 const CLUBS_PER_PAGE = 6
 const categories = [

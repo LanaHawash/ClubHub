@@ -1,7 +1,8 @@
+import { useEffect } from 'react'
+
 import {
-  useEffect,
-  useState,
-} from 'react'
+  useRequestState,
+} from './useRequestState'
 
 type EffectiveFees = {
   firstTimeFee: string
@@ -18,15 +19,23 @@ export function useClubMembershipFees(
   accessToken: string,
   clubId: string,
 ) {
-  const [fees, setFees] =
-    useState<EffectiveFees | null>(null)
+  const requestKey = JSON.stringify([
+    accessToken,
+    clubId,
+  ])
+
+  const {
+    data: fees,
+    succeed,
+    fail,
+  } = useRequestState<EffectiveFees | null>(
+    requestKey,
+  )
 
   useEffect(() => {
     const controller = new AbortController()
 
     let requesting = false
-
-    setFees(null)
 
     async function load() {
       if (
@@ -61,7 +70,7 @@ export function useClubMembershipFees(
           await response.json()
 
         if (!controller.signal.aborted) {
-          setFees(
+          succeed(
             data.registrationAvailable
               ? data.effectiveFees
               : null,
@@ -69,7 +78,7 @@ export function useClubMembershipFees(
         }
       } catch {
         if (!controller.signal.aborted) {
-          setFees(null)
+          fail('Unable to load membership fees.')
         }
       } finally {
         requesting = false
@@ -103,6 +112,8 @@ export function useClubMembershipFees(
   }, [
     accessToken,
     clubId,
+    succeed,
+    fail,
   ])
 
   return fees

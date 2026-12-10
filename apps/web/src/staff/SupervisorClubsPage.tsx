@@ -12,10 +12,7 @@ import {
   Eyebrow,
 } from '../components/PaymentUI'
 
-import {
-  clubTone,
-  getClubInitials,
-} from '../components/ClubCard'
+import { clubTone, getClubInitials } from '../utils/clubPresentation'
 
 import StaffClubMembers
   from './StaffClubMembers'

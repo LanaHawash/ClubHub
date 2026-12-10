@@ -11,11 +11,8 @@ import {
   eventLocalDate,
 } from '../utils/eventDates'
 
-import {
-  Btn,
-  Panel,
-  inputCls,
-} from './EventAdminUI'
+import { Btn, Panel } from './EventAdminUI'
+import { inputCls } from '../utils/uiStyles'
 
 export default function EventExpensesPanel({
   event: e,

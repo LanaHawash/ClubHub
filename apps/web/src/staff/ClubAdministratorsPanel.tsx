@@ -32,7 +32,22 @@ async function readError(response: Response): Promise<string> {
   return Array.isArray(data.message) ? data.message.join(' ') : data.message || `Request failed (${response.status})`
 }
 
-export default function ClubAdministratorsPanel({ clubId, accessToken }: Props) {
+export default function ClubAdministratorsPanel(props: Props) {
+  return (
+    <ClubAdministratorsContent
+      key={JSON.stringify([
+        props.clubId,
+        props.accessToken,
+      ])}
+      {...props}
+    />
+  )
+}
+
+function ClubAdministratorsContent({
+  clubId,
+  accessToken,
+}: Props) {
   const [assignments, setAssignments] = useState<Assignment[]>([])
   const [board, setBoard] = useState<BoardAppointment[]>([])
   const [selection, setSelection] = useState<Record<Position, string>>({ PRESIDENT: '', SECOND_ADMIN: '' })
@@ -41,36 +56,104 @@ export default function ClubAdministratorsPanel({ clubId, accessToken }: Props) 
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const reload = useCallback(async (signal?: AbortSignal) => {
-    const headers = { Authorization: `Bearer ${accessToken}` }
-    const [assignmentsResponse, boardResponse] = await Promise.all([
-      fetch(`/api/clubs/${clubId}/admin-assignments`, { headers, signal, cache: 'no-store' }),
-      fetch(`/api/clubs/${clubId}/board`, { headers, signal, cache: 'no-store' }),
-    ])
-    if (!assignmentsResponse.ok) throw new Error(await readError(assignmentsResponse))
-    if (!boardResponse.ok) throw new Error(await readError(boardResponse))
-    const [assigned, members]: [Assignment[], BoardAppointment[]] = await Promise.all([
-      assignmentsResponse.json(), boardResponse.json(),
-    ])
-    if (!signal?.aborted) {
-      setAssignments(assigned)
-      setBoard(members)
+ const fetchAdministration = useCallback(
+  async (signal?: AbortSignal) => {
+    const headers = {
+      Authorization: `Bearer ${accessToken}`,
     }
-  }, [clubId, accessToken])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    setLoading(true)
-    setError('')
-    setNotice('')
-    setSelection({ PRESIDENT: '', SECOND_ADMIN: '' })
-    reload(controller.signal)
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Unable to load club administration')
-      })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    return () => controller.abort()
-  }, [reload])
+    const [
+      assignmentsResponse,
+      boardResponse,
+    ] = await Promise.all([
+      fetch(
+        `/api/clubs/${clubId}/admin-assignments`,
+        {
+          headers,
+          signal,
+          cache: 'no-store',
+        },
+      ),
+
+      fetch(
+        `/api/clubs/${clubId}/board`,
+        {
+          headers,
+          signal,
+          cache: 'no-store',
+        },
+      ),
+    ])
+
+    if (!assignmentsResponse.ok) {
+      throw new Error(
+        await readError(assignmentsResponse),
+      )
+    }
+
+    if (!boardResponse.ok) {
+      throw new Error(
+        await readError(boardResponse),
+      )
+    }
+
+    const [assigned, members]: [
+      Assignment[],
+      BoardAppointment[],
+    ] = await Promise.all([
+      assignmentsResponse.json(),
+      boardResponse.json(),
+    ])
+
+    return {
+      assigned,
+      members,
+    }
+  },
+  [clubId, accessToken],
+)
+
+const reload = useCallback(
+  async (signal?: AbortSignal) => {
+    const result =
+      await fetchAdministration(signal)
+
+    if (!signal?.aborted) {
+      setAssignments(result.assigned)
+      setBoard(result.members)
+    }
+  },
+  [fetchAdministration],
+)
+
+      useEffect(() => {
+  const controller = new AbortController()
+
+  fetchAdministration(controller.signal)
+    .then(result => {
+      if (!controller.signal.aborted) {
+        setAssignments(result.assigned)
+        setBoard(result.members)
+        setError('')
+      }
+    })
+    .catch((err: unknown) => {
+      if (!controller.signal.aborted) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load club administration',
+        )
+      }
+    })
+    .finally(() => {
+      if (!controller.signal.aborted) {
+        setLoading(false)
+      }
+    })
+
+  return () => controller.abort()
+}, [fetchAdministration])
 
   // Refresh after board appointments are changed in the adjacent panel.
   useEffect(() => {

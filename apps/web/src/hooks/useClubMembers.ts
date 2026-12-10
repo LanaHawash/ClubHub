@@ -1,3 +1,4 @@
+import { useRequestState } from './useRequestState'
 import {
   useCallback,
   useEffect,
@@ -17,18 +18,23 @@ export function useClubMembers(
 
   clubId: string,
 ) {
-  const [data, setData] =
-    useState<ClubMembersResponse | null>(null)
-
-  const [loading, setLoading] =
-    useState(true)
-
-  const [error, setError] =
-    useState<string | null>(null)
-
   const [refreshVersion, setRefreshVersion] =
     useState(0)
 
+
+  const requestKey = JSON.stringify([
+    accessToken, clubId, refreshVersion,
+  ])
+
+  const {
+    data,
+    loading,
+    error,
+    succeed,
+    fail,
+  } = useRequestState<ClubMembersResponse>(
+    requestKey,
+  )
   const refresh = useCallback(() => {
     setRefreshVersion(
       previous => previous + 1,
@@ -41,9 +47,6 @@ export function useClubMembers(
 
     let requesting = false
 
-    setData(null)
-    setLoading(true)
-    setError(null)
 
     async function load() {
       if (
@@ -66,14 +69,11 @@ export function useClubMembers(
           )
 
         if (!controller.signal.aborted) {
-          setData(result)
-          setError(null)
+          succeed(result)
         }
       } catch (cause) {
         if (!controller.signal.aborted) {
-          setData(null)
-
-          setError(
+          fail(
             cause instanceof Error
               ? cause.message
               : 'Unable to load club members.',
@@ -81,10 +81,6 @@ export function useClubMembers(
         }
       } finally {
         requesting = false
-
-        if (!controller.signal.aborted) {
-          setLoading(false)
-        }
       }
     }
 
@@ -159,6 +155,8 @@ export function useClubMembers(
     accessToken,
     clubId,
     refreshVersion,
+    succeed,
+    fail,
   ])
 
   return {

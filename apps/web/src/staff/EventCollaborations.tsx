@@ -13,12 +13,9 @@ import type {
   ManagementEvent,
 } from '../api/events.types'
 
-import {
-  Btn,
-  Chip,
-  Panel,
-  inputCls,
-} from './EventAdminUI'
+import { Btn, Chip, Panel } from './EventAdminUI'
+import { inputCls } from '../utils/uiStyles'
+import { useRequestState } from '../hooks/useRequestState'
 
 type Props = {
   accessToken: string
@@ -79,16 +76,8 @@ export default function EventCollaborations({
   onChanged,
   onRefresh,
 }: Props) {
-  const [clubs, setClubs] =
-    useState<EventClubSummary[]>([])
 
   const [selectedClubId, setSelectedClubId] =
-    useState('')
-
-  const [loading, setLoading] =
-    useState(false)
-
-  const [directoryError, setDirectoryError] =
     useState('')
 
   const [error, setError] =
@@ -103,76 +92,102 @@ export default function EventCollaborations({
     event.managementRole === 'ORGANIZER' &&
     event.permissions.canEdit
 
-  useEffect(() => {
-    if (!inviting || !canManage) return
+    const requestKey = JSON.stringify([
+  accessToken,
+  event.id,
+  inviting,
+  canManage,
+])
 
-    const controller = new AbortController()
+const {
+  data,
+  loading,
+  error: directoryError,
+  succeed,
+  fail,
+} = useRequestState<EventClubSummary[]>(
+  requestKey,
+)
 
-    setLoading(true)
-    setDirectoryError('')
-    setSelectedClubId('')
+const clubs = data ?? []
 
-    async function loadClubs() {
-      try {
-        const collected: EventClubSummary[] = []
+const [previousRequestKey, setPreviousRequestKey] =
+  useState(requestKey)
 
-        let page = 1
-        let totalPages = 1
+if (previousRequestKey !== requestKey) {
+  setPreviousRequestKey(requestKey)
+  setSelectedClubId('')
+}
+useEffect(() => {
+  if (!inviting || !canManage) {
+    return
+  }
 
-        do {
-          const response = await fetch(
-            `/api/clubs?page=${page}&limit=100`,
-            {
-              signal: controller.signal,
-              cache: 'no-store',
-            },
-          )
+  const controller = new AbortController()
 
-          if (!response.ok) {
-            throw new Error('Unable to load clubs.')
-          }
+  async function loadClubs() {
+    try {
+      const collected: EventClubSummary[] = []
 
-          const result =
-            await response.json() as ClubDirectoryPage
+      let page = 1
 
-          collected.push(...result.data)
-
-          totalPages = result.meta.totalPages
-          page += 1
-        } while (
-          page <= totalPages &&
-          !controller.signal.aborted
+      while (!controller.signal.aborted) {
+        const response = await fetch(
+          `/api/clubs?page=${page}&limit=100`,
+          {
+            signal: controller.signal,
+            cache: 'no-store',
+          },
         )
 
-        if (!controller.signal.aborted) {
-          setClubs(
-            Array.from(
-              new Map(
-                collected.map(club => [club.id, club]),
-              ).values(),
-            ),
-          )
+        if (!response.ok) {
+          throw new Error('Unable to load clubs.')
         }
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          setDirectoryError(
-            cause instanceof Error
-              ? cause.message
-              : 'Unable to load clubs.',
-          )
+
+        const result =
+          await response.json() as ClubDirectoryPage
+
+        collected.push(...result.data)
+
+        if (page >= result.meta.totalPages) {
+          break
         }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false)
-        }
+
+        page += 1
+      }
+
+      if (!controller.signal.aborted) {
+        succeed(
+          Array.from(
+            new Map(
+              collected.map(club => [
+                club.id,
+                club,
+              ]),
+            ).values(),
+          ),
+        )
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        fail(
+          cause instanceof Error
+            ? cause.message
+            : 'Unable to load clubs.',
+        )
       }
     }
+  }
 
-    void loadClubs()
+  void loadClubs()
 
-    return () => controller.abort()
-  }, [inviting, canManage])
-
+  return () => controller.abort()
+}, [
+  inviting,
+  canManage,
+  succeed,
+  fail,
+])
   const availableClubs = clubs
     .filter(club =>
       club.id !== event.clubId &&

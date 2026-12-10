@@ -13,12 +13,8 @@ import {
   Wifi,
 } from 'lucide-react'
 
-import {
-  Btn,
-  Eyebrow,
-  cx,
-  inputCls,
-} from '../components/PaymentUI'
+import { Btn, Eyebrow } from '../components/PaymentUI'
+import { cx, inputCls } from '../utils/uiStyles'
 
 import {
   initiateOnlinePayment,

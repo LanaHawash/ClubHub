@@ -12,10 +12,7 @@ import {
 import ClubAdminMoney from './ClubAdminMoney'
 import ClubAdminMembers from './ClubAdminMembers'
 import ClubAdminOverview from './ClubAdminOverview'
-import {
-  clubTone,
-  getClubInitials,
-} from '../components/ClubCard'
+import { clubTone, getClubInitials } from '../utils/clubPresentation'
 
 import ClubAdminEvents from './ClubAdminEvents'
 import ClubAdminEventDetail from './ClubAdminEventDetail'
@@ -25,6 +22,7 @@ import type {
   ManagementEvent,
 } from '../api/events.types'
 
+import { useRequestState } from '../hooks/useRequestState'
 
 
 type Club = {
@@ -60,8 +58,25 @@ const NAV = [
 
 // Visual shell is ported from Figma Make src/admin/AdminApp.tsx.
 // No Figma demo store, fabricated statistics, or hardcoded club records.
-export default function ClubAdminDashboard({ accessToken, clubId, onBack, onSignOut }: Props) {
-  const [overview, setOverview] = useState<Overview | null>(null)
+export default function ClubAdminDashboard(props: Props) {
+  return (
+    <ClubAdminDashboardContent
+      key={JSON.stringify([
+        props.clubId,
+        props.accessToken,
+      ])}
+      {...props}
+    />
+  )
+}
+
+function ClubAdminDashboardContent({
+  accessToken,
+  clubId,
+  onBack,
+  onSignOut,
+}: Props) {
+
   const [section, setSection] = useState<Section>('')
   const [selectedEventId, setSelectedEventId] =
   useState<string | null>(null)
@@ -122,48 +137,80 @@ function backToEventList() {
     behavior: 'instant',
   })
 }
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+ const {
+  data: overview,
+  loading,
+  error,
+  succeed,
+  fail,
+} = useRequestState<Overview>(
+  JSON.stringify([accessToken, clubId]),
+)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    setLoading(true)
-    setError('')
-    setOverview(null)
-    async function load() {
-      try {
-        const response = await fetch(`/api/clubs/${clubId}/admin/overview`, {
+useEffect(() => {
+  const controller = new AbortController()
+
+  async function load() {
+    try {
+      const response = await fetch(
+        `/api/clubs/${clubId}/admin/overview`,
+        {
           signal: controller.signal,
           cache: 'no-store',
-          headers: { Authorization: `Bearer ${accessToken}` },
-        })
-        if (response.status === 403) throw new Error('Your club administrator assignment is no longer active.')
-        if (!response.ok) throw new Error(`Unable to load club (${response.status}).`)
-        const data: Overview = await response.json()
-        if (!controller.signal.aborted) setOverview(data)
-      } catch (cause) {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Unable to load club.')
-      } finally {
-        if (!controller.signal.aborted) setLoading(false)
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
+        },
+      )
+
+      if (response.status === 403) {
+        throw new Error(
+          'Your club administrator assignment is no longer active.',
+        )
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          `Unable to load club (${response.status}).`,
+        )
+      }
+
+      const data: Overview = await response.json()
+
+      if (!controller.signal.aborted) {
+        succeed(data)
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        fail(
+          cause instanceof Error
+            ? cause.message
+            : 'Unable to load club.',
+        )
       }
     }
-    void load()
-    return () => controller.abort()
-  }, [accessToken, clubId])
-  useEffect(() => {
-  setEventEditor(null)
-  setSelectedEventId(null)
-}, [clubId])
+  }
 
-  useEffect(() => {
-    window.scrollTo({
-      top: 0,
-      left: 0,
-      behavior: 'instant',
-    })
-  }, [section])
-  const club = overview?.club
-  
+  void load()
+
+  return () => controller.abort()
+}, [
+  accessToken,
+  clubId,
+  succeed,
+  fail,
+])
+
+useEffect(() => {
+  window.scrollTo({
+    top: 0,
+    left: 0,
+    behavior: 'instant',
+  })
+}, [section])
+
+const club = overview?.club
+
   const initials = club
     ? getClubInitials(club.name).slice(0, 3)
     : 'CH'

@@ -99,7 +99,21 @@ function formatRegistrationDay(value: string) {
     year: "numeric",
   }).format(new Date(`${value}T12:00:00Z`));
 }
-export default function ClubManagementDetailPage({
+export default function ClubManagementDetailPage(
+  props: ClubManagementDetailPageProps,
+) {
+  return (
+    <ClubManagementDetailContent
+      key={JSON.stringify([
+        props.clubId,
+        props.accessToken,
+      ])}
+      {...props}
+    />
+  )
+}
+
+function ClubManagementDetailContent({
   clubId,
   accessToken,
   onBack,
@@ -170,6 +184,31 @@ export default function ClubManagementDetailPage({
     "overview" | "members" | "events" | "finance"
   >("overview");
 
+const membershipConfigKey = JSON.stringify([
+  club?.id,
+  club?.membershipSettings?.configVersion,
+]);
+
+const [previousConfigKey, setPreviousConfigKey] =
+  useState(membershipConfigKey);
+
+if (previousConfigKey !== membershipConfigKey) {
+  setPreviousConfigKey(membershipConfigKey);
+
+  setRegistrationMode(
+    club?.membershipSettings?.registrationMode ??
+      "ALWAYS_OPEN",
+  );
+
+  setFirstTimeFee(
+    club?.membershipSettings?.pendingFirstTimeFee ?? "",
+  );
+
+  setRenewalFee(
+    club?.membershipSettings?.pendingRenewalFee ?? "",
+  );
+}
+
   useEffect(() => {
     const controller = new AbortController();
 
@@ -221,11 +260,6 @@ export default function ClubManagementDetailPage({
 
     return () => controller.abort();
   }, [clubId, accessToken]);
-  useEffect(() => {
-    setRegistrationMode(
-      club?.membershipSettings?.registrationMode ?? "ALWAYS_OPEN",
-    );
-  }, [club?.id, club?.membershipSettings?.configVersion]);
   async function refreshMembershipClub() {
     if (!club) return;
 
@@ -600,12 +634,6 @@ export default function ClubManagementDetailPage({
     void loadEligibilityCatalog();
     return () => controller.abort();
   }, []);
-  useEffect(() => {
-    const settings = club?.membershipSettings;
-
-    setFirstTimeFee(settings?.pendingFirstTimeFee ?? "");
-    setRenewalFee(settings?.pendingRenewalFee ?? "");
-  }, [club?.id, club?.membershipSettings?.configVersion]);
 
   async function saveEligibility() {
     if (!club || eligibilitySaving) return;

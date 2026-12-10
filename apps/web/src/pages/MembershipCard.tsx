@@ -1,13 +1,9 @@
+import { formatCardDate } from '../utils/formatCardDate'
 import { UserRound } from 'lucide-react'
 
-import {
-  clubTone,
-  getClubInitials,
-} from '../components/ClubCard'
+import { clubTone, getClubInitials } from '../utils/clubPresentation'
 
-import {
-  cx,
-} from '../components/PaymentUI'
+import { cx } from '../utils/uiStyles'
 
 import type {
   StudentMembership,
@@ -22,14 +18,7 @@ type MembershipCardProps = {
   className?: string
 }
 
-export function formatCardDate(value: string) {
-  return new Intl.DateTimeFormat('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Hebron',
-  }).format(new Date(value))
-}
+
 
 function membershipScope(
   classification: StudentMembership['club']['classification'],
@@ -105,7 +94,7 @@ export default function MembershipCard({
         <div>
 
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] opacity-70">
-            Member · {membershipScope(club.classification)}
+            Member ֲ· {membershipScope(club.classification)}
           </p>
 
           <p className="mt-1 max-w-[12rem] font-display text-2xl leading-none">

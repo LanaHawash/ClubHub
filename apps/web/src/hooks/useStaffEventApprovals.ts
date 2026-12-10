@@ -1,9 +1,10 @@
 import {
   useCallback,
   useEffect,
-  useRef,
   useState,
 } from 'react'
+
+import { useRequestState } from './useRequestState'
 
 import {
   getPendingEventApprovals,
@@ -55,29 +56,28 @@ async function loadAllPages<T>(
 export function useStaffEventApprovals(
   accessToken: string,
 ) {
-  const [pending, setPending] =
-    useState<PendingEventApproval[]>([])
+  const [retry, setRetry] = useState(0)
 
-  const [decisions, setDecisions] =
-    useState<StaffApprovalDecision[]>([])
+  const requestKey = JSON.stringify([
+    accessToken,
+    retry,
+  ])
 
-  const [loading, setLoading] =
-    useState(true)
+  const {
+    data,
+    loading,
+    error,
+    succeed,
+    fail,
+  } = useRequestState<{
+    pending: PendingEventApproval[]
+    decisions: StaffApprovalDecision[]
+  }>(requestKey)
 
-  const [error, setError] =
-    useState('')
-
-  const [refreshing, setRefreshing] =
-    useState(false)
-
-  const [retry, setRetry] =
-    useState(0)
-
-  const requestVersion = useRef(0)
+  const pending = data?.pending ?? []
+  const decisions = data?.decisions ?? []
 
   const refresh = useCallback(() => {
-    requestVersion.current += 1
-    setRefreshing(true)
     setRetry(value => value + 1)
   }, [])
 
@@ -85,8 +85,6 @@ export function useStaffEventApprovals(
     const controller = new AbortController()
 
     let inProgress = false
-
-    setRefreshing(true)
 
     async function load() {
       if (
@@ -97,8 +95,6 @@ export function useStaffEventApprovals(
       }
 
       inProgress = true
-
-      const version = requestVersion.current
 
       try {
         const [
@@ -126,15 +122,12 @@ export function useStaffEventApprovals(
           ),
         ])
 
-        if (
-          controller.signal.aborted ||
-          version !== requestVersion.current
-        ) {
+        if (controller.signal.aborted) {
           return
         }
 
-        setPending(
-          Array.from(
+        succeed({
+          pending: Array.from(
             new Map(
               pendingResults.map(item => [
                 item.approvalId,
@@ -142,10 +135,8 @@ export function useStaffEventApprovals(
               ]),
             ).values(),
           ),
-        )
 
-        setDecisions(
-          Array.from(
+          decisions: Array.from(
             new Map(
               decisionResults.map(item => [
                 item.id,
@@ -153,15 +144,10 @@ export function useStaffEventApprovals(
               ]),
             ).values(),
           ),
-        )
-
-        setError('')
+        })
       } catch (cause) {
-        if (
-          !controller.signal.aborted &&
-          version === requestVersion.current
-        ) {
-          setError(
+        if (!controller.signal.aborted) {
+          fail(
             cause instanceof Error
               ? cause.message
               : 'Unable to load event approvals.',
@@ -169,23 +155,13 @@ export function useStaffEventApprovals(
         }
       } finally {
         inProgress = false
-
-        if (
-          !controller.signal.aborted &&
-          version === requestVersion.current
-        ) {
-          setLoading(false)
-          setRefreshing(false)
-        }
       }
     }
 
     void load()
 
     const interval = window.setInterval(() => {
-      if (
-        document.visibilityState === 'visible'
-      ) {
+      if (document.visibilityState === 'visible') {
         void load()
       }
     }, 15000)
@@ -194,10 +170,7 @@ export function useStaffEventApprovals(
       void load()
     }
 
-    window.addEventListener(
-      'focus',
-      onFocus,
-    )
+    window.addEventListener('focus', onFocus)
 
     return () => {
       controller.abort()
@@ -209,7 +182,12 @@ export function useStaffEventApprovals(
         onFocus,
       )
     }
-  }, [accessToken, retry])
+  }, [
+    accessToken,
+    retry,
+    succeed,
+    fail,
+  ])
 
   return {
     pending,
@@ -219,8 +197,8 @@ export function useStaffEventApprovals(
     decisionCount: decisions.length,
 
     loading,
-    refreshing,
-    error,
+    refreshing: loading,
+    error: error ?? '',
 
     refresh,
   }

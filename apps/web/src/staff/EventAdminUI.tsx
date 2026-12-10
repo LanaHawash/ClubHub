@@ -1,3 +1,5 @@
+﻿import { cx } from '../utils/uiStyles'
+import { EVENT_STATUS } from '../utils/eventStatus'
 import type {
   ButtonHTMLAttributes,
   ReactNode,
@@ -7,12 +9,9 @@ import type {
   EventStatus,
 } from '../api/events.types'
 
-export const cx = (
-  ...a: (string | false | undefined | null)[]
-) => a.filter(Boolean).join(' ')
 
-export const inputCls =
-  'w-full rounded-xl border border-ink/20 bg-white px-4 py-3 text-[15px] outline-none transition placeholder:text-ink/40 focus:border-ink focus:ring-4 focus:ring-rose/25'
+
+
 
 type BtnProps =
   ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -92,44 +91,6 @@ export function Eyebrow({
       {children}
     </p>
   )
-}
-
-export const EVENT_STATUS: Record<
-  EventStatus,
-  {
-    label: string
-    cls: string
-  }
-> = {
-  DRAFT: {
-    label: 'Draft',
-    cls: 'bg-ink/10 text-ink-2',
-  },
-
-  AWAITING_COLLABORATORS: {
-    label: 'Awaiting collaborators',
-    cls: 'bg-butter text-ink',
-  },
-
-  PENDING_APPROVAL: {
-    label: 'Awaiting approval',
-    cls: 'bg-butter text-ink',
-  },
-
-  REJECTED: {
-    label: 'Needs changes',
-    cls: 'bg-rose-soft text-[#8a1f47]',
-  },
-
-  PUBLISHED: {
-    label: 'Published',
-    cls: 'bg-mint text-[#16342a]',
-  },
-
-  CANCELLED: {
-    label: 'Cancelled',
-    cls: 'bg-ink/10 text-ink-2',
-  },
 }
 
 export function StatusChip({

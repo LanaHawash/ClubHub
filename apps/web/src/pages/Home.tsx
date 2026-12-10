@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ArrowRight, Clock, MapPin, ChevronLeft,ChevronRight,Megaphone, } from 'lucide-react'
 
-import ClubCard, { scopeLabel, useClubs, useClubEligibility } from '../components/ClubCard'
+import ClubCard from '../components/ClubCard'
+import { scopeLabel } from '../utils/clubPresentation'
+import { useClubEligibility } from '../hooks/useClubEligibility'
+import { useClubs } from '../hooks/usePublicClubs'
 import EventCard from '../components/EventCard'
 import EventFeed from '../components/EventFeed'
 import EventModal from '../components/EventModal'

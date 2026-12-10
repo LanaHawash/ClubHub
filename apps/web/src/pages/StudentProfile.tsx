@@ -7,12 +7,9 @@ import {
   Mail,
   QrCode,
 } from 'lucide-react'
-import { formatCardDate } from './MembershipCard'
+import { formatCardDate } from '../utils/formatCardDate'
 
-import {
-  clubTone,
-  getClubInitials,
-} from '../components/ClubCard'
+import { clubTone, getClubInitials } from '../utils/clubPresentation'
 import StudentProfilePhoto from '../components/StudentProfilePhoto'
 import { Btn } from '../components/PaymentUI'
 

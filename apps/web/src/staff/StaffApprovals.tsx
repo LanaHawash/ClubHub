@@ -34,15 +34,8 @@ import {
   formatEventTime,
 } from '../utils/eventDates'
 
-import {
-  Btn,
-  Chip,
-  Empty,
-  PageHead,
-  Panel,
-  inputCls,
-  cx,
-} from './EventAdminUI'
+import { Btn, Chip, Empty, PageHead, Panel } from './EventAdminUI'
+import { inputCls, cx } from '../utils/uiStyles'
 
 type Props = {
   accessToken: string

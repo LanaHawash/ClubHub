@@ -10,7 +10,7 @@ import {
   BadgeCheck,
   Lock,
 } from 'lucide-react'
-import { clubTone, getClubInitials } from '../components/ClubCard'
+import { clubTone, getClubInitials } from '../utils/clubPresentation'
 import {
   membershipUtcToDate,
   membershipUtcToInclusiveClosingDate,
@@ -42,6 +42,8 @@ import EventFeed, {
 } from '../components/EventFeed'
 
 import EventModal from '../components/EventModal'
+
+import { useRequestState } from '../hooks/useRequestState'
 
 import {
   getClubPublicEvents,
@@ -285,7 +287,19 @@ function BoardAvatar({
   )
 }
 
-export default function ClubPage({
+export default function ClubPage(props: ClubPageProps) {
+  return (
+    <ClubPageContent
+      key={JSON.stringify([
+        props.clubId,
+        props.accessToken,
+      ])}
+      {...props}
+    />
+  )
+}
+
+function ClubPageContent({
   clubId,
 
   onBack,
@@ -304,14 +318,7 @@ export default function ClubPage({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [leadershipError, setLeadershipError] = useState(false)
-  const [upcomingEvents, setUpcomingEvents] =
-  useState<EventFeedData[]>([])
 
-const [eventsLoading, setEventsLoading] =
-  useState(true)
-
-const [eventsError, setEventsError] =
-  useState('')
 
 const [eventsRetry, setEventsRetry] =
   useState(0)
@@ -342,13 +349,27 @@ const [paymentError, setPaymentError] =
 
 const [membershipRefresh, setMembershipRefresh] =
   useState(0)
-  useEffect(() => {
-  const controller = new AbortController()
 
-  setUpcomingEvents([])
-  setSelectedEventId(null)
-  setEventsLoading(true)
-  setEventsError('')
+const eventsRequestKey = JSON.stringify([
+  clubId,
+  eventsRetry,
+  membershipRefresh,
+])
+
+const {
+  data: eventResults,
+  loading: eventsLoading,
+  error: eventsError,
+  succeed: setEventResults,
+  fail: setEventFailure,
+} = useRequestState<EventFeedData[]>(
+  eventsRequestKey,
+)
+
+const upcomingEvents = eventResults ?? []
+
+useEffect(() => {
+  const controller = new AbortController()
 
   async function loadEvents() {
     try {
@@ -359,21 +380,17 @@ const [membershipRefresh, setMembershipRefresh] =
       )
 
       if (!controller.signal.aborted) {
-        setUpcomingEvents(
+        setEventResults(
           events.map(toFeedEvent),
         )
       }
     } catch (cause) {
       if (!controller.signal.aborted) {
-        setEventsError(
+        setEventFailure(
           cause instanceof Error
             ? cause.message
             : 'Unable to load upcoming events.',
         )
-      }
-    } finally {
-      if (!controller.signal.aborted) {
-        setEventsLoading(false)
       }
     }
   }
@@ -381,7 +398,13 @@ const [membershipRefresh, setMembershipRefresh] =
   void loadEvents()
 
   return () => controller.abort()
-}, [clubId, eventsRetry, membershipRefresh])
+}, [
+  clubId,
+  eventsRetry,
+  membershipRefresh,
+  setEventResults,
+  setEventFailure,
+])
 
 const paymentSubmissionRef =
   useRef(false)
@@ -585,19 +608,12 @@ const [clubResponse, leadershipResponse] = await Promise.all([
     return () => controller.abort()
   }, [clubId, membershipRefresh])
 
-  useEffect(() => {
-  setCardOpen(false)
-  setSelectedMembershipCard(null)
-  setMembershipCardStudent(null)
-  setCardAccessToken(null)
-  setCardLoading(false)
-  setCardError(null)
-
+ useEffect(() => {
   return () => {
     cardRequestRef.current?.abort()
     cardRequestRef.current = null
   }
-}, [clubId, accessToken])
+}, [])
 async function openMembershipCard(
   requestedStatus: 'ACTIVE' | 'EXPIRED',
 ) {

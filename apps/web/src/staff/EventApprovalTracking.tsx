@@ -23,6 +23,8 @@ import {
   Panel,
 } from './EventAdminUI'
 
+import { useRequestState } from '../hooks/useRequestState'
+
 type Props = {
   accessToken: string
   event: ManagementEvent
@@ -93,15 +95,6 @@ export default function EventApprovalTracking({
   const [showHistory, setShowHistory] =
     useState(false)
 
-  const [history, setHistory] =
-    useState<EventApprovalHistory | null>(null)
-
-  const [loading, setLoading] =
-    useState(false)
-
-  const [error, setError] =
-    useState('')
-
   const [retry, setRetry] =
     useState(0)
 
@@ -110,54 +103,67 @@ export default function EventApprovalTracking({
     event.managementRole === 'SUPERVISOR' ||
     event.managementRole === 'DEANSHIP'
 
-  useEffect(() => {
-    if (!showHistory || !canViewHistory) return
+    const requestKey = JSON.stringify([
+  accessToken,
+  event.id,
+  event.revision,
+  event.approvalRound,
+  event.updatedAt,
+  showHistory,
+  canViewHistory,
+  retry,
+])
 
-    const controller = new AbortController()
+const {
+  data: history,
+  loading,
+  error,
+  succeed,
+  fail,
+} = useRequestState<EventApprovalHistory>(
+  requestKey,
+)
 
-    setLoading(true)
-    setError('')
-    setHistory(null)
+ useEffect(() => {
+  if (!showHistory || !canViewHistory) {
+    return
+  }
 
-    async function load() {
-      try {
-        const result = await getEventApprovalHistory(
-          accessToken,
-          event.id,
-          controller.signal,
+  const controller = new AbortController()
+
+  async function load() {
+    try {
+      const result = await getEventApprovalHistory(
+        accessToken,
+        event.id,
+        controller.signal,
+      )
+
+      if (!controller.signal.aborted) {
+        succeed(result)
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        fail(
+          cause instanceof Error
+            ? cause.message
+            : 'Unable to load approval history.',
         )
-
-        if (!controller.signal.aborted) {
-          setHistory(result)
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : 'Unable to load approval history.',
-          )
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false)
-        }
       }
     }
+  }
 
-    void load()
+  void load()
 
-    return () => controller.abort()
-  }, [
-    accessToken,
-    event.id,
-    event.revision,
-    event.approvalRound,
-    event.updatedAt,
-    showHistory,
-    canViewHistory,
-    retry,
-  ])
+  return () => controller.abort()
+}, [
+  accessToken,
+  event.id,
+  showHistory,
+  canViewHistory,
+  succeed,
+  fail,
+])
 
   const waiting =
     event.status === 'PENDING_APPROVAL'

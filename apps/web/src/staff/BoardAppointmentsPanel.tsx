@@ -134,7 +134,22 @@ function Avatar({ member }: { member: BoardAppointment }) {
   )
 }
 
-export default function BoardAppointmentsPanel({ clubId, accessToken }: Props) {
+export default function BoardAppointmentsPanel(props: Props) {
+  return (
+    <BoardAppointmentsContent
+      key={JSON.stringify([
+        props.clubId,
+        props.accessToken,
+      ])}
+      {...props}
+    />
+  )
+}
+
+function BoardAppointmentsContent({
+  clubId,
+  accessToken,
+}: Props) {
   const [current, setCurrent] = useState<BoardAppointment[]>([])
   const [history, setHistory] = useState<BoardAppointment[]>([])
   const [loading, setLoading] = useState(true)
@@ -145,8 +160,18 @@ export default function BoardAppointmentsPanel({ clubId, accessToken }: Props) {
   const [editPosition, setEditPosition] = useState('')
   const [adding, setAdding] = useState(false)
   const [search, setSearch] = useState('')
-  const [candidates, setCandidates] = useState<Candidate[]>([])
+  const [candidateResult, setCandidateResult] =
+  useState<{
+    query: string
+    items: Candidate[] } | null>(null)
   const [selected, setSelected] = useState<{ studentId: string; name: string; universityId: string } | null>(null)
+  const candidates =
+  adding &&
+  !selected &&
+  search.trim().length >= 2 &&
+  candidateResult?.query === search.trim()
+    ? candidateResult.items
+    : []
   const [position, setPosition] = useState('')
   const [startDate, setStartDate] = useState(today())
   const [endDate, setEndDate] = useState('')
@@ -172,11 +197,9 @@ const creationRef =
   const controller =
     new AbortController()
 
-  let requesting = false
+ let requesting = false
 
-  setLoading(true)
-
-  async function load() {
+async function load() {
     if (
       requesting ||
       controller.signal.aborted
@@ -274,23 +297,59 @@ const creationRef =
   }
 }, [clubId, accessToken])
 
-  useEffect(() => {
-    if (!adding || selected || search.trim().length < 2) { setCandidates([]); return }
-    const controller = new AbortController()
-    const timer = window.setTimeout(async () => {
-      try {
-        const results = await api<Candidate[] | { data: Candidate[] }>(
-          `/api/students/board-candidates?search=${encodeURIComponent(search.trim())}`,
-          accessToken,
-          { signal: controller.signal },
-        )
-        if (!controller.signal.aborted) setCandidates(Array.isArray(results) ? results : results.data ?? [])
-      } catch (reason) {
-        if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : 'Unable to search students.')
+ useEffect(() => {
+  if (
+    !adding ||
+    selected ||
+    search.trim().length < 2
+  ) {
+    return
+  }
+
+  const query = search.trim()
+  const controller = new AbortController()
+
+  const timer = window.setTimeout(async () => {
+    try {
+      const results = await api<
+        Candidate[] | { data: Candidate[] }
+      >(
+        `/api/students/board-candidates?search=${encodeURIComponent(query)}`,
+        accessToken,
+        { signal: controller.signal },
+      )
+
+      if (!controller.signal.aborted) {
+        setCandidateResult({
+          query,
+          items: Array.isArray(results)
+            ? results
+            : results.data ?? [],
+        })
       }
-    }, 300)
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [adding, selected, search, accessToken])
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        setCandidateResult(null)
+
+        setError(
+          reason instanceof Error
+            ? reason.message
+            : 'Unable to search students.',
+        )
+      }
+    }
+  }, 300)
+
+  return () => {
+    controller.abort()
+    window.clearTimeout(timer)
+  }
+}, [
+  adding,
+  selected,
+  search,
+  accessToken,
+])
 
   async function perform(operation: () => Promise<unknown>, message: string) {
     setBusy(true); setError(''); setSuccess('')
@@ -366,7 +425,7 @@ const creationRef =
     setAdding(false)
     setSelected(null)
     setSearch('')
-    setCandidates([])
+    setCandidateResult(null)
     setPosition('')
     setStartDate(today())
     setEndDate('')
@@ -458,7 +517,7 @@ const creationRef =
           <h2 className="font-display text-3xl">Club board</h2>
           <p className="mt-2 text-sm text-ink-2">Board members are registered ClubHub students. Positions are assigned by Deanship.</p>
         </div>
-        <button type="button" disabled={busy} onClick={() => { setAdding((value) => !value); setError(''); setSuccess('') }} className="inline-flex items-center gap-2 rounded-full border border-ink/25 px-4 py-2 text-sm font-semibold hover:bg-ink hover:text-paper disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={() => { setAdding((value) => !value); setCandidateResult(null); setError(''); setSuccess('') }} className="inline-flex items-center gap-2 rounded-full border border-ink/25 px-4 py-2 text-sm font-semibold hover:bg-ink hover:text-paper disabled:opacity-50">
           <Plus size={16} /> Add board member
         </button>
       </div>
@@ -469,14 +528,14 @@ const creationRef =
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="relative sm:col-span-2">
               <label className="mb-1.5 block text-sm font-semibold" htmlFor="board-student-search">Search by student name or university ID</label>
-              <div className="relative"><Search size={17} className="absolute left-3 top-3.5 text-ink-2" /><input id="board-student-search" value={search} onChange={(event) => { setSearch(event.target.value); setSelected(null) }} placeholder="Type a name or university ID" autoComplete="off" className="w-full rounded-xl border border-ink/20 bg-white py-3 pl-10 pr-4 outline-none focus:border-ink" /></div>
+              <div className="relative"><Search size={17} className="absolute left-3 top-3.5 text-ink-2" /><input id="board-student-search" value={search} onChange={(event) => { setSearch(event.target.value); setSelected(null); setCandidateResult(null) }} placeholder="Type a name or university ID" autoComplete="off" className="w-full rounded-xl border border-ink/20 bg-white py-3 pl-10 pr-4 outline-none focus:border-ink" /></div>
               {selected && <p className="mt-1 text-xs font-semibold text-ink-2">Selected: {selected.name} · {selected.universityId}</p>}
               {!selected && candidates.length > 0 && <ul className="mt-2 max-h-48 overflow-y-auto rounded-xl border border-ink/10 bg-white shadow-sm">{candidates.map((item) => {
                 const student = item.student ?? item
                 const studentId = item.studentId ?? student.id ?? item.id ?? ''
                 const name = student.fullName ?? item.fullName ?? ''
                 const universityId = student.universityId ?? item.universityId ?? ''
-                return <li key={studentId}><button type="button" className="w-full px-4 py-3 text-left text-sm hover:bg-paper" onClick={() => { setSelected({ studentId, name, universityId }); setSearch(`${name} · ${universityId}`); setCandidates([]) }}>{name} · {universityId}</button></li>
+                return <li key={studentId}><button type="button" className="w-full px-4 py-3 text-left text-sm hover:bg-paper" onClick={() => { setSelected({ studentId, name, universityId }); setSearch(`${name} · ${universityId}`); setCandidateResult(null) }}>{name} · {universityId}</button></li>
               })}</ul>}
             </div>
             <label className="text-sm font-semibold">Role / position<input value={position} onChange={(event) => setPosition(event.target.value)} placeholder="e.g. Secretary" className="mt-1.5 w-full rounded-xl border border-ink/20 bg-white px-4 py-3 font-normal" /></label>

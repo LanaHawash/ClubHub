@@ -1,4 +1,6 @@
+
 import { useEffect, useState } from 'react'
+import { useRequestState } from './useRequestState'
 
 import {
   getManagedEvents,
@@ -19,105 +21,113 @@ export function useClubOverviewEvents(
   accessToken: string,
   clubId: string,
 ) {
-  const [events, setEvents] =
-    useState<ManagementEvent[]>([])
-
-  const [invitations, setInvitations] =
-    useState<EventInvitation[]>([])
-
-  const [loading, setLoading] =
-    useState(true)
-
-  const [error, setError] =
-    useState('')
 
   const [retry, setRetry] =
     useState(0)
+
+    const requestKey = JSON.stringify([
+  accessToken,
+  clubId,
+  retry,
+])
+
+const {
+  data,
+  loading,
+  error,
+  succeed,
+  fail,
+} = useRequestState<{
+  events: ManagementEvent[]
+  invitations: EventInvitation[]
+}>(requestKey)
+
+const events = data?.events ?? []
+const invitations = data?.invitations ?? []
 
   useEffect(() => {
     const controller = new AbortController()
 
     let inProgress = false
 
-    setEvents([])
-    setInvitations([])
-    setLoading(true)
-    setError('')
 
-    async function loadEvents() {
-      const collected: ManagementEvent[] = []
 
-      let page = 1
-      let total = 0
+   async function loadEvents() {
+  const collected: ManagementEvent[] = []
 
-      do {
-        const result = await getManagedEvents(
-          accessToken,
-          clubId,
-          {
-            page,
-            limit: 100,
-          },
-          controller.signal,
-        )
+  let page = 1
 
-        collected.push(...result.items)
-        total = result.total
-        page += 1
+  while (!controller.signal.aborted) {
+    const result = await getManagedEvents(
+      accessToken,
+      clubId,
+      {
+        page,
+        limit: 100,
+      },
+      controller.signal,
+    )
 
-        if (result.items.length === 0) break
-      } while (
-        collected.length < total &&
-        !controller.signal.aborted
-      )
+    collected.push(...result.items)
 
-      return Array.from(
-        new Map(
-          collected.map(item => [
-            item.id,
-            item,
-          ]),
-        ).values(),
-      )
+    if (
+      result.items.length === 0 ||
+      collected.length >= result.total
+    ) {
+      break
     }
 
-    async function loadInvitations() {
-      const collected: EventInvitation[] = []
+    page += 1
+  }
 
-      let page = 1
-      let total = 0
+  return Array.from(
+    new Map(
+      collected.map(item => [
+        item.id,
+        item,
+      ]),
+    ).values(),
+  )
+}
 
-      do {
-        const result = await getEventInvitations(
-          accessToken,
-          clubId,
-          {
-            page,
-            limit: 100,
-            status: 'PENDING',
-          },
-          controller.signal,
-        )
+   async function loadInvitations() {
+  const collected: EventInvitation[] = []
 
-        collected.push(...result.items)
-        total = result.total
-        page += 1
+  let page = 1
 
-        if (result.items.length === 0) break
-      } while (
-        collected.length < total &&
-        !controller.signal.aborted
-      )
+  while (!controller.signal.aborted) {
+    const result = await getEventInvitations(
+      accessToken,
+      clubId,
+      {
+        page,
+        limit: 100,
+        status: 'PENDING',
+      },
+      controller.signal,
+    )
 
-      return Array.from(
-        new Map(
-          collected.map(item => [
-            item.id,
-            item,
-          ]),
-        ).values(),
-      )
+    collected.push(...result.items)
+
+    if (
+      result.items.length === 0 ||
+      collected.length >= result.total
+    ) {
+      break
     }
+
+    page += 1
+  }
+
+  return Array.from(
+    new Map(
+      collected.map(item => [
+        item.id,
+        item,
+      ]),
+    ).values(),
+  )
+}
 
     async function load() {
       if (
@@ -138,26 +148,23 @@ export function useClubOverviewEvents(
           loadInvitations(),
         ])
 
-        if (!controller.signal.aborted) {
-          setEvents(eventResults)
-          setInvitations(invitationResults)
-          setError('')
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : 'Unable to load event information.',
-          )
-        }
-      } finally {
-        inProgress = false
-
-        if (!controller.signal.aborted) {
-          setLoading(false)
-        }
-      }
+       if (!controller.signal.aborted) {
+        succeed({
+          events: eventResults,
+          invitations: invitationResults,
+        })
+}
+    } catch (cause) {
+  if (!controller.signal.aborted) {
+    fail(
+      cause instanceof Error
+        ? cause.message
+        : 'Unable to load event information.',
+    )
+  }
+    } finally {
+      inProgress = false
+    }
     }
 
     void load()
@@ -184,10 +191,12 @@ export function useClubOverviewEvents(
       )
     }
   }, [
-    accessToken,
-    clubId,
-    retry,
-  ])
+  accessToken,
+  clubId,
+  retry,
+  succeed,
+  fail,
+])
 
   const upcoming = events
     .filter(
@@ -231,8 +240,8 @@ export function useClubOverviewEvents(
     awaitingCollaborators,
     pendingInvitations,
 
-    loading,
-    error,
+   loading,
+error: error ?? '',
 
     refresh: () =>
       setRetry(value => value + 1),

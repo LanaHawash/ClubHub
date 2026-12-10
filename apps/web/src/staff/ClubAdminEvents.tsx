@@ -27,14 +27,10 @@ import {
   isPastEvent,
 } from '../utils/eventDates'
 
-import {
-  Btn,
-  Chip,
-  Empty,
-  PageHead,
-  StatusChip,
-  cx,
-} from './EventAdminUI'
+import { Btn, Chip, Empty, PageHead, StatusChip } from './EventAdminUI'
+import { cx } from '../utils/uiStyles'
+
+import { useRequestState } from '../hooks/useRequestState'
 
 import EventRegistrationProgress from './EventRegistrationProgress'
 
@@ -115,20 +111,13 @@ export default function ClubAdminEvents({
   onOpen,
   onEdit,
 }: Props) {
-  const [events, setEvents] =
-    useState<ManagementEvent[]>([])
+
 
   const [tab, setTab] =
     useState<Tab>('upcoming')
 
-  const [loading, setLoading] =
-    useState(true)
-
   const [refreshing, setRefreshing] =
     useState(false)
-
-  const [error, setError] =
-    useState('')
 
   const [actionError, setActionError] =
     useState('')
@@ -142,101 +131,100 @@ export default function ClubAdminEvents({
   const [now, setNow] =
     useState(() => new Date())
 
-  useEffect(() => {
-    const controller =
-      new AbortController()
-
-    let requestInProgress = false
-    let initial = true
-
-    setLoading(true)
-    setError('')
-    setEvents([])
-
-    async function load() {
-      if (
-        controller.signal.aborted ||
-        requestInProgress
-      ) {
-        return
-      }
-
-      requestInProgress = true
-
-      if (!initial) {
-        setRefreshing(true)
-      }
-
-      try {
-        const result =
-          await loadAllEvents(
-            accessToken,
-            clubId,
-            controller.signal,
-          )
-
-        if (!controller.signal.aborted) {
-          setEvents(result)
-          setError('')
-          setNow(new Date())
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          setError(
-            cause instanceof Error
-              ? cause.message
-              : 'Unable to load events.',
-          )
-        }
-      } finally {
-        requestInProgress = false
-
-        if (!controller.signal.aborted) {
-          initial = false
-
-          setLoading(false)
-          setRefreshing(false)
-        }
-      }
-    }
-
-    void load()
-
-    const interval = window.setInterval(
-      () => {
-        if (
-          document.visibilityState === 'visible'
-        ) {
-          void load()
-        }
-      },
-      15000,
-    )
-
-    function onFocus() {
-      void load()
-    }
-
-    window.addEventListener(
-      'focus',
-      onFocus,
-    )
-
-    return () => {
-      controller.abort()
-
-      window.clearInterval(interval)
-
-      window.removeEventListener(
-        'focus',
-        onFocus,
-      )
-    }
-  }, [
+    const {
+  data,
+  loading,
+  error,
+  succeed: setEvents,
+  fail: setEventsFailure,
+} = useRequestState<ManagementEvent[]>(
+  JSON.stringify([
     accessToken,
     clubId,
     retry,
-  ])
+  ]),
+)
+
+const events = useMemo(
+  () => data ?? [],
+  [data],
+)
+
+ useEffect(() => {
+  const controller = new AbortController()
+
+  let requestInProgress = false
+  let initial = true
+
+  async function load() {
+    if (
+      controller.signal.aborted ||
+      requestInProgress
+    ) {
+      return
+    }
+
+    requestInProgress = true
+
+    if (!initial) {
+      setRefreshing(true)
+    }
+
+    try {
+      const result = await loadAllEvents(
+        accessToken,
+        clubId,
+        controller.signal,
+      )
+
+      if (!controller.signal.aborted) {
+        setEvents(result)
+        setNow(new Date())
+      }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        setEventsFailure(
+          cause instanceof Error
+            ? cause.message
+            : 'Unable to load events.',
+        )
+      }
+    } finally {
+      requestInProgress = false
+
+      if (!controller.signal.aborted) {
+        initial = false
+        setRefreshing(false)
+      }
+    }
+  }
+
+  void load()
+
+  const interval = window.setInterval(() => {
+    if (document.visibilityState === 'visible') {
+      void load()
+    }
+  }, 15000)
+
+  function onFocus() {
+    void load()
+  }
+
+  window.addEventListener('focus', onFocus)
+
+  return () => {
+    controller.abort()
+    window.clearInterval(interval)
+    window.removeEventListener('focus', onFocus)
+  }
+}, [
+  accessToken,
+  clubId,
+  retry,
+  setEvents,
+  setEventsFailure,
+])
 
   const tabs = useMemo(() => {
     return {
@@ -321,13 +309,6 @@ export default function ClubAdminEvents({
         event.id,
         event.revision,
       )
-
-      setEvents(current =>
-        current.filter(
-          item => item.id !== event.id,
-        ),
-      )
-
       setRetry(current => current + 1)
     } catch (cause) {
       setActionError(

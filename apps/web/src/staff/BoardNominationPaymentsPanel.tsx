@@ -12,10 +12,8 @@ import {
   Search,
 } from 'lucide-react'
 
-import {
-  Btn,
-  inputCls,
-} from '../components/PaymentUI'
+import { Btn } from '../components/PaymentUI'
+import { inputCls } from '../utils/uiStyles'
 
 import {
   getPendingBoardCashPayments,

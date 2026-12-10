@@ -70,7 +70,7 @@ async function fetchAllClubs(
   const allClubs: Club[] = []
 
   let page = 1
-  let totalPages = 1
+  let totalPages: number
 
   do {
     const response = await fetch(
@@ -169,9 +169,9 @@ export default function ClubsManagementPage({
         if (!controller.signal.aborted) setLoading(false)
       }
     }
-    void loadClubs()
-    return () => controller.abort()
-  }, [])
+   void loadClubs()
+return () => controller.abort()
+}, [accessToken])
 // Sprint 3.4: Load supervisors for club assignments.
 
 

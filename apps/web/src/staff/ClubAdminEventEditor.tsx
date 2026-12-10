@@ -5,7 +5,8 @@ import type { ManagementEvent } from "../api/events.types";
 import { getEventAcademicOptions, type EventFacultyGroup } from "../api/eventAcademics";
 import { createEditorForm, toEventContent, EVENT_CATEGORIES, type EventEditorForm } from "../utils/eventEditorForm";
 import { validateEventEditor } from "../utils/eventEditorValidation";
-import { Btn, cx, inputCls, Empty, Field, PageHead, Panel } from "./EventAdminUI";
+import { Btn, Empty, Field, PageHead, Panel } from './EventAdminUI'
+import { cx, inputCls } from '../utils/uiStyles'
 
 const FAC_TINT = [
   { body: "bg-lilac/25", head: "bg-lilac/50" },

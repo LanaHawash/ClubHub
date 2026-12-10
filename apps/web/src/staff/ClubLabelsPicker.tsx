@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Plus, X } from 'lucide-react'
+import { useRequestState } from '../hooks/useRequestState'
 
 type Label = { id: string; name: string }
 
@@ -19,29 +20,57 @@ type Props = {
 // Exact pill, +, input and button classes come from Figma Make src/staff/Clubs.tsx.
 // Only state and data-loading behavior have been adapted for the real API.
 export default function ClubLabelsPicker({ value, onChange, refreshKey, disabled = false }: Props) {
-  const [catalog, setCatalog] = useState<Label[]>([])
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
+ const {
+  data,
+  loading,
+  error: loadError,
+  succeed,
+  fail,
+} = useRequestState<Label[]>(
+  JSON.stringify([refreshKey]),
+)
+
+const catalog = data ?? []
   const [open, setOpen] = useState(false)
   const [text, setText] = useState('')
   const [error, setError] = useState<string | null>(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    setLoading(true)
-    setLoadError(null)
-    fetch('/api/labels', { signal: controller.signal })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`Unable to load labels (${res.status})`)
-        return (await res.json()) as Label[]
-      })
-      .then(setCatalog)
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) setLoadError(err instanceof Error ? err.message : 'Unable to load labels')
-      })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
-    return () => controller.abort()
-  }, [refreshKey])
+ useEffect(() => {
+  const controller = new AbortController()
+
+  fetch('/api/labels', {
+    signal: controller.signal,
+  })
+    .then(async response => {
+      if (!response.ok) {
+        throw new Error(
+          `Unable to load labels (${response.status})`,
+        )
+      }
+
+      return await response.json() as Label[]
+    })
+    .then(labels => {
+      if (!controller.signal.aborted) {
+        succeed(labels)
+      }
+    })
+    .catch((err: unknown) => {
+      if (!controller.signal.aborted) {
+        fail(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load labels',
+        )
+      }
+    })
+
+  return () => controller.abort()
+}, [
+  refreshKey,
+  succeed,
+  fail,
+])
 
   const selectedIds = useMemo(() => new Set(value.labelIds), [value.labelIds])
   const key = (name: string) => name.trim().replace(/\s+/g, ' ').toLocaleLowerCase()

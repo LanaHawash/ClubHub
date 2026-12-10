@@ -116,8 +116,31 @@ function App() {
   const [selectedClubId, setSelectedClubId] = useState<string | null>(null)
 
   const sessionVersionRef = useRef(0)
-  const [clubAdminAssignment, setClubAdminAssignment] =
-    useState<ClubAdminAssignment | null>(null)
+ const [clubAdminResult, setClubAdminResult] =
+  useState<{
+    accountId: string
+    accessToken: string
+    assignment: ClubAdminAssignment | null
+  } | null>(null)
+
+const studentAccountId =
+  session?.account.role === 'STUDENT'
+    ? session.account.id
+    : null
+
+const studentAccessToken =
+  session?.account.role === 'STUDENT'
+    ? session.accessToken
+    : null
+
+const clubAdminAssignment =
+  studentAccountId &&
+  studentAccessToken &&
+  clubAdminResult?.accountId === studentAccountId &&
+  clubAdminResult.accessToken === studentAccessToken
+    ? clubAdminResult.assignment
+    : null
+
 
   const [managedClubId, setManagedClubId] =
     useState<string | null>(null)
@@ -223,15 +246,27 @@ useEffect(() => {
   }
 }, [session])
 useEffect(() => {
-  if (!session || session.account.role !== 'STUDENT') {
-    setClubAdminAssignment(null)
+  if (!studentAccountId || !studentAccessToken) {
     return
   }
 
   const controller = new AbortController()
-  const accessToken = session.accessToken
+
+  const accountId = studentAccountId
+  const accessToken = studentAccessToken
+
+  let inProgress = false
 
   async function loadAssignment() {
+    if (
+      inProgress ||
+      controller.signal.aborted
+    ) {
+      return
+    }
+
+    inProgress = true
+
     try {
       const response = await fetch(
         '/api/clubs/my-admin-assignments',
@@ -252,18 +287,28 @@ useEffect(() => {
         await response.json()
 
       if (!controller.signal.aborted) {
-        setClubAdminAssignment(assignments[0] ?? null)
+        setClubAdminResult({
+          accountId,
+          accessToken,
+          assignment: assignments[0] ?? null,
+        })
       }
     } catch {
       if (!controller.signal.aborted) {
-        setClubAdminAssignment(null)
+        setClubAdminResult({
+          accountId,
+          accessToken,
+          assignment: null,
+        })
       }
+    } finally {
+      inProgress = false
     }
   }
 
   void loadAssignment()
 
-  const refreshOnFocus = () => {
+  function refreshOnFocus() {
     void loadAssignment()
   }
 
@@ -271,9 +316,17 @@ useEffect(() => {
 
   return () => {
     controller.abort()
-    window.removeEventListener('focus', refreshOnFocus)
+
+    window.removeEventListener(
+      'focus',
+      refreshOnFocus,
+    )
   }
-}, [session?.account.id, session?.account.role, session?.accessToken])
+}, [
+  studentAccountId,
+  studentAccessToken,
+])
+
   function handleSignedIn(
   account: SignedInAccount,
   accessToken: string,
@@ -297,11 +350,15 @@ setPage(
         : 'home'
 )
 }
-
 async function handleSignOut() {
   sessionVersionRef.current += 1
 
+  setClubAdminResult(null)
+  setManagedClubId(null)
+
   setSession(null)
+  setClubAdminResult(null)
+  setManagedClubId(null)
   setPage('home')
 
   try {

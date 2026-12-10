@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import EventModal from '../components/EventModal'
 
-
+import { useRequestState } from '../hooks/useRequestState'
 import {
   getPublicEvents,
 } from '../api/events'
@@ -30,37 +30,58 @@ export default function Events({
   accessToken?: string | null
   onClubClick?: (clubId: string) => void
 }) {
-  const [period, setPeriod] = useState<Period>('upcoming')
-  const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
-  const [events, setEvents] = useState<EventFeedData[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [retry, setRetry] = useState(0)
+      const [period, setPeriod] = useState<Period>('upcoming')
+      const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
+    const [retry, setRetry] = useState(0)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    setLoading(true)
-    setError(null)
+    const requestKey = JSON.stringify([
+      period,
+      retry,
+    ])
 
-   getPublicEvents(
-  { period },
-  controller.signal,
-)
+    const {
+      data,
+      loading,
+      error,
+      succeed,
+      fail,
+    } = useRequestState<EventFeedData[]>(requestKey)
 
-      .then((data) => {
-        if (!Array.isArray(data)) throw new Error('Unexpected events response')
-        if (!controller.signal.aborted) setEvents(data.map(toFeedEvent))
-      })
-      .catch((err: unknown) => {
-        if (!controller.signal.aborted) {
-          setError(err instanceof Error ? err.message : 'Unable to load events')
-          setEvents([])
-        }
-      })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    const events = data ?? []
 
-    return () => controller.abort()
-  }, [period, retry])
+ useEffect(() => {
+  const controller = new AbortController()
+
+  getPublicEvents(
+    { period },
+    controller.signal,
+  )
+    .then(data => {
+      if (!Array.isArray(data)) {
+        throw new Error('Unexpected events response')
+      }
+
+      if (!controller.signal.aborted) {
+        succeed(data.map(toFeedEvent))
+      }
+    })
+    .catch((err: unknown) => {
+      if (!controller.signal.aborted) {
+        fail(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load events',
+        )
+      }
+    })
+
+  return () => controller.abort()
+}, [
+  period,
+  retry,
+  succeed,
+  fail,
+])
 
   const periodLabel = useMemo(() => period === 'upcoming' ? 'Upcoming events' : 'Past events', [period])
 
@@ -74,7 +95,10 @@ export default function Events({
 
         <div className="mb-8 flex flex-wrap gap-2" role="group" aria-label="Event period">
           {(['upcoming', 'past'] as const).map((item) => (
-            <button key={item} type="button" aria-pressed={period === item}onClick={() => setPeriod(item)}
+            <button key={item} type="button" aria-pressed={period === item}onClick={() => {
+              setSelectedEventId(null)
+              setPeriod(item)
+            }}
               className={`rounded-full border px-5 py-2.5 text-sm font-semibold transition ${period === item ? 'border-ink bg-ink text-paper' : 'border-ink/20 hover:border-ink'}`}>
               {item === 'upcoming' ? 'Upcoming Events' : 'Past Events'}
             </button>

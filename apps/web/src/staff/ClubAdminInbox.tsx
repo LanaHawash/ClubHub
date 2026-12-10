@@ -18,14 +18,8 @@ import {
   formatEventDeadline,
 } from '../utils/eventDates'
 
-import {
-  Btn,
-  Chip,
-  Empty,
-  PageHead,
-  cx,
-  inputCls,
-} from './EventAdminUI'
+import { Btn, Chip, Empty, PageHead } from './EventAdminUI'
+import { cx, inputCls } from '../utils/uiStyles'
 
 type Props = {
   accessToken: string

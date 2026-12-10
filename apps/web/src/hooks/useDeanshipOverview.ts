@@ -1,3 +1,4 @@
+
 import {
   useEffect,
   useState,
@@ -85,9 +86,8 @@ async function loadClubs<T extends { id: string }>(
   const collected = new Map<string, T>()
 
   let page = 1
-  let totalPages = 1
 
-  do {
+  while (!signal.aborted) {
     const result = await request<ClubPage<T>>(
       `${path}?page=${page}&limit=100`,
       accessToken,
@@ -98,12 +98,12 @@ async function loadClubs<T extends { id: string }>(
       collected.set(club.id, club)
     }
 
-    totalPages = result.meta.totalPages
+    if (page >= result.meta.totalPages) {
+      break
+    }
+
     page += 1
-  } while (
-    page <= totalPages &&
-    !signal.aborted
-  )
+  }
 
   return Array.from(collected.values())
 }

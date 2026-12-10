@@ -6,11 +6,8 @@ import {
   Search,
 } from 'lucide-react'
 
-import {
-  Btn,
-  Eyebrow,
-  inputCls,
-} from '../components/PaymentUI'
+import { Btn, Eyebrow } from '../components/PaymentUI'
+import { inputCls } from '../utils/uiStyles'
 
 import {
   useClubMembers,

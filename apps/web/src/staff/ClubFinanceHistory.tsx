@@ -9,9 +9,7 @@ import {
   Receipt,
 } from 'lucide-react'
 
-import {
-  inputCls,
-} from '../components/PaymentUI'
+import { inputCls } from '../utils/uiStyles'
 
 import type {
   ConfirmedMembershipPayment,

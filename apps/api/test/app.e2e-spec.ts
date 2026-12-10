@@ -4,8 +4,9 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 import {
-  finishTestDatabaseIsolation,
-} from './helpers/setup-test-database-isolation';
+  closeTestDatabaseResource,
+  trackTestDatabaseResource,
+} from './helpers/test-database-resource';
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
 
@@ -14,7 +15,10 @@ describe('AppController (e2e)', () => {
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
+    app = trackTestDatabaseResource(
+      moduleFixture.createNestApplication(),
+      (application) => application.close(),
+    );
     await app.init();
   });
 
@@ -27,11 +31,7 @@ describe('AppController (e2e)', () => {
 
   afterEach(async () => {
     if (app) {
-      await app.close();
+      await closeTestDatabaseResource(app);
     }
-  });
-
-  afterAll(async () => {
-    await finishTestDatabaseIsolation();
   });
 });

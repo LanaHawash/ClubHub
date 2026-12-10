@@ -23,33 +23,31 @@ export class ClubEligibilityService {
     clubId: string,
     db: Prisma.TransactionClient = this.prisma,
   ): Promise<EligibilityResult> {
-    const [account, club] = await Promise.all([
-      db.account.findUnique({
-        where: { id: accountId },
-        select: {
-          universityStudent: {
-            select: {
-              majorId: true,
-              major: {
-                select: { facultyId: true },
-              },
+    const account = await db.account.findUnique({
+      where: { id: accountId },
+      select: {
+        universityStudent: {
+          select: {
+            majorId: true,
+            major: {
+              select: { facultyId: true },
             },
           },
         },
-      }),
+      },
+    });
 
-      db.club.findUnique({
-        where: { id: clubId },
-        select: {
-          status: true,
-          classification: true,
-          facultyId: true,
-          eligibleMajors: {
-            select: { majorId: true },
-          },
+    const club = await db.club.findUnique({
+      where: { id: clubId },
+      select: {
+        status: true,
+        classification: true,
+        facultyId: true,
+        eligibleMajors: {
+          select: { majorId: true },
         },
-      }),
-    ]);
+      },
+    });
 
     if (!club) {
       throw new NotFoundException('Club not found');

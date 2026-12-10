@@ -32,10 +32,10 @@ import { EventWithdrawalExpirationService } from '../src/modules/payments/event-
 import { assertEventPaymentMatchesQuote } from '../src/shared/events/event-payment-rules';
 import { EventWithdrawalRecoveryScheduler } from '../src/modules/payments/event-withdrawal-recovery.scheduler';
 import { EventRefundProviderEventsService } from '../src/modules/payments/event-refund-provider-events.service';
+import { reconcileEventInvitations } from '../src/shared/events/event-invitation-lifecycle';
+import { startEventTestQueryProfile } from './helpers/event-test-query-profile';
 import * as eventClock from '../src/shared/events/event-lock';
-import {
-  finishTestDatabaseIsolation,
-} from './helpers/setup-test-database-isolation';
+import { closeTestDatabaseResource, trackTestDatabaseResource } from './helpers/test-database-resource';
 
 import {
   SimulatedPaymentTimeoutService,
@@ -212,7 +212,7 @@ describe('Sprint 8B - Event management integration', () => {
       );
     }
 
-    prisma = new PrismaService();
+    prisma = trackTestDatabaseResource(new PrismaService(), client => client.$disconnect());
 
     await prisma.$connect();
 
@@ -229,15 +229,6 @@ describe('Sprint 8B - Event management integration', () => {
     publicService = new EventsService(prisma);
   });
 
-  afterAll(async () => {
-    try {
-      if (prisma) {
-        await prisma.$disconnect();
-      }
-    } finally {
-      await finishTestDatabaseIsolation();
-    }
-  });
 
   async function createStudent() {
     const id = suffix();
@@ -469,7 +460,7 @@ describe('Sprint 8B - Event management integration', () => {
     expectedRevision: number,
   ): SaveEventDto {
     const {
-      organizerClubId,
+      organizerClubId: _organizerClubId,
       ...content
     } = dto;
 
@@ -15083,7 +15074,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 
       beforeAll(async () => {
         const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-        app = module.createNestApplication({ logger: false });
+        app = trackTestDatabaseResource(module.createNestApplication({ logger: false }), application => application.close());
         app.useGlobalPipes(new ValidationPipe({
           whitelist: true, forbidNonWhitelisted: true, transform: true,
         }));
@@ -15091,7 +15082,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       });
 
       afterAll(async () => {
-        await app?.close();
+        await closeTestDatabaseResource(app);
       });
 
       it('enforces authentication, role, ownership and request validation on all six Sprint 9E routes', async () => {
@@ -15589,7 +15580,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 
     beforeAll(async () => {
       const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-      app = module.createNestApplication({ logger: false });
+      app = trackTestDatabaseResource(module.createNestApplication({ logger: false }), application => application.close());
       app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
       const previous = Object.entries(flags).map(([key]) => [key, process.env[key]] as const);
       config = app.get(ConfigService);
@@ -15608,7 +15599,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     });
 
     afterAll(async () => {
-      await app?.close();
+      await closeTestDatabaseResource(app);
     });
 
     async function captured() {
@@ -15803,8 +15794,9 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     });
 
     it('T30 callback validates chronology, amount and shared ledger identity against an initiated refund', async () => {
-      const f = await captured();
-      const { refund } = await processing(f);
+      // Independent events keep the foreign operation genuinely unrelated.
+      const [f, otherEvent] = await Promise.all([captured(), captured()]);
+      const [{ refund }, unrelated] = await Promise.all([processing(f), processing(otherEvent)]);
       const before = await participation(f);
       const valid = await signed(refund, 'UNKNOWN');
       const payload = JSON.parse(valid.payload);
@@ -15819,7 +15811,6 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       await check({ providerEventId: f.captureEvent.providerEventId }, 409);
       await check({ operationId: undefined }, 400);
       await check({ operationId: `internal-refund-initiation:${randomUUID()}` }, 409);
-      const unrelated = await processing(await captured());
       await check({ operationId: unrelated.refund.currentOperationId }, 409);
       expect(await participation(f)).toEqual(before);
       expect(await ledger(f, 'REFUND_UNKNOWN')).toHaveLength(0);
@@ -16469,7 +16460,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 
     beforeAll(async () => {
       const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-      app = module.createNestApplication({ logger: false });
+      app = trackTestDatabaseResource(module.createNestApplication({ logger: false }), application => application.close());
       app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
       config = app.get(ConfigService);
       const previous = process.env.ENABLE_PAYMENT_SIMULATION;
@@ -16483,7 +16474,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       onlineRefunds = app.get(EventOnlineRefundsService);
     });
 
-    afterAll(async () => { await app?.close(); });
+    afterAll(async () => { await closeTestDatabaseResource(app); });
 
     const state = (id: string) => prisma.eventRegistration.findUniqueOrThrow({
       where: { id },
@@ -17300,7 +17291,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 
     beforeAll(async () => {
       const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-      app = module.createNestApplication({ logger: false });
+      app = trackTestDatabaseResource(module.createNestApplication({ logger: false }), application => application.close());
       app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
       await app.init();
       cancellations = app.get(EventCancellationService);
@@ -17308,7 +17299,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       refunds = app.get(EventRefundsService);
     });
 
-    afterAll(async () => { await app?.close(); });
+    afterAll(async () => { await closeTestDatabaseResource(app); });
 
     async function auth(id: string, role = 'STUDENT') {
       const token = await new JwtService().signAsync({ sub: id, role, purpose: 'access' }, {
@@ -18025,6 +18016,34 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 
 
   describe('Sprint 9H invitations and notifications', () => {
+    const profileCases = /sends exceptional notices for paid|excludes invalid payment, late confirmation|capacity revision warnings distinguish attempts/;
+    let profile: ReturnType<typeof startEventTestQueryProfile> | undefined;
+    let profiledEvent: string | undefined;
+    let initialEvents = 0;
+    beforeEach(async () => {
+      if (process.env.CLUBHUB_PROFILE_9H === '1' && profileCases.test(expect.getState().currentTestName ?? '')) {
+        initialEvents = await prisma.event.count();
+        profile = startEventTestQueryProfile();
+      }
+    });
+    afterEach(async () => {
+      if (profile) {
+        const measurements = profile.report();
+        profile = undefined;
+        const recipients = await prisma.eventNotification.groupBy({
+          by: ['recipientAccountId'], where: { eventId: profiledEvent! },
+        });
+        console.log('SPRINT9H_PROFILE', JSON.stringify({
+          ...measurements, initialEvents, recipients: recipients.length,
+        }));
+      }
+    });
+    async function profiledFixture() {
+      const f = await (profile ? profile.fixture(() => registrationFixture()) : registrationFixture());
+      profiledEvent = f.event.id;
+      return f;
+    }
+
     let app: INestApplication;
     type Fixture = Awaited<ReturnType<typeof registrationFixture>>;
     const http = () => request(app.getHttpServer());
@@ -18040,12 +18059,12 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 
     beforeAll(async () => {
       const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-      app = module.createNestApplication({ logger: false });
+      app = trackTestDatabaseResource(module.createNestApplication({ logger: false }), application => application.close());
       app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
       await app.init();
     });
 
-    afterAll(async () => { await app?.close(); });
+    afterAll(async () => { await closeTestDatabaseResource(app); });
 
     async function authorization(id: string, role = 'STUDENT') {
       const token = await new JwtService().signAsync({ sub: id, role, purpose: 'access' }, {
@@ -18072,6 +18091,49 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       const attendee = await createPendingCashAttendee(f.event.id);
       await eventPaymentsService().confirmCashPayment(f.admin.account.id, f.event.id, attendee.payment.id);
       return { ...attendee, auth: await authorization(attendee.student.account.id) };
+    }
+
+    // These revision cases start with captured cash. Payment selection and
+    // confirmation have their own end-to-end coverage in this suite.
+    async function seedCapturedCash(f: Fixture, count: number) {
+      const seed = () => prisma.$transaction(async tx => {
+        await lockEventWithClubs(tx, f.event.id);
+        const event = await tx.event.findUniqueOrThrow({ where: { id: f.event.id } });
+        const confirmedAt = await eventClock.getEventTransactionTime(tx);
+        const participants = Array.from({ length: count }, () => {
+          const id = randomUUID();
+          return {
+            registrationId: randomUUID(), paymentId: randomUUID(),
+            studentId: randomUUID(), accountId: randomUUID(),
+            universityId: 'QR' + id.slice(0, 12), email: id + '@example.com',
+          };
+        });
+        await tx.universityStudent.createMany({ data: participants.map(row => ({
+          id: row.studentId, universityId: row.universityId, email: row.email,
+          fullName: 'Confirmed participant', majorId: f.admin.major.id,
+        })) });
+        await tx.account.createMany({ data: participants.map(row => ({
+          id: row.accountId, email: row.email, universityStudentId: row.studentId,
+          role: 'STUDENT', passwordHash: 'integration-test-only',
+        })) });
+        await tx.eventRegistration.createMany({ data: participants.map(row => ({
+          id: row.registrationId, eventId: event.id, accountId: row.accountId,
+          status: 'CONFIRMED', paymentStatus: 'PAID', quotedTier: 'NON_MEMBER',
+          amountDue: event.nonMemberFee, currency: event.currency, confirmedAt,
+          registeredRevision: event.revision, paymentDeadlineAt: event.registrationDeadlineAt,
+        })) });
+        await tx.payment.createMany({ data: participants.map(row => ({
+          id: row.paymentId, eventRegistrationId: row.registrationId, eventRegistrationGeneration: 1,
+          method: 'IN_PERSON', provider: 'MANUAL', status: 'CONFIRMED', amount: event.nonMemberFee,
+          currency: event.currency, confirmedAt, confirmedByAccountId: f.admin.account.id,
+        })) });
+        await reconcileEventInvitations(tx, event.id, confirmedAt);
+        return participants.map(row => ({
+          student: { account: { id: row.accountId } },
+          registration: { id: row.registrationId }, payment: { id: row.paymentId },
+        }));
+      });
+      return profile ? profile.fixture(seed) : seed();
     }
 
     const cancel = (f: Fixture) => app.get(EventCancellationService).cancelDirectly(
@@ -18133,6 +18195,41 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       expect(/qrPayload|opaqueToken|shortCode|meetingLink|tokenDigest/.test(JSON.stringify(list.body))).toBe(false);
       await prisma.account.update({ where: { id: attendee.student.account.id }, data: { status: 'DISABLED' } });
       await http().get(listUrl).set('Authorization', attendee.auth).expect(401);
+    });
+
+    it('T52 preserves an issued QR credential across key rotation and keeps it private', async () => {
+      const previous = process.env.EVENT_INVITATION_KEYRING;
+      const old = { id: 'rotation-old', secret: randomUUID() };
+      const next = { id: 'rotation-next', secret: randomUUID() };
+      const configure = (activeKeyId: string, keys: typeof old[]) => {
+        process.env.EVENT_INVITATION_KEYRING = JSON.stringify({ activeKeyId, keys });
+      };
+      try {
+        configure(old.id, [old]);
+        const f = await registrationFixture({ isFree: true });
+        const owner = await register(f);
+        const url = invitationUrl(owner.registration.id);
+        const issued = (await stored(owner.registration.id))[0];
+        expect(issued.opaqueToken).toMatch(/^v2\.rotation-old\./);
+        const original = await http().get(url).set('Authorization', owner.auth).expect(200);
+
+        configure(next.id, [old, next]);
+        const other = await register(f);
+        const otherRows = await stored(other.registration.id);
+        expect(otherRows[0].opaqueToken).toMatch(/^v2\.rotation-next\./);
+        const retained = await http().get(url).set('Authorization', owner.auth).expect(200);
+        expect(retained.body).toEqual(original.body);
+        expect(await stored(owner.registration.id)).toEqual([issued]);
+        await http().get(url).set('Authorization', other.auth).expect(404);
+
+        configure(next.id, [next]);
+        const retired = await http().get(url).set('Authorization', owner.auth).expect(503);
+        expect(retired.body.message).toBe('Invitation credentials are unavailable.');
+        expect(await stored(owner.registration.id)).toEqual([issued]);
+      } finally {
+        if (previous === undefined) delete process.env.EVENT_INVITATION_KEYRING;
+        else process.env.EVENT_INVITATION_KEYRING = previous;
+      }
     });
 
     it.each(['tampered envelope', 'another registration'] as const)('T52 errors safely for %s without exposing credentials', async mode => {
@@ -18668,13 +18765,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     });
 
     it('T57 9H.056-N sends exceptional notices for paid and compatible voluntary withdrawal evidence', async () => {
-      const f = await registrationFixture();
+      const f = await profiledFixture();
       const eventId = f.event.id;
       const withdrawals = app.get(EventWithdrawalsService);
-      const paid = await confirmedCash(f);
-      const requested = await confirmedCash(f);
-      const approved = await confirmedCash(f);
-      const expired = await confirmedCash(f);
+      const [paid, requested, approved, expired] = await seedCapturedCash(f, 4);
       const request = (row: typeof paid) =>
         withdrawals.requestWithdrawal(row.registration.id, row.student.account.id);
       await request(requested);
@@ -18725,13 +18819,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     });
 
     it('T57 9H.056-N excludes invalid payment, late confirmation, inactive accounts and organizers', async () => {
-      const f = await registrationFixture();
+      const f = await profiledFixture();
       const eventId = f.event.id;
       const withdrawals = app.get(EventWithdrawalsService);
-      const invalid = await confirmedCash(f);
-      const wrongAmount = await confirmedCash(f);
-      const inactive = await confirmedCash(f);
-      const late = await confirmedCash(f);
+      const [invalid, wrongAmount, inactive, late] = await seedCapturedCash(f, 4);
       await prisma.eventRegistration.update({
         where: { id: invalid.registration.id }, data: { paymentStatus: 'PENDING' },
       });
@@ -18820,7 +18911,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     });
 
     it('T57 9H.056-N capacity revision warnings distinguish attempts, replay and already-full revisions', async () => {
-      const f = await registrationFixture();
+      const f = await profiledFixture();
       const eventId = f.event.id;
       const first = await online(f);
       const terminal = await first.signed('FAILED');
@@ -18834,7 +18925,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       });
       const current = await history.online.initiateOnlinePayment(history.student.account.id, history.registration.id);
       expect(current.attemptId).not.toBe(history.payment.attemptId);
-      const winner = await confirmedCash(f);
+      const [winner] = await seedCapturedCash(f, 1);
       const firstRevision = await propose(f, { capacity: 1 });
       await submit(f, firstRevision.id);
       await apply(f, firstRevision.id);
@@ -19075,13 +19166,13 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 
     beforeAll(async () => {
       const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-      app = module.createNestApplication({ logger: false });
+      app = trackTestDatabaseResource(module.createNestApplication({ logger: false }), application => application.close());
       app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
       await app.init();
       finances = app.get(EventFinancesService);
     });
 
-    afterAll(async () => { await app?.close(); });
+    afterAll(async () => { await closeTestDatabaseResource(app); });
 
     async function auth(id: string, role = 'STUDENT') {
       const token = await new JwtService().signAsync({ sub: id, role, purpose: 'access' }, {
@@ -19838,7 +19929,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
 
     beforeAll(async () => {
       const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
-      app = module.createNestApplication({ logger: false });
+      app = trackTestDatabaseResource(module.createNestApplication({ logger: false }), application => application.close());
       app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
       await app.init();
       revisions = app.get(EventRevisionsService);
@@ -19847,7 +19938,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       cancellations = app.get(EventCancellationService);
     });
 
-    afterAll(async () => { await app?.close(); });
+    afterAll(async () => { await closeTestDatabaseResource(app); });
 
     async function auth(id: string, role = 'STUDENT') {
       const token = await new JwtService().signAsync({ sub: id, role, purpose: 'access' }, {

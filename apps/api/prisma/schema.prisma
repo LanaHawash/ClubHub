@@ -1010,6 +1010,7 @@ model EventNotification {
   readAt    DateTime? @db.Timestamptz(6)
 
   @@index([recipientAccountId, readAt, createdAt])
+  @@index([recipientAccountId, createdAt(sort: Desc), id(sort: Asc)])
   @@index([eventId])
 }
 

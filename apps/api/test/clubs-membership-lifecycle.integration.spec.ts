@@ -20,9 +20,7 @@ import {
   EventRegistrationLifecycleService,
 } from '../src/modules/events/event-registration-lifecycle.service';
 
-import {
-  finishTestDatabaseIsolation,
-} from './helpers/setup-test-database-isolation';
+import { trackTestDatabaseResource } from './helpers/test-database-resource';
 
 /**
  * REAL PostgreSQL tests. Never run on clubhub_dev.
@@ -103,20 +101,11 @@ function pauseAvailabilityAfterFeeResolution(targetService: ClubsService) {
     if (!url || new URL(url).pathname.replace(/^\//, '') !== 'clubhub_test') {
       throw new Error('Safety guard: this integration test requires DATABASE_URL database clubhub_test.');
     }
-    prisma = new PrismaService();
+    prisma = trackTestDatabaseResource(new PrismaService(), client => client.$disconnect());
     await prisma.$connect();
     service = new ClubsService(prisma);
   });
 
-  afterAll(async () => {
-    try {
-      if (prisma) {
-        await prisma.$disconnect();
-      }
-    } finally {
-      await finishTestDatabaseIsolation();
-    }
-  });
 
   it('concurrent activation requests link exactly one fee snapshot to one window', async () => {
     const { clubId, windowId, opensAt } = await createActiveWindow('parallel');

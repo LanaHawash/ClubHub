@@ -105,9 +105,7 @@ import {
   SimulatedPaymentTimeoutService,
 } from '../src/modules/payments/simulated-payment-timeout.service';
 
-import {
-  finishTestDatabaseIsolation,
-} from './helpers/setup-test-database-isolation';
+import { trackTestDatabaseResource } from './helpers/test-database-resource';
 
 describe('Sprint 6.C - Membership applications integration', () => {
   let prisma: PrismaService;
@@ -489,7 +487,7 @@ async function simulateOnlinePaymentDeadline(
   }
 
   // 1. Initialize Prisma first.
-  prisma = new PrismaService();
+  prisma = trackTestDatabaseResource(new PrismaService(), client => client.$disconnect());
 
   await prisma.$connect();
 
@@ -542,15 +540,6 @@ async function simulateOnlinePaymentDeadline(
 });
 
 
-  afterAll(async () => {
-    try {
-      if (prisma) {
-        await prisma.$disconnect();
-      }
-    } finally {
-      await finishTestDatabaseIsolation();
-    }
-  });
   describe('Sprint 7 - Student cash application cancellation', () => {
 
   it('allows a student to withdraw their own unpaid cash application', async () => {

@@ -35,7 +35,6 @@ import {
 } from '../../shared/events/event-invitation-credentials';
 
 import {
-  digestEventInvitationShortCode,
 
   revealEventInvitationCredentials,
 } from '../../shared/events/event-invitation-protection';
@@ -397,11 +396,7 @@ if (
                   credentials.opaqueToken,
                 ) !== invitation.tokenDigest ||
 
-                digestEventInvitationShortCode(
-                  event.id,
-
-                  credentials.shortCode,
-                ) !== invitation.shortCode
+                credentials.shortCodeDigest !== invitation.shortCode
               ) {
                 throw new Error(
                   'Invitation credential integrity mismatch.',

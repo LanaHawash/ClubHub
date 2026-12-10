@@ -142,15 +142,22 @@ export class EventNotificationsService {
             where,
           });
 
-        const unreadCount =
-          await tx.eventNotification.count({
-            where: {
-              recipientAccountId:
-                accountId,
+       /*
+ * The total already represents unread
+ * notifications when the UNREAD filter
+ * is selected.
+ */
+const unreadCount =
+  state === 'UNREAD'
+    ? total
+    : await tx.eventNotification.count({
+        where: {
+          recipientAccountId:
+            accountId,
 
-              readAt: null,
-            },
-          });
+          readAt: null,
+        },
+      });
 
         const notifications =
           await tx.eventNotification.findMany({

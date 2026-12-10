@@ -191,11 +191,11 @@ export class EventsService {
     const {
   revision,
 
-  legacyHistorical,
+  legacyHistorical: _legacyHistorical,
 
   registrationFrozenAt,
 
-  cancelledAt,
+  cancelledAt: _cancelledAt,
 
   _count,
 

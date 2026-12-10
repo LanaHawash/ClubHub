@@ -1,12 +1,9 @@
 import { BadRequestException } from '@nestjs/common';
-import { Prisma } from '../src/generated/prisma/client';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
 import { ClubsService } from '../src/modules/clubs/clubs.service';
 import { CreateClubDto } from '../src/modules/clubs/dto/create-club.dto';
 import { addBoardCalendarDays, getLocalBoardDate } from '../src/shared/membership/board-term';
-import {
-  finishTestDatabaseIsolation,
-} from './helpers/setup-test-database-isolation';
+import { trackTestDatabaseResource } from './helpers/test-database-resource';
 
 describe('Sprint 5.B - PostgreSQL Membership Integration', () => {
   let prisma: PrismaService;
@@ -60,21 +57,12 @@ describe('Sprint 5.B - PostgreSQL Membership Integration', () => {
       );
     }
 
-    prisma = new PrismaService();
+    prisma = trackTestDatabaseResource(new PrismaService(), client => client.$disconnect());
     await prisma.$connect();
 
     clubsService = new ClubsService(prisma);
   });
 
-  afterAll(async () => {
-    try {
-      if (prisma) {
-        await prisma.$disconnect();
-      }
-    } finally {
-      await finishTestDatabaseIsolation();
-    }
-  });
 
   it('persists an always-open club and effective fee version', async () => {
     const created = await clubsService.create(makeDto('always'));

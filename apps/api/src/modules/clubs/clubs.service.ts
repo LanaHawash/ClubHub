@@ -1990,10 +1990,8 @@ async initializeMembership(
     }
     // Don't silently turn a partially migrated club's historical prices or
     // windows into an unrelated always-open membership configuration.
-    const [oldVersions, oldWindows] = await Promise.all([
-      tx.clubMembershipFeeVersion.count({ where: { clubId } }),
-      tx.clubRegistrationWindow.count({ where: { clubId } }),
-    ]);
+    const oldVersions = await tx.clubMembershipFeeVersion.count({ where: { clubId } });
+    const oldWindows = await tx.clubRegistrationWindow.count({ where: { clubId } });
     if (oldVersions || oldWindows) {
       throw new ConflictException(
         'This club has existing membership history. Review it before initialization.',

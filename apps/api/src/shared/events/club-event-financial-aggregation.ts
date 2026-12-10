@@ -1,9 +1,9 @@
-import {
+import type {
   Prisma,
 } from '../../generated/prisma/client';
 
 import {
-  aggregateEventFinancialTotals,
+  aggregateMultipleEventFinancialTotals,
 } from './event-financial-aggregation';
 
 import type {
@@ -11,18 +11,15 @@ import type {
 } from './event-financial-aggregation';
 
 import {
+  combineEventFinancialTotals,
   createEmptyEventFinancialTotals,
-  finalizeEventFinancialTotals,
   serializeEventFinancialTotals,
 } from './event-financial-totals';
 
 export async function aggregateClubEventFinances(
   tx: Prisma.TransactionClient,
-
   clubId: string,
-
   now: Date,
-
   period?: EventFinancialPeriod,
 ) {
   /*
@@ -67,54 +64,32 @@ export async function aggregateClubEventFinances(
       ],
     });
 
-  const combined =
-    createEmptyEventFinancialTotals();
+  /*
+   * Retrieve all event financial records
+   * using one shared aggregation operation.
+   *
+   * Avoid five additional Prisma operations
+   * for every individual event.
+   */
+  const totalsByEvent =
+    await aggregateMultipleEventFinancialTotals(
+      tx,
 
-  const items = [];
+      events.map(event => event.id),
 
-  for (const event of events) {
-    const totals =
-      await aggregateEventFinancialTotals(
-        tx,
+      now,
 
-        event.id,
+      period,
+    );
 
-        now,
+  const eventTotals =
+    events.map(event =>
+      totalsByEvent.get(event.id) ??
+      createEmptyEventFinancialTotals(),
+    );
 
-        period,
-      );
-
-    combined.grossRevenue =
-      combined.grossRevenue.plus(
-        totals.grossRevenue,
-      );
-
-    combined.completedRefunds =
-      combined.completedRefunds.plus(
-        totals.completedRefunds,
-      );
-
-    combined.refundDue =
-      combined.refundDue.plus(
-        totals.refundDue,
-      );
-
-    combined.expiredRefundAmount =
-      combined.expiredRefundAmount.plus(
-        totals.expiredRefundAmount,
-      );
-
-    combined.pendingAmount =
-      combined.pendingAmount.plus(
-        totals.pendingAmount,
-      );
-
-    combined.expenses =
-      combined.expenses.plus(
-        totals.expenses,
-      );
-
-    items.push({
+  const items =
+    events.map((event, index) => ({
       eventId:
         event.id,
 
@@ -137,15 +112,14 @@ export async function aggregateClubEventFinances(
         'PRIMARY' as const,
 
       ...serializeEventFinancialTotals(
-        totals,
+        eventTotals[index],
       ),
-    });
-  }
+    }));
 
   return {
     totals:
-      finalizeEventFinancialTotals(
-        combined,
+      combineEventFinancialTotals(
+        eventTotals,
       ),
 
     eventCount:

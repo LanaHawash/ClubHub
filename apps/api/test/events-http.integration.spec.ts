@@ -27,9 +27,7 @@ import {
   randomUUID,
 } from 'crypto';
 
-import {
-  finishTestDatabaseIsolation,
-} from './helpers/setup-test-database-isolation';
+import { trackTestDatabaseResource } from './helpers/test-database-resource';
 
 describe('Sprint 8 - Event HTTP security', () => {
   let app: INestApplication;
@@ -222,7 +220,7 @@ describe('Sprint 8 - Event HTTP security', () => {
       }).compile();
 
     app =
-      moduleRef.createNestApplication();
+      trackTestDatabaseResource(moduleRef.createNestApplication(), application => application.close());
 
     app.useGlobalPipes(
       new ValidationPipe({
@@ -242,15 +240,6 @@ describe('Sprint 8 - Event HTTP security', () => {
     await createFixtures();
   });
 
-  afterAll(async () => {
-    try {
-      if (app) {
-        await app.close();
-      }
-    } finally {
-      await finishTestDatabaseIsolation();
-    }
-  });
 
   describe('Public event routes', () => {
     it('allows anonymous access to the event list', async () => {

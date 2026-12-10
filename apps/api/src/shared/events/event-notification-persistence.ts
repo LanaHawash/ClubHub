@@ -182,3 +182,86 @@ export async function persistEventNotifications(
     ON CONFLICT ("dedupKey") DO NOTHING
   `;
 }
+
+/**
+ * Persist notifications with individualized
+ * recipients and target references.
+ *
+ * All notifications remain inside the caller's
+ * business transaction.
+ *
+ * Existing deduplication identities and read
+ * states are preserved.
+ */
+export async function persistIndividualEventNotifications(
+  tx: Prisma.TransactionClient,
+
+  inputs: readonly PersistEventNotificationInput[],
+): Promise<void> {
+  if (inputs.length === 0) {
+    return;
+  }
+
+  const notificationsByKey =
+    new Map<
+      string,
+      Prisma.EventNotificationCreateManyInput
+    >();
+
+  for (const input of inputs) {
+    const data =
+      buildNotificationData(input);
+
+    /*
+     * Preserve the first notification associated
+     * with each durable transition identity.
+     */
+    if (
+      !notificationsByKey.has(
+        data.dedupKey,
+      )
+    ) {
+      notificationsByKey.set(
+        data.dedupKey,
+
+        data,
+      );
+    }
+  }
+
+  /*
+   * Deterministic ordering reduces inconsistent
+   * insertion ordering between repeated callers.
+   */
+  const notifications = [
+    ...notificationsByKey.values(),
+  ].sort((left, right) =>
+    left.dedupKey.localeCompare(
+      right.dedupKey,
+    ),
+  );
+
+  // Resolve active accounts in the insert statement's snapshot.
+  await tx.$executeRaw`
+    INSERT INTO "EventNotification" (
+      "id", "recipientAccountId", "eventId", "kind", "title", "body",
+      "targetReference", "dedupKey", "createdAt"
+    )
+    SELECT gen_random_uuid(), notice.recipient, notice.event, notice.kind,
+      notice.title, notice.body, notice.target, notice.key, notice.created
+    FROM unnest(
+      ${notifications.map(row => row.recipientAccountId)}::uuid[],
+      ${notifications.map(row => row.eventId)}::uuid[],
+      ${notifications.map(row => row.kind)}::text[],
+      ${notifications.map(row => row.title)}::text[],
+      ${notifications.map(row => row.body)}::text[],
+      ${notifications.map(row => row.targetReference)}::text[],
+      ${notifications.map(row => row.dedupKey)}::text[],
+      ${notifications.map(row => row.createdAt)}::timestamptz[]
+    ) WITH ORDINALITY AS notice(recipient, event, kind, title, body, target, key, created, position)
+    JOIN "Account" AS account ON account.id = notice.recipient
+    WHERE account.status = 'ACTIVE'
+    ORDER BY notice.position
+    ON CONFLICT ("dedupKey") DO NOTHING
+  `;
+}

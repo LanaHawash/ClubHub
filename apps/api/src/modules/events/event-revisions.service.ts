@@ -110,19 +110,9 @@ const revisionInclude = {
   },
 } satisfies Prisma.EventRevisionInclude;
 
-const publishedEventInclude = {
-  collaborators: true,
-
-  eligibleFaculties: true,
-
-  eligibleMajors: true,
-} satisfies Prisma.EventInclude;
-
-type PublishedEventRecord =
-  Prisma.EventGetPayload<{
-    include:
-      typeof publishedEventInclude;
-  }>;
+type PublishedEventRecord = Prisma.EventGetPayload<{
+  include: { collaborators: true; eligibleFaculties: true; eligibleMajors: true };
+}>;
 
 @Injectable()
 export class EventRevisionsService {
@@ -139,26 +129,18 @@ export class EventRevisionsService {
 
   private async loadPublishedEvent(
     tx: Prisma.TransactionClient,
-
     eventId: string,
-  ) {
-    const event =
-      await tx.event.findUnique({
-        where: {
-          id: eventId,
-        },
+  ): Promise<PublishedEventRecord> {
+    const event = await tx.event.findUnique({ where: { id: eventId } });
+    if (!event) throw new NotFoundException('Event not found.');
 
-        include:
-          publishedEventInclude,
-      });
-
-    if (!event) {
-      throw new NotFoundException(
-        'Event not found.',
-      );
-    }
-
-    return event;
+    // Callers hold the event lock. Sequential collection reads avoid queuing
+    // sibling relation queries on the same transaction connection.
+    const where = { eventId };
+    const collaborators = await tx.eventClub.findMany({ where });
+    const eligibleFaculties = await tx.eventEligibleFaculty.findMany({ where });
+    const eligibleMajors = await tx.eventEligibleMajor.findMany({ where });
+    return { ...event, collaborators, eligibleFaculties, eligibleMajors };
   }
 
   private assertRevisionAllowed(

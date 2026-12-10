@@ -17,7 +17,7 @@ import {
 } from './event-invitation-credentials';
 
 import {
-  digestEventInvitationShortCode,
+  eventInvitationShortCodeDigests,
   protectEventInvitationCredentials,
 } from './event-invitation-protection';
 
@@ -124,6 +124,18 @@ async function createInvitation(
         ? generateEventInvitationCredentials()
         : null;
 
+    const digests = credentials
+      ? eventInvitationShortCodeDigests(event.id, credentials.shortCode)
+      : [];
+    // The event lock serializes issuance. The unique index also rejects
+    // collisions under the active key without aborting the transaction.
+    if (digests.length > 1 && await tx.eventInvitation.findFirst({
+      where: { eventId: event.id, shortCode: { in: digests.slice(1) } },
+      select: { id: true },
+    })) {
+      continue;
+    }
+
     const result =
       await tx.eventInvitation.createMany({
         data: [
@@ -148,14 +160,7 @@ async function createInvitation(
               credentials?.tokenDigest ??
               null,
 
-            shortCode:
-              credentials
-                ? digestEventInvitationShortCode(
-                    event.id,
-
-                    credentials.shortCode,
-                  )
-                : null,
+            shortCode: digests[0] ?? null,
 
             issuedAt: now,
 

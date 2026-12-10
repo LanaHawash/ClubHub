@@ -75,7 +75,7 @@ export interface TestDatabaseIdentity {
 }
 
 export interface TestDatabaseIsolationSession {
-  close(): Promise<void>;
+  close(options?: { preserveFixtures: boolean }): Promise<void>;
 }
 
 /**
@@ -367,7 +367,7 @@ export async function beginTestDatabaseIsolation():
   let closed = false;
 
   return {
-    async close(): Promise<void> {
+    async close(options?: { preserveFixtures: boolean }): Promise<void> {
       if (closed) {
         return;
       }
@@ -375,9 +375,9 @@ export async function beginTestDatabaseIsolation():
       closed = true;
 
       try {
-        await clearTestFixtures(
-          client,
-        );
+        if (!options?.preserveFixtures) {
+          await clearTestFixtures(client);
+        }
       } finally {
         try {
           await client.query(

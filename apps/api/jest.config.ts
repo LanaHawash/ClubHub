@@ -49,11 +49,7 @@ const config: Config = {
 
   coverageDirectory: './coverage',
 
-  testEnvironment: 'node',
-
-  setupFilesAfterEnv: [
-    '<rootDir>/test/helpers/setup-test-database-isolation.ts',
-  ],
+  testEnvironment: '<rootDir>/test/helpers/test-database-environment.ts',
 
   maxWorkers: 1,
 };

@@ -51,8 +51,12 @@ export class EventsController {
     }
 
     return this.eventsService.findAll({
-      ...query,
-
+      period: query.period,
+      category: query.category,
+      from: query.from,
+      to: query.to,
+      page: query.page,
+      limit: query.limit,
       clubId,
     });
   }

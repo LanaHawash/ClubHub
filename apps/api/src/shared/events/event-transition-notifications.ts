@@ -16,14 +16,8 @@ import {
 
 import {
   getConfirmedParticipantRecipients,
-
   getEventClubAdminRecipients,
-
-
   getEventParticipatingClubIds,
-
-  getEventPrimaryAdminRecipients,
-
   getEventSupervisorRecipients,
 } from './event-notification-recipients';
 
@@ -75,14 +69,23 @@ export async function notifyEventTransition(
       input.accountIds ?? [],
     );
 
+  /*
+   * Combine all requested administrator clubs
+   * before resolving their effective administrators.
+   */
+  const administratorClubIds =
+    new Set<string>(
+      input.additionalClubAdminIds ?? [],
+    );
+
   let participatingClubIds:
     string[] = [];
 
-  if (
+  const needsParticipatingClubs =
     input.includeParticipatingAdmins ||
+    input.includeParticipatingSupervisors;
 
-    input.includeParticipatingSupervisors
-  ) {
+  if (needsParticipatingClubs) {
     participatingClubIds =
       await getEventParticipatingClubIds(
         tx,
@@ -94,43 +97,51 @@ export async function notifyEventTransition(
   if (
     input.includeParticipatingAdmins
   ) {
-    const admins =
-      await getEventClubAdminRecipients(
-        tx,
-
-        participatingClubIds,
-
-        input.occurredAt,
+    for (
+      const clubId
+      of participatingClubIds
+    ) {
+      administratorClubIds.add(
+        clubId,
       );
-
-    for (const id of admins) {
-      accountIds.add(id);
     }
   } else if (
     input.includePrimaryAdmins
   ) {
-    const admins =
-      await getEventPrimaryAdminRecipients(
-        tx,
+    /*
+     * Resolve primary ownership explicitly.
+     *
+     * Participating club IDs are sorted and
+     * cannot be used to infer primary ownership.
+     */
+    const event =
+      await tx.event.findUniqueOrThrow({
+        where: {
+          id: input.eventId,
+        },
 
-        input.eventId,
+        select: {
+          clubId: true,
+        },
+      });
 
-        input.occurredAt,
-      );
-
-    for (const id of admins) {
-      accountIds.add(id);
-    }
+    administratorClubIds.add(
+      event.clubId,
+    );
   }
 
+  /*
+   * Resolve all requested administrator groups
+   * through a single shared lookup.
+   */
   if (
-    input.additionalClubAdminIds?.length
+    administratorClubIds.size > 0
   ) {
     const admins =
       await getEventClubAdminRecipients(
         tx,
 
-        input.additionalClubAdminIds,
+        [...administratorClubIds],
 
         input.occurredAt,
       );
@@ -150,7 +161,10 @@ export async function notifyEventTransition(
         participatingClubIds,
       );
 
-    for (const id of supervisors) {
+    for (
+      const id
+      of supervisors
+    ) {
       accountIds.add(id);
     }
   }
@@ -165,24 +179,49 @@ export async function notifyEventTransition(
         input.eventId,
       );
 
-    for (const id of participants) {
+    for (
+      const id
+      of participants
+    ) {
       accountIds.add(id);
     }
   }
 
-  if (accountIds.size === 0 && !input.includeDeanship) {
+  if (
+    accountIds.size === 0 &&
+    !input.includeDeanship
+  ) {
     return;
   }
 
+  /*
+   * Preserve the final active-account check.
+   *
+   * Explicit recipients and eligible Deanship
+   * accounts are resolved collectively.
+   */
   const activeRecipients =
     await tx.account.findMany({
       where: {
         OR: [
-          { id: { in: [...accountIds] } },
-          ...(input.includeDeanship ? [{ role: 'DEANSHIP' as const }] : []),
+          {
+            id: {
+              in: [...accountIds],
+            },
+          },
+
+          ...(input.includeDeanship
+            ? [
+                {
+                  role:
+                    'DEANSHIP' as const,
+                },
+              ]
+            : []),
         ],
 
-        status: 'ACTIVE',
+        status:
+          'ACTIVE',
       },
 
       select: {

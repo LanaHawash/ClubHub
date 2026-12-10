@@ -3,8 +3,12 @@ import type {
 } from '../../generated/prisma/client';
 
 import {
-  notifyEventFinancialTransition,
-} from './event-financial-notifications';
+  persistIndividualEventNotifications,
+} from './event-notification-persistence';
+
+import {
+  eventNotificationRegistrationTarget,
+} from './event-notification-targets';
 
 /**
  * Notify pending attendees when event capacity
@@ -37,7 +41,6 @@ export async function notifyPendingCapacityReached(
         participationType:
           'ATTENDEE',
 
-
         account: {
           role:
             'STUDENT',
@@ -54,6 +57,7 @@ export async function notifyPendingCapacityReached(
       select: {
         id: true,
 
+        accountId: true,
       },
 
       orderBy: {
@@ -61,21 +65,34 @@ export async function notifyPendingCapacityReached(
       },
     });
 
-  for (const registration of registrations) {
-    await notifyEventFinancialTransition(
-      tx,
+  // Bulk persistence rechecks active account status in the insert snapshot.
+  await persistIndividualEventNotifications(
+    tx,
 
-      {
-        kind:
-          'PAYMENT_CAPACITY_INVALIDATED',
+    registrations.map(registration => ({
+      recipientAccountId:
+        registration.accountId,
 
-        registrationId:
+      eventId,
+
+      kind:
+        'PAYMENT_CAPACITY_INVALIDATED',
+
+      transitionId:
+        `capacity:${transitionId}`,
+
+      occurredAt,
+
+      title:
+        'Event capacity reached',
+
+      body:
+        'The event has reached its attendance capacity. Open your registration to review your payment and participation status.',
+
+      targetReference:
+        eventNotificationRegistrationTarget(
           registration.id,
-
-        transitionId: `capacity:${transitionId}`,
-
-        occurredAt,
-      },
-    );
-  }
+        ),
+    })),
+  );
 }

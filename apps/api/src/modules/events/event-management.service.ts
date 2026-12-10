@@ -13,7 +13,6 @@ import {
 import {
   EventStatus,
   EventCollaborationStatus,
-  EventApprovalStatus,
   Prisma,
 } from '../../generated/prisma/client';
 
@@ -509,12 +508,6 @@ const {
 
 const isEditable =
   this.isEditableProposal(event);
-
-  (
-    event.status === EventStatus.DRAFT ||
-
-    event.status === EventStatus.REJECTED
-  );
 
   const canDelete =
     event.status === EventStatus.DRAFT &&

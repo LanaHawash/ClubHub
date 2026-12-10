@@ -18,10 +18,6 @@ import {
 import { createHash } from 'node:crypto';
 
 import {
-  Prisma,
-} from '../../generated/prisma/client';
-
-import {
   PrismaService,
 } from '../../shared/prisma/prisma.service';
 

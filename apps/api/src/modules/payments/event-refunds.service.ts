@@ -33,9 +33,6 @@ import {
   EventRegistrationLifecycleService,
 } from '../events/event-registration-lifecycle.service';
 
-import {
-  EventOrganizerParticipationService,
-} from '../events/event-organizer-participation.service';
 
 import { EventWithdrawalExpirationService } from './event-withdrawal-expiration.service';
 
@@ -55,8 +52,6 @@ export class EventRefundsService {
     private readonly lifecycle:
       EventRegistrationLifecycleService,
 
-    private readonly organizers:
-      EventOrganizerParticipationService,
 
     private readonly withdrawalExpiration: EventWithdrawalExpirationService =
       new EventWithdrawalExpirationService(prisma),
@@ -169,10 +164,6 @@ export class EventRefundsService {
             tx,
           );
 
-          await this.organizers.synchronizeOrganizers(
-            tx,
-            eventId,
-          );
 
           const refund =
             await tx.eventRefund.findFirst({

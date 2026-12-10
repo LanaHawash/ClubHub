@@ -37,9 +37,6 @@ import {
   isWithinEventPaymentGrace,
 } from '../../shared/events/event-payment-time';
 
-import {
-  EventOrganizerParticipationService,
-} from '../events/event-organizer-participation.service';
 
 import {
   ONLINE_PAYMENT_PROVIDER,
@@ -63,8 +60,6 @@ export class EventOnlinePaymentsService {
   constructor(
     private readonly prisma: PrismaService,
 
-    private readonly organizerParticipation:
-      EventOrganizerParticipationService,
 
     @Inject(ONLINE_PAYMENT_PROVIDER)
     private readonly provider:
@@ -210,11 +205,6 @@ export class EventOnlinePaymentsService {
             initial.eventId,
           );
 
-          await this.organizerParticipation
-            .synchronizeOrganizers(
-              tx,
-              initial.eventId,
-            );
 
           await tx.$queryRaw<{ id: string }[]>`
             SELECT "id"

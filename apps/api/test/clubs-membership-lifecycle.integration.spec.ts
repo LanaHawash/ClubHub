@@ -826,12 +826,7 @@ it('prevents board appointment modifications for archived clubs', async () => {
 
   const boardService =new BoardAppointmentsService(
   prisma,
-
-  new ClubEligibilityService(prisma),
-
-  new EventOrganizerParticipationService(
-    new EventRegistrationLifecycleService(),
-  ),
+ new ClubEligibilityService(prisma),
 );
 
   // Create an isolated student fixture.
@@ -946,10 +941,6 @@ it('rejects board creation when the club is archived before the appointment tran
   prisma,
 
   new ClubEligibilityService(prisma),
-
-  new EventOrganizerParticipationService(
-    new EventRegistrationLifecycleService(),
-  ),
 );
 
   const faculty =

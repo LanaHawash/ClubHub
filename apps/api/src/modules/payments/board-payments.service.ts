@@ -3,16 +3,7 @@ import {
   ForbiddenException,
   NotFoundException,
   ConflictException,
-  Logger,
 } from '@nestjs/common';
-
-import {
-  EventOrganizerParticipationService,
-} from '../events/event-organizer-participation.service';
-
-import {
-  EventRegistrationLifecycleService,
-} from '../events/event-registration-lifecycle.service';
 
 import {
   PrismaService,
@@ -43,8 +34,6 @@ import {
 
 @Injectable()
 export class BoardPaymentsService {
-  private readonly logger =
-  new Logger(BoardPaymentsService.name);
 
   constructor(
   private readonly prisma: PrismaService,
@@ -55,11 +44,6 @@ export class BoardPaymentsService {
   private readonly confirmationService:
     BoardPaymentConfirmationService,
 
-  private readonly organizerParticipation:
-    EventOrganizerParticipationService =
-      new EventOrganizerParticipationService(
-        new EventRegistrationLifecycleService(),
-      ),
 ) {}
 
   private async assertActiveDeanship(
@@ -330,26 +314,8 @@ export class BoardPaymentsService {
         },
       };
         });
-
-    try {
-      await this.organizerParticipation
-        .synchronizeUpcomingEventsForClub(
-          this.prisma,
-          clubId,
-        );
-    } catch (error) {
-      this.logger.error(
-        `Organizer reconciliation failed after board cash confirmation for club ${clubId}. Scheduled recovery required.`,
-
-        error instanceof Error
-          ? error.stack
-          : undefined,
-      );
-    }
-
     return confirmation;
   }
-
   /**
    * List nomination cash payments awaiting
    * Deanship confirmation for a particular club.

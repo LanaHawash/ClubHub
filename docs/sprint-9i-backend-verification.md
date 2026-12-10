@@ -109,3 +109,60 @@ The supplied checkpoint baseline was 94 warnings and zero errors. The initial wo
 | `apps/api/src/modules/students/student-photo.controller.spec.ts` | 62, 73, 84, 94, 132 | `typescript(unbound-method)` | Test metadata or mock method reference. These tests inspect the function without invoking it unbound. |
 | `apps/api/src/modules/students/students.controller.spec.ts` | 25, 34, 43, 52 | `typescript(unbound-method)` | Test metadata or mock method reference. These tests inspect the function without invoking it unbound. |
 | `apps/api/test/events-management.integration.spec.ts` | 581, 620, 726, 753, 795, 824, 851, 864, 918, 930, 1072, 1580, 1686, 1761, 3344, 22309, 22385, 22433, 22493, 22506, 22552, 22601, 22652, 22723, 22761, 22807, 23031, 23552, 24117, 24691, 25074, 25642, 25701, 25769 | `typescript(no-misused-spread)` | Intentional plain DTO or payload fixtures. Their class prototypes are not used by these assertions. |
+
+
+## Organizer Participation Amendment — December 10, 2026
+
+### Implemented changes
+
+- Organizer eligibility is captured at official event publication.
+- Effective board members of the primary and accepted
+  collaborating clubs receive confirmed, free organizer participation.
+- Organizer participation is independent of subsequent board
+  appointment or membership expiration.
+- Newly appointed board members are not retroactively registered
+  for previously published events.
+- Approved revisions adding collaborating clubs capture eligible
+  organizers from the newly added clubs.
+- Continuous organizer reconciliation and its scheduler were removed.
+- Successful board nomination payments do not retroactively
+  create organizer registrations.
+- Organizer participation does not grant permanent administrative authority.
+- Historical payments, refunds, invitations and registration
+  generations remain preserved.
+
+### Financial compatibility
+
+Existing incomplete VOLUNTARY and MATERIAL_CHANGE refund
+obligations may be reclassified as ORGANIZER_CONVERSION
+when an attendee becomes an organizer.
+
+The existing refund identity, payment identity, amount, currency,
+generation and idempotency key are preserved.
+
+Completed historical refunds remain preserved.
+
+### Verification results
+
+- Event management integration: 566/566 passed.
+- Full backend suite: 1550/1550 passed.
+- Test suites: 51/51 passed.
+- Regression corrections: 24/24 passed.
+- End-to-end tests: passed.
+- TypeScript compilation: passed.
+- NestJS build: passed.
+- Lint: 92 warnings, zero errors.
+- No new database schema changes or migrations introduced
+  by this organizer amendment.
+
+### Known limitations and follow-up
+
+- PostgreSQL client dependency deprecation warnings remain.
+- Lint warnings increased from 86 to 92 and require comparison
+  against the previous checkpoint.
+- Concurrent operation tests cover representative races but
+  do not establish coverage of every possible interleaving.
+- Automatic recovery limitations for certain reclassified
+  organizer-conversion refunds remain documented follow-up work.
+- Frontend integration remains part of Sprint 9J.
+- Final acceptance remains part of Sprint 9K.

@@ -25,8 +25,6 @@ import { EventApprovalController } from './event-approval.controller';
 import { EventApprovalReadService } from './event-approval-read.service';
 import { EventApprovalReadController } from './event-approval-read.controller';
 
-import { EventOrganizerReconcilerService } from './event-organizer-reconciler.service';
-
 import { EventRegistrationsService } from './event-registrations.service';
 import { EventRegistrationsController } from './event-registrations.controller';
 
@@ -85,7 +83,6 @@ import { EventNotificationsController } from './event-notifications.controller';
     EventEligibilityService,
     EventApprovalService,
     EventApprovalReadService,
-    EventOrganizerReconcilerService,
     EventRegistrationsService,
     EventRosterService,
     EventWithdrawalsService,

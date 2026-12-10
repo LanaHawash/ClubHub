@@ -14,9 +14,6 @@ import {
   EventRegistrationTier,
 } from '../../generated/prisma/client';
 
-import {
-  EventOrganizerParticipationService,
-} from './event-organizer-participation.service';
 
 import {
   PrismaService,
@@ -49,8 +46,6 @@ export class EventEligibilityService {
   constructor(
   private readonly prisma: PrismaService,
 
-  private readonly organizerParticipation:
-    EventOrganizerParticipationService,
 ) {}
 
   async getStudentEligibility(
@@ -65,14 +60,6 @@ export class EventEligibilityService {
 
   eventId,
 );
-
-await this.organizerParticipation
-  .synchronizeOrganizers(
-    tx,
-
-    eventId,
-  );
-
         const now =
           await getEventTransactionTime(tx);
 
@@ -413,6 +400,7 @@ await this.organizerParticipation
           cancelledAt: true,
           paymentDeadlineAt: true,
           organizerClubIds: true,
+          eligibilitySnapshot: true,
           endReason: true,
         },
       });
@@ -433,30 +421,39 @@ await this.organizerParticipation
   registration.participationType ===
     EventParticipationType.ORGANIZER;
 
-const canEvaluateCurrentOrganizer =
-  event.startsAt !== null &&
-  event.startsAt > now &&
-  !event.legacyHistorical &&
-  event.cancelledAt === null;
+const isOrganizer = persistedOrganizer;
 
-const effectiveOrganizer =
-  canEvaluateCurrentOrganizer
-    ? await this.organizerParticipation
-        .getEffectiveOrganizer(
-          tx,
-
-          participatingClubIds,
-
-          accountId,
-
-          now,
-        )
+const storedOrganizerSnapshot =
+  isOrganizer &&
+  registration?.eligibilitySnapshot !== null &&
+  typeof registration?.eligibilitySnapshot === 'object' &&
+  !Array.isArray(registration.eligibilitySnapshot)
+    ? registration.eligibilitySnapshot
     : null;
 
-  const isOrganizer =
-  canEvaluateCurrentOrganizer
-    ? effectiveOrganizer !== null
-    : persistedOrganizer;
+const readStringArray = (
+  value: unknown,
+): string[] =>
+  Array.isArray(value)
+    ? value.filter(
+        (item): item is string =>
+          typeof item === 'string',
+      )
+    : [];
+
+const organizerClubIds = isOrganizer
+  ? readStringArray(registration?.organizerClubIds)
+  : [];
+
+const organizerAppointmentIds =
+  readStringArray(
+    storedOrganizerSnapshot?.organizerAppointmentIds,
+  );
+
+const organizerMembershipIds =
+  readStringArray(
+    storedOrganizerSnapshot?.organizerMembershipIds,
+  );
 
     const reasons: string[] = [];
 
@@ -524,14 +521,11 @@ const effectiveOrganizer =
 
       qualifyingClubIds,
 
-      organizerClubIds:
-  effectiveOrganizer?.clubIds ?? [],
+     organizerClubIds,
 
-      organizerAppointmentIds:
-        effectiveOrganizer?.appointmentIds ?? [],
+organizerAppointmentIds,
 
-      organizerMembershipIds:
-        effectiveOrganizer?.membershipIds ?? [],
+organizerMembershipIds,
 
       qualifyingMemberships:
         qualifyingMemberships.map(
@@ -578,14 +572,25 @@ const effectiveOrganizer =
 
       availability: availabilityView,
 
-      ownRegistration: registration
-        ? {
-            ...registration,
-
-            amountDue:
-              registration.amountDue.toFixed(2),
-          }
-        : null,
+     ownRegistration: registration
+  ? {
+      id: registration.id,
+      generation: registration.generation,
+      participationType: registration.participationType,
+      status: registration.status,
+      paymentStatus: registration.paymentStatus,
+      quotedTier: registration.quotedTier,
+      amountDue: registration.amountDue.toFixed(2),
+      currency: registration.currency,
+      registeredRevision: registration.registeredRevision,
+      registeredAt: registration.registeredAt,
+      confirmedAt: registration.confirmedAt,
+      cancelledAt: registration.cancelledAt,
+      paymentDeadlineAt: registration.paymentDeadlineAt,
+      organizerClubIds: registration.organizerClubIds,
+      endReason: registration.endReason,
+    }
+  : null,
 
       eligibilitySnapshot,
 

@@ -39,9 +39,6 @@ import {
   revealEventInvitationCredentials,
 } from '../../shared/events/event-invitation-protection';
 
-import {
-  EventOrganizerParticipationService,
-} from './event-organizer-participation.service';
 
 import {
   reconcileRegistrationInvitation,
@@ -105,8 +102,6 @@ export class EventInvitationsService {
     private readonly prisma:
       PrismaService,
 
-    private readonly organizers:
-      EventOrganizerParticipationService,
   ) {}
 
   private async assertActiveStudent(
@@ -226,12 +221,6 @@ export class EventInvitationsService {
               initial.eventId,
             );
 
-            await this.organizers
-              .synchronizeOrganizers(
-                tx,
-
-                initial.eventId,
-              );
 
             await tx.$queryRaw<
               { id: string }[]
@@ -462,12 +451,6 @@ if (
       accountId,
     );
 
-    await this.organizers
-      .synchronizeUpcomingEventsForStudent(
-        this.prisma,
-
-        accountId,
-      );
 
     return withEventTransactionRetry(() => this.prisma.$transaction(
       async tx => {

@@ -156,3 +156,47 @@ Sprint 10 consumes registration participationType/generation and EventInvitation
 | 9K closeout | Not started | real local data verification, CI, PR review and merge |
 
 Update this ledger only after proof. Preserve exact paths, business rule IDs and deviations in commit notes. No repository change was made by the document author.
+
+
+
+## Amendment — 10 December 2026: Publication-time organizer participation
+
+**Business owner:** Lana
+**Implementation owner:** Zina
+**Status:** APPROVED — implementation pending verification.
+
+This amendment supersedes the continuous organizer synchronization requirements in BR9-06, D9-13, D9-14 and any conflicting Sprint 9 acceptance criteria.
+
+1. Organizer eligibility is evaluated once when an event is officially published.
+2. Effective board members of the primary organizing club and all accepted collaborating clubs are automatically registered as confirmed organizers.
+3. Organizers pay no event registration fees and consume no attendee capacity.
+4. A student qualifying through multiple participating clubs receives one event participation record.
+5. Subsequent board appointment changes, membership expiration or board membership payments do not modify existing organizer participation.
+6. Newly appointed board members do not automatically become organizers of previously published events.
+7. When a new collaborating club officially joins through an approved material revision, its effective board members are captured at that time.
+8. Organizer participation is preserved as part of the student's historical event participation records.
+9. Organizer participation does not grant continuing club administrative permissions.
+10. Existing invitation eligibility, security and lifecycle rules remain applicable.
+11. Event-wide notifications include all applicable participants, regardless of organizer or attendee participation type.
+12. Ordinary student registration, eligibility, pricing, capacity, payment, withdrawal and refund rules remain unchanged.
+13. Public event interfaces identify organizing clubs rather than individual organizers.
+14. Automatic organizer registration does not constitute verified attendance. Attendance and certificates remain within Sprint 10.
+15. No student account deactivation functionality is introduced by this amendment.
+
+### Implementation impact
+
+Remove continuous organizer eligibility reconciliation, including scheduled, board-change, payment-triggered and read-triggered reevaluation.
+
+Retain existing organizer registration, deduplication, invitation and historical participation mechanisms.
+
+Reuse the existing attendee-to-organizer conversion and financial reconciliation mechanisms where applicable to newly approved collaboration.
+
+The exact-start reconciliation limitation C-01 is superseded because organizer eligibility is no longer evaluated at the event-start boundary.
+
+### Database and frontend boundaries
+
+- No new database tables, columns, enums or migrations.
+- Preserve the existing notification inbox index migration.
+- Preserve all existing student participation and financial history.
+- Follow the approved Figma design without introducing additional calendar components.
+- Update affected acceptance tests to reflect this amendment without weakening unrelated coverage.

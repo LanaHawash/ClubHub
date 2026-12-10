@@ -21,7 +21,6 @@ import {
 } from '../../shared/events/event-roster-csv';
 
 import {
-  EventOrganizerParticipationService,
   getParticipatingEventClubIds,
 } from './event-organizer-participation.service';
 
@@ -51,8 +50,6 @@ export class EventRosterService {
     private readonly clubAdminAssignments:
       ClubAdminAssignmentsService,
 
-    private readonly organizerParticipation:
-      EventOrganizerParticipationService,
   ) {}
 
   private async resolveAccess(
@@ -230,12 +227,6 @@ export class EventRosterService {
             participatingClubIds,
           );
 
-        await this.organizerParticipation
-          .synchronizeOrganizers(
-            tx,
-
-            eventId,
-          );
 
         const canViewFinancialDetails =
           access === 'PRIMARY_ADMIN';

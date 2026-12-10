@@ -4,12 +4,8 @@ import {
   ConflictException,
   NotFoundException,
   BadRequestException,
-  Logger,
 } from '@nestjs/common';
 
-import {
-  EventOrganizerParticipationService,
-} from '../events/event-organizer-participation.service';
 
 import {
   EventRegistrationLifecycleService,
@@ -75,8 +71,6 @@ import {
 @Injectable()
 export class PaymentProviderEventsService {
 
-  private readonly logger =
-  new Logger(PaymentProviderEventsService.name);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -95,17 +89,11 @@ export class PaymentProviderEventsService {
       BoardPaymentConfirmationService =
         new BoardPaymentConfirmationService(),
 
-    private readonly organizerParticipation:
-    EventOrganizerParticipationService =
-      new EventOrganizerParticipationService(
-        new EventRegistrationLifecycleService(),
-    ),
 
     private readonly eventPaymentEvents:
     EventPaymentProviderEventsService =
       new EventPaymentProviderEventsService(
         prisma,
-        organizerParticipation,
         new EventRegistrationLifecycleService(),
         new EventPaymentConfirmationService(
           new EventRegistrationLifecycleService(),
@@ -1234,40 +1222,6 @@ if (isBoardNomination) {
         membership: result.membership,
       };
     });
-  if (
-  initialApplication.kind === 'BOARD_ONBOARDING' &&
-
-  'applicationStatus' in result &&
-
-  'paymentStatus' in result &&
-
-  'attemptStatus' in result &&
-
-  result.applicationStatus === 'PAID' &&
-
-  result.paymentStatus === 'CONFIRMED' &&
-
-  result.attemptStatus === 'SUCCEEDED'
-) {
-  try {
-    await this.organizerParticipation
-      .synchronizeUpcomingEventsForClub(
-        this.prisma,
-
-        initialApplication.clubId,
-      );
-  } catch (error) {
-    this.logger.error(
-      `Organizer reconciliation failed after online board qualification for club ${initialApplication.clubId}. Scheduled recovery required.`,
-
-      error instanceof Error
-        ? error.stack
-        : undefined,
-    );
-  }
-}
-
 return result;
-
   }
 }

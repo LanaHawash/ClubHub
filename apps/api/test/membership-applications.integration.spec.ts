@@ -7718,10 +7718,6 @@ describe('Sprint 6.G - Direct appointments and provisional nominations', () => {
   prisma,
 
   new ClubEligibilityService(prisma),
-
-  new EventOrganizerParticipationService(
-    new EventRegistrationLifecycleService(),
-  ),
 );
 
     const today =
@@ -9340,55 +9336,30 @@ it('rejects replacement authorization when the selected application is no longer
   });
 }
 
-async function assertPaidNomineeOrganizer(
+async function assertNoRetroactiveOrganizer(
   eventId: string,
-
   accountId: string,
 ) {
   const registration =
-    await prisma.eventRegistration.findUniqueOrThrow({
+    await prisma.eventRegistration.findUnique({
       where: {
         eventId_accountId: {
           eventId,
-
           accountId,
         },
       },
     });
 
-  expect(registration).toMatchObject({
-    participationType: 'ORGANIZER',
+  expect(registration).toBeNull();
 
-    status: 'CONFIRMED',
-
-    paymentStatus: 'NOT_REQUIRED',
-
-    quotedTier: 'ORGANIZER',
-
-    generation: 1,
-  });
-
-  expect(
-    registration.amountDue.toFixed(2),
-  ).toBe('0.00');
-
-  expect(
-    await prisma.payment.count({
+  const account =
+    await prisma.account.findUniqueOrThrow({
       where: {
-        eventRegistrationId: registration.id,
+        id: accountId,
       },
-    }),
-  ).toBe(0);
+    });
 
-  expect(
-    await prisma.eventRegistrationHistory.count({
-      where: {
-        registrationId: registration.id,
-      },
-    }),
-  ).toBe(2);
-
-  return registration;
+  expect(account.status).toBe('ACTIVE');
 }
   
 describe('Nomination cash payments', () => {
@@ -9706,7 +9677,7 @@ it('attributes Deanship-confirmed nomination payments to the correct club income
   });
 
 
-  it('automatically creates organizer participation after successful nomination cash qualification', async () => {
+it('does not retroactively create organizer participation after successful nomination cash qualification', async () => {
   const fixture =
     await createAwaitingNominationCashPayment();
 
@@ -9715,26 +9686,15 @@ it('attributes Deanship-confirmed nomination payments to the correct club income
       fixture.club.id,
     );
 
-  const registrationWhere = {
-    eventId_accountId: {
-      eventId: event.id,
-
-      accountId: fixture.account.id,
-    },
-  };
-
-  expect(
-    await prisma.eventRegistration.findUnique({
-      where: registrationWhere,
-    }),
-  ).toBeNull();
+  await assertNoRetroactiveOrganizer(
+    event.id,
+    fixture.account.id,
+  );
 
   const first =
     await fixture.boardPaymentsService.confirmCashPayment(
       fixture.deanship.id,
-
       fixture.club.id,
-
       fixture.payment.id,
     );
 
@@ -9742,19 +9702,15 @@ it('attributes Deanship-confirmed nomination payments to the correct club income
 
   expect(first.nomination.status).toBe('QUALIFIED');
 
-  const registration =
-    await assertPaidNomineeOrganizer(
-      event.id,
-
-      fixture.account.id,
-    );
+  await assertNoRetroactiveOrganizer(
+    event.id,
+    fixture.account.id,
+  );
 
   const repeated =
     await fixture.boardPaymentsService.confirmCashPayment(
       fixture.deanship.id,
-
       fixture.club.id,
-
       fixture.payment.id,
     );
 
@@ -9766,14 +9722,27 @@ it('attributes Deanship-confirmed nomination payments to the correct club income
   expect(repeated.appointment.id)
     .toBe(first.appointment.id);
 
-  const preserved =
-    await assertPaidNomineeOrganizer(
-      event.id,
+  await assertNoRetroactiveOrganizer(
+    event.id,
+    fixture.account.id,
+  );
 
-      fixture.account.id,
-    );
+  expect(
+    await prisma.membership.count({
+      where: {
+        sourceApplicationId: fixture.application.id,
+      },
+    }),
+  ).toBe(1);
 
-  expect(preserved).toEqual(registration);
+  expect(
+    await prisma.boardAppointment.count({
+      where: {
+        clubId: fixture.club.id,
+        studentId: fixture.student.id,
+      },
+    }),
+  ).toBe(1);
 });
 
   // TEST 6
@@ -10530,7 +10499,7 @@ describe('Nomination online payments', () => {
     ).toMatch(/^CH-\d{4}-\d+$/);
   });
 
-  it('automatically creates organizer participation after successful online nomination qualification', async () => {
+it('does not retroactively create organizer participation after successful online nomination qualification', async () => {
   const fixture =
     await createProcessingNomination();
 
@@ -10539,22 +10508,14 @@ describe('Nomination online payments', () => {
       fixture.club.id,
     );
 
-  expect(
-    await prisma.eventRegistration.findUnique({
-      where: {
-        eventId_accountId: {
-          eventId: event.id,
-
-          accountId: fixture.account.id,
-        },
-      },
-    }),
-  ).toBeNull();
+  await assertNoRetroactiveOrganizer(
+    event.id,
+    fixture.account.id,
+  );
 
   const providerEvent =
     await createOnlineProviderEvent(
       fixture.attempt.id,
-
       'SUCCEEDED',
     );
 
@@ -10562,12 +10523,10 @@ describe('Nomination online payments', () => {
     providerEvent,
   );
 
-  const registration =
-    await assertPaidNomineeOrganizer(
-      event.id,
-
-      fixture.account.id,
-    );
+  await assertNoRetroactiveOrganizer(
+    event.id,
+    fixture.account.id,
+  );
 
   const repeated =
     await providerEventsService.processSignedEvent(
@@ -10576,20 +10535,15 @@ describe('Nomination online payments', () => {
 
   expect(repeated.duplicate).toBe(true);
 
-  const preserved =
-    await assertPaidNomineeOrganizer(
-      event.id,
-
-      fixture.account.id,
-    );
-
-  expect(preserved).toEqual(registration);
+  await assertNoRetroactiveOrganizer(
+    event.id,
+    fixture.account.id,
+  );
 
   expect(
     await prisma.membership.count({
       where: {
-        sourceApplicationId:
-          fixture.application.id,
+        sourceApplicationId: fixture.application.id,
       },
     }),
   ).toBe(1);
@@ -10598,7 +10552,6 @@ describe('Nomination online payments', () => {
     await prisma.boardAppointment.count({
       where: {
         clubId: fixture.club.id,
-
         studentId: fixture.student.id,
       },
     }),

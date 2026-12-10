@@ -1,7 +1,4 @@
 import { Injectable } from '@nestjs/common';
-import {
-  PrismaService,
-} from '../../shared/prisma/prisma.service';
 
 import {
   AccountRole,
@@ -11,7 +8,6 @@ import {
   EventRegistrationStatus,
   EventRegistrationTier,
   EventRegistrationHistoryKind,
-  EventRegistrationEndReason,
   EventPaymentStatus,
   EventPaymentInvalidationReason,
   EventRefundReason,
@@ -32,9 +28,7 @@ import {
 } from './event-registration-lifecycle.service';
 
 import {
-  getEventTransactionTime,
   lockEvent,
-  lockEventWithClubs,
 } from '../../shared/events/event-lock';
 
 import type {
@@ -318,34 +312,6 @@ export class EventOrganizerParticipationService {
             second.accountId,
           ),
       );
-  }
-
-  /**
-   * Retrieves effective organizer qualification
-   * for one student account.
-   */
-  async getEffectiveOrganizer(
-    tx: EventTransaction,
-
-    participatingClubIds: readonly string[],
-
-    accountId: string,
-
-    now: Date,
-  ): Promise<EffectiveOrganizer | null> {
-    const organizers =
-      await this.getEffectiveOrganizers(
-        tx,
-
-        participatingClubIds,
-
-        now,
-      );
-
-    return organizers.find(
-      (organizer) =>
-        organizer.accountId === accountId,
-    ) ?? null;
   }
 
   /**
@@ -645,26 +611,91 @@ private async createOrConvertOrganizer(
     existing.status ===
       EventRegistrationStatus.CONFIRMED
   ) {
-    const currentClubIds =
-      existing.organizerClubIds;
+  const readStringArray = (
+  value: unknown,
+): string[] =>
+  Array.isArray(value)
+    ? value.filter(
+        (item): item is string =>
+          typeof item === 'string',
+      )
+    : [];
 
-    if (
-      JSON.stringify(currentClubIds) ===
-      JSON.stringify(organizer.clubIds)
-    ) {
-      return existing;
-    }
+const mergeIds = (
+  previous: unknown,
+  additional: readonly string[],
+): string[] =>
+  [
+    ...new Set([
+      ...readStringArray(previous),
+      ...additional,
+    ]),
+  ].sort();
 
-    return tx.eventRegistration.update({
-      where: {
-        id: existing.id,
-      },
+const storedSnapshot =
+  existing.eligibilitySnapshot !== null &&
+  typeof existing.eligibilitySnapshot === 'object' &&
+  !Array.isArray(existing.eligibilitySnapshot)
+    ? existing.eligibilitySnapshot
+    : {};
 
-      data: {
-        organizerClubIds:
-          organizer.clubIds,
-      },
-    });
+const mergedClubIds = mergeIds(
+  mergeIds(
+    existing.organizerClubIds,
+    readStringArray(storedSnapshot.organizerClubIds),
+  ),
+  organizer.clubIds,
+);
+
+const mergedAppointmentIds = mergeIds(
+  storedSnapshot.organizerAppointmentIds,
+  organizer.appointmentIds,
+);
+
+const mergedMembershipIds = mergeIds(
+  storedSnapshot.organizerMembershipIds,
+  organizer.membershipIds,
+);
+
+if (
+  JSON.stringify(existing.organizerClubIds) ===
+    JSON.stringify(mergedClubIds) &&
+  JSON.stringify(storedSnapshot.organizerClubIds) ===
+    JSON.stringify(mergedClubIds) &&
+  JSON.stringify(storedSnapshot.organizerAppointmentIds) ===
+    JSON.stringify(mergedAppointmentIds) &&
+  JSON.stringify(storedSnapshot.organizerMembershipIds) ===
+    JSON.stringify(mergedMembershipIds)
+) {
+  return existing;
+}
+
+const updatedSnapshot: Prisma.InputJsonObject = {
+  ...storedSnapshot,
+
+  organizerClubIds:
+    mergedClubIds,
+
+  organizerAppointmentIds:
+    mergedAppointmentIds,
+
+  organizerMembershipIds:
+    mergedMembershipIds,
+};
+
+return tx.eventRegistration.update({
+  where: {
+    id: existing.id,
+  },
+
+  data: {
+    organizerClubIds:
+      mergedClubIds,
+
+    eligibilitySnapshot:
+      updatedSnapshot,
+  },
+});
   }
 
   const isAttendeeConversion =
@@ -852,91 +883,35 @@ private async createOrConvertOrganizer(
   return registration;
 }
 
-
-private async revokeOrganizer(
-  tx: EventTransaction,
-
-  registration: EventRegistration,
-
-  revision: number,
-
-  now: Date,
-): Promise<void> {
-  const revoked =
-    await tx.eventRegistration.update({
-      where: {
-        id: registration.id,
-      },
-
-      data: {
-        status:
-          EventRegistrationStatus.CANCELLED,
-
-        cancelledAt: now,
-
-        endReason:
-          EventRegistrationEndReason
-            .ORGANIZER_REVOKED,
-      },
-    });
-
-  await tx.eventInvitation.updateMany({
-  where: {
-    registrationId: registration.id,
-
-    generation:
-      registration.generation,
-
-    revokedAt: null,
-  },
-
-  data: {
-    revokedAt: now,
-  },
-});
-
-  await this.lifecycle.appendHistory(
-    tx,
-
-    {
-      registration: revoked,
-
-      kind:
-        EventRegistrationHistoryKind.REVOKED,
-
-      revision,
-
-      occurredAt: now,
-
-      reason:
-        'NO_EFFECTIVE_BOARD_APPOINTMENT',
-    },
-  );
-}
-
 /**
- * Synchronizes organizer participation against
- * current effective board qualification.
+ * Captures organizer participation at an approved
+ * event publication or collaboration addition.
  *
- * The caller must acquire participating club locks
- * first whenever required by the surrounding operation.
+ * Existing organizer participation is permanent
+ * and is never revoked by later board changes.
  *
- * Use READ COMMITTED for the surrounding transaction
- * so reads after the event lock see committed changes.
+ * Callers must hold the required participating
+ * club locks and event lock.
+ *
+ * This method must only be invoked from:
+ *
+ * 1. Initial event publication.
+ * 2. Application of an approved material revision
+ *    introducing new collaborating clubs.
  */
-async synchronizeOrganizers(
+async assignOrganizers(
   tx: EventTransaction,
 
   eventId: string,
-) {
+
+  capturedAt: Date,
+
+  addedClubIds?: readonly string[],
+): Promise<void> {
   await lockEvent(
     tx,
-
     eventId,
   );
-
-  const now =
-    await getEventTransactionTime(tx);
 
   const event =
     await tx.event.findUniqueOrThrow({
@@ -946,130 +921,89 @@ async synchronizeOrganizers(
 
       select: {
         id: true,
-
         clubId: true,
-
         revision: true,
-
         status: true,
-
         startsAt: true,
-
         currency: true,
-
         cancelledAt: true,
-
         legacyHistorical: true,
 
         collaborators: {
           select: {
             clubId: true,
-
             status: true,
-
             acceptedRevision: true,
           },
         },
       },
     });
 
-  /*
-   * Organizer participation becomes historical
-   * when the event starts.
-   */
   if (
     event.status !== EventStatus.PUBLISHED ||
     event.legacyHistorical ||
     event.cancelledAt !== null ||
     !event.startsAt ||
-    event.startsAt <= now
+    event.startsAt <= capturedAt
   ) {
-    return {
-      synchronized: false,
-
-      effectiveOrganizerCount: 0,
-
-      revokedCount: 0,
-    };
+    throw new Error(
+      'Organizer assignment requires an eligible published event.',
+    );
   }
 
   const participatingClubIds =
     getParticipatingEventClubIds(event);
 
+  const participatingClubSet =
+    new Set(participatingClubIds);
+
+  const targetClubIds =
+    addedClubIds === undefined
+      ? participatingClubIds
+      : [...new Set(addedClubIds)]
+          .filter(
+            clubId =>
+              participatingClubSet.has(clubId),
+          )
+          .sort();
+
+  if (targetClubIds.length === 0) {
+    return;
+  }
+
   const organizers =
     await this.getEffectiveOrganizers(
       tx,
-
-      participatingClubIds,
-
-      now,
+      targetClubIds,
+      capturedAt,
     );
+
+  if (organizers.length === 0) {
+    return;
+  }
 
   const registrations =
     await tx.eventRegistration.findMany({
       where: {
         eventId,
+
+        accountId: {
+          in: organizers.map(
+            organizer => organizer.accountId,
+          ),
+        },
       },
     });
 
   const registrationsByAccount =
     new Map(
       registrations.map(
-        (registration) => [
+        registration => [
           registration.accountId,
-
           registration,
         ],
       ),
     );
-
-  const effectiveAccountIds =
-    new Set(
-      organizers.map(
-        (organizer) => organizer.accountId,
-      ),
-    );
-
-   const mutationTime =
-  await getEventTransactionTime(tx);
-
-if (mutationTime >= event.startsAt) {
-  return {
-    synchronized: false,
-
-    effectiveOrganizerCount: 0,
-
-    revokedCount: 0,
-  };
-}
-
-  let revokedCount = 0;
-
-  for (const registration of registrations) {
-    if (
-      registration.participationType ===
-        EventParticipationType.ORGANIZER &&
-
-      registration.status ===
-        EventRegistrationStatus.CONFIRMED &&
-
-      !effectiveAccountIds.has(
-        registration.accountId,
-      )
-    ) {
-      await this.revokeOrganizer(
-        tx,
-
-        registration,
-
-        event.revision,
-
-        now,
-      );
-
-      revokedCount += 1;
-    }
-  }
 
   for (const organizer of organizers) {
     const existing =
@@ -1079,186 +1013,11 @@ if (mutationTime >= event.startsAt) {
 
     await this.createOrConvertOrganizer(
       tx,
-
       event,
-
       organizer,
-
       existing,
-
-      now,
-    );
-  }
-
-  return {
-    synchronized: true,
-
-    effectiveOrganizerCount:
-      organizers.length,
-
-    revokedCount,
-  };
-}
-
-
-/**
- * Reconciles upcoming published events affected
- * by a change to a club's board or membership.
- *
- * Each event is processed in its own transaction.
- *
- * Must be called outside the originating club
- * mutation transaction.
- */
-async synchronizeUpcomingEventsForClub(
-  prisma: PrismaService,
-
-  clubId: string,
-) {
-  const events =
-    await prisma.$queryRaw<
-      { id: string }[]
-    >`
-      SELECT DISTINCT e."id"
-      FROM "Event" e
-      WHERE e."status" = 'PUBLISHED'
-        AND e."legacyHistorical" = false
-        AND e."cancelledAt" IS NULL
-        AND e."startsAt" > clock_timestamp()
-        AND (
-          e."clubId" = ${clubId}::uuid
-          OR EXISTS (
-            SELECT 1
-            FROM "EventClub" ec
-            WHERE ec."eventId" = e."id"
-              AND ec."clubId" = ${clubId}::uuid
-              AND ec."status" = 'ACCEPTED'
-              AND ec."acceptedRevision" = e."revision"
-          )
-        )
-      ORDER BY e."id" ASC
-    `;
-
-  let synchronizedCount = 0;
-
-  const failedEventIds: string[] = [];
-
-  for (const event of events) {
-    try {
-      const result =
-        await prisma.$transaction(
-          async tx => {
-            await lockEventWithClubs(
-              tx,
-
-              event.id,
-            );
-
-            return this.synchronizeOrganizers(
-              tx,
-
-              event.id,
-            );
-          },
-
-          {
-            isolationLevel:
-              Prisma.TransactionIsolationLevel.ReadCommitted,
-          },
-        );
-
-      if (result.synchronized) {
-        synchronizedCount += 1;
-      }
-    } catch {
-      failedEventIds.push(event.id);
-    }
-  }
-
-  if (failedEventIds.length > 0) {
-    throw new Error(
-      `Organizer reconciliation failed for events: ${failedEventIds.join(', ')}`,
-    );
-  }
-
-  return {
-    affectedEventCount: events.length,
-
-    synchronizedCount,
-  };
-}
-
-async synchronizeUpcomingEventsForStudent(
-  prisma: PrismaService,
-
-  accountId: string,
-) {
-  const events =
-    await prisma.$queryRaw<
-      { id: string }[]
-    >`
-      SELECT DISTINCT e."id"
-      FROM "Event" e
-      WHERE e."status" = 'PUBLISHED'
-        AND e."legacyHistorical" = false
-        AND e."cancelledAt" IS NULL
-        AND e."startsAt" > clock_timestamp()
-        AND (
-          EXISTS (
-            SELECT 1
-            FROM "EventRegistration" er
-            WHERE er."eventId" = e."id"
-              AND er."accountId" = ${accountId}::uuid
-              AND er."participationType" = 'ORGANIZER'
-              AND er."status" = 'CONFIRMED'
-          )
-          OR EXISTS (
-            SELECT 1
-            FROM "BoardAppointment" ba
-            JOIN "Account" a
-              ON a."universityStudentId" = ba."studentId"
-            WHERE a."id" = ${accountId}::uuid
-              AND a."role" = 'STUDENT'
-              AND a."status" = 'ACTIVE'
-              AND ba."endedAt" IS NULL
-              AND (
-                ba."clubId" = e."clubId"
-                OR EXISTS (
-                  SELECT 1
-                  FROM "EventClub" ec
-                  WHERE ec."eventId" = e."id"
-                    AND ec."clubId" = ba."clubId"
-                    AND ec."status" = 'ACCEPTED'
-                    AND ec."acceptedRevision" = e."revision"
-                )
-              )
-          )
-        )
-      ORDER BY e."id" ASC
-    `;
-
-  for (const event of events) {
-    await prisma.$transaction(
-      async tx => {
-        await lockEventWithClubs(
-          tx,
-
-          event.id,
-        );
-
-        await this.synchronizeOrganizers(
-          tx,
-
-          event.id,
-        );
-      },
-
-      {
-        isolationLevel:
-          Prisma.TransactionIsolationLevel.ReadCommitted,
-      },
+      capturedAt,
     );
   }
 }
-
 }

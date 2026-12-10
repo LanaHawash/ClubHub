@@ -43,9 +43,6 @@ import {
   EventEligibilityService,
 } from './event-eligibility.service';
 
-import {
-  EventOrganizerParticipationService,
-} from './event-organizer-participation.service';
 
 import {
   EventRegistrationLifecycleService,
@@ -74,8 +71,6 @@ export class EventRegistrationsService {
   private readonly eligibility:
     EventEligibilityService,
 
-  private readonly organizerParticipation:
-    EventOrganizerParticipationService,
 
   private readonly lifecycle:
     EventRegistrationLifecycleService,
@@ -85,7 +80,6 @@ export class EventRegistrationsService {
       new EventPaymentExpirationService(
         prisma,
         lifecycle,
-        organizerParticipation,
       ),
 ) {}
 
@@ -838,11 +832,6 @@ if (ownedRegistration) {
 
         initial.eventId,
       );
-      await this.organizerParticipation
-  .synchronizeOrganizers(
-    tx,
-    initial.eventId,
-  );
 
 await tx.$queryRaw<{ id: string }[]>`
   SELECT "id"
@@ -910,12 +899,6 @@ async findMyRegistrations(
   accountId,
 );
 
-await this.organizerParticipation
-  .synchronizeUpcomingEventsForStudent(
-    this.prisma,
-
-    accountId,
-  );
 
 
   const reconciliationTime =
@@ -1273,11 +1256,6 @@ await this.assertActiveStudent(
   accountId,
 );
 
-await this.organizerParticipation
-  .synchronizeOrganizers(
-    tx,
-    eventId,
-  );
 
 await tx.$queryRaw<{ id: string }[]>`
   SELECT "id"
@@ -1303,12 +1281,6 @@ await this.assertActiveStudent(
          * Reconcile effective organizer roles
          * before evaluating ordinary registration.
          */
-        await this.organizerParticipation
-          .synchronizeOrganizers(
-            tx,
-
-            eventId,
-          );
 
         const now =
           await getEventTransactionTime(tx);
@@ -1517,11 +1489,6 @@ await this.assertActiveStudent(
         );
 
         if (finalQuote.isOrganizer) {
-        await this.organizerParticipation
-            .synchronizeOrganizers(
-            tx,
-            eventId,
-            );
 
         return {
             organizerConflict: true as const,

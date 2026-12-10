@@ -510,3 +510,6 @@ Ask Zina to inspect actual redacted records and select test fixtures: one active
 - Sprint 11 receives notification inventory in companion document, dedup keys, current event notification persistence and migration plan; no manual organizer reminder feature authorized now. Sprint 12 receives permission/audit/hardening and mobile parity tasks.
 
 **Preparation limitation:** this document is a detailed implementation target, not a completed source-code audit or executable patch. Exact previously uninspected route decorators, scheduler wiring, migrations, local data and test scripts require milestone 9A verification. No tests were executed and no GitHub changes were made during preparation. Technical defaults are marked above; do not reinterpret them as Lana-approved new business policy. If an edge case contradicts existing approved behavior, report it with evidence rather than improvising.
+
+
+docs/sprint-9-event-registrations-capacity-specifications.md

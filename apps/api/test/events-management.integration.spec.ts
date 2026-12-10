@@ -108,10 +108,6 @@ import {
 } from '../src/modules/clubs/clubs.service';
 
 import {
-  EventOrganizerReconcilerService,
-} from '../src/modules/events/event-organizer-reconciler.service';
-
-import {
   ClubAdminAssignmentsService,
 } from '../src/modules/clubs/club-admin-assignments.service';
 
@@ -704,7 +700,6 @@ describe('Sprint 8B - Event management integration', () => {
         dto,
       ),
     ).rejects.toThrow(ForbiddenException);
-
     expect(
       await prisma.event.count({
         where: {
@@ -2150,8 +2145,6 @@ describe('Sprint 8C - Student event eligibility and pricing', () => {
   function eligibilityService() {
     return new EventEligibilityService(
   prisma,
-
-  createOrganizerParticipationService(),
 )
   }
 
@@ -2761,23 +2754,25 @@ await addMembership(
     );
   });
 
- it('does not automatically register ordinary students when calculating eligibility', async () => {
+it('does not create attendee or organizer registrations when calculating eligibility', async () => {
   const f = await publishedFixture();
 
   const student = await createStudent();
 
-  await eligibilityService()
-    .getStudentEligibility(
-      f.event.id,
+  await eligibilityService().getStudentEligibility(
+    f.event.id,
+    student.account.id,
+  );
 
-      student.account.id,
-    );
+  await eligibilityService().getStudentEligibility(
+    f.event.id,
+    f.admin.account.id,
+  );
 
   expect(
     await prisma.eventRegistration.count({
       where: {
         eventId: f.event.id,
-
         accountId: student.account.id,
       },
     }),
@@ -2787,34 +2782,19 @@ await addMembership(
     await prisma.eventRegistration.count({
       where: {
         eventId: f.event.id,
-
         participationType: 'ATTENDEE',
       },
     }),
   ).toBe(0);
 
-  const organizer =
-    await prisma.eventRegistration.findUniqueOrThrow({
-      where: {
-        eventId_accountId: {
-          eventId: f.event.id,
-
-          accountId: f.admin.account.id,
-        },
-      },
-    });
-
-  expect(organizer).toMatchObject({
-    participationType: 'ORGANIZER',
-
-    status: 'CONFIRMED',
-
-    paymentStatus: 'NOT_REQUIRED',
-  });
-
   expect(
-    organizer.amountDue.toFixed(2),
-  ).toBe('0.00');
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: f.event.id,
+        participationType: 'ORGANIZER',
+      },
+    }),
+  ).toBe(0);
 });
 });
 describe('Sprint 8D - Event submission and reviewer assignment', () => {
@@ -3496,6 +3476,138 @@ it('automatically publishes after the final required approval', async () => {
     .toBe(f.event.id);
 });
 
+function registrationService() {
+  return new EventRegistrationsService(
+    prisma,
+    new EventEligibilityService(prisma),
+    new EventRegistrationLifecycleService(),
+  );
+}
+
+async function convertAttendeeThroughCollaboration(
+  f: Awaited<ReturnType<typeof submittedFixture>>,
+  studentId: string,
+) {
+  const collaborator = await createClub();
+
+  await prisma.membership.create({
+  data: {
+    clubId: collaborator.id,
+    studentId,
+    activatedAt: new Date(Date.now() - DAY_MS),
+    expiresAt: new Date(Date.now() + 300 * DAY_MS),
+  },
+});
+
+  await prisma.boardAppointment.create({
+    data: {
+      clubId: collaborator.id,
+      studentId,
+      position: 'Board Member',
+      startDate: new Date(Date.now() - DAY_MS),
+      endDate: new Date(Date.now() + 180 * DAY_MS),
+    },
+  });
+
+  await approveNewOrganizerCollaboration(
+    f,
+    collaborator,
+  );
+
+  return collaborator;
+}
+
+async function approveNewOrganizerCollaboration(
+  f: Awaited<ReturnType<typeof submittedFixture>>,
+  collaborator: Awaited<ReturnType<typeof createClub>>,
+  existingAdmin?: Awaited<ReturnType<typeof createAdmin>>,
+) {
+const admin =
+  existingAdmin ??
+  await createAdmin(collaborator.id);
+
+  const supervisor = await createSupervisor([
+    collaborator.id,
+  ]);
+
+  const eventId = f.event.id;
+
+  const current = await prisma.event.findUniqueOrThrow({
+    where: {
+      id: eventId,
+    },
+  });
+
+const revisions = new EventRevisionsService(
+  prisma,
+  adminService,
+  createOrganizerParticipationService(),
+);
+  const candidate = await revisions.createDraft(
+    eventId,
+    f.admin.account.id,
+    {
+      baseRevision: current.revision,
+      startsAt: current.startsAt!.toISOString(),
+      endsAt: current.endsAt?.toISOString() ?? null,
+      registrationDeadlineAt:
+        current.registrationDeadlineAt!.toISOString(),
+      deliveryMode: current.deliveryMode!,
+      location: current.location!,
+      capacity: current.capacity,
+      issuesCertificate: current.issuesCertificate,
+      collaboratingClubIds: [collaborator.id],
+    },
+  );
+
+  await revisions.submitRevision(
+    eventId,
+    candidate.id,
+    f.admin.account.id,
+  );
+
+  await revisions.decideCollaboration(
+    eventId,
+    candidate.id,
+    collaborator.id,
+    admin.account.id,
+    'ACCEPT',
+  );
+
+  await revisions.decideRevision(
+    eventId,
+    candidate.id,
+    supervisor.account.id,
+    'APPROVE',
+  );
+
+  await revisions.decideRevision(
+    eventId,
+    candidate.id,
+    f.reviewer.account.id,
+    'APPROVE',
+  );
+
+  await revisions.decideRevision(
+    eventId,
+    candidate.id,
+    f.admin.deanship.id,
+    'APPROVE',
+  );
+
+  const applied = await prisma.event.findUniqueOrThrow({
+    where: {
+      id: eventId,
+    },
+  });
+
+  expect(applied.revision).toBe(
+    candidate.proposedRevision,
+  );
+
+  return candidate;
+}
+
 describe('Sprint 9C - Organizer participation', () => {
 
   async function grantBoardQualification(
@@ -3570,24 +3682,37 @@ describe('Sprint 9C - Organizer participation', () => {
     );
   }
 
-  async function synchronize(eventId: string) {
-    const organizerService =
-      createOrganizerParticipationService();
 
-    return prisma.$transaction(async tx => {
-      await lockEventWithClubs(
-        tx,
+  async function expectOrdinaryAttendee(
+  eventId: string,
+  accountId: string,
+) {
+  const eligibility = new EventEligibilityService(prisma);
 
-        eventId,
-      );
+  const quote = await eligibility.getStudentEligibility(
+    eventId,
+    accountId,
+  );
 
-      return organizerService.synchronizeOrganizers(
-        tx,
+  expect(quote).toMatchObject({
+    eligible: true,
+    isOrganizer: false,
+    tier: 'MEMBER',
+    amount: '10.00',
+    canRegister: true,
+  });
 
-        eventId,
-      );
-    });
-  }
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId,
+          accountId,
+        },
+      },
+    }),
+  ).toBeNull();
+}
 
   async function getRegistration(
     eventId: string,
@@ -3672,8 +3797,6 @@ function createBoardService() {
     prisma,
 
     new ClubEligibilityService(prisma),
-
-    createOrganizerParticipationService(),
   );
 }
 
@@ -3708,14 +3831,6 @@ async function createCoveredBoardCandidate(
 
     membership,
   };
-}
-
-function createOrganizerReconciler() {
-  return new EventOrganizerReconcilerService(
-    prisma,
-
-    createOrganizerParticipationService(),
-  );
 }
 
   it('automatically creates confirmed organizer participation on publication', async () => {
@@ -3876,8 +3991,6 @@ function createOrganizerReconciler() {
     const eligibility =
       new EventEligibilityService(
         prisma,
-
-        createOrganizerParticipationService(),
       );
 
     const quote =
@@ -3900,7 +4013,7 @@ function createOrganizerReconciler() {
     });
   });
 
-  it('preserves organizer identity and history during repeated concurrent synchronization', async () => {
+  it('preserves organizer identity and history during repeated concurrent eligibility retrieval', async () => {
     const f = await submittedFixture();
 
     await publishEvent(f);
@@ -3912,11 +4025,16 @@ function createOrganizerReconciler() {
         f.admin.account.id,
       );
 
-    await Promise.all([
-      synchronize(f.event.id),
-
-      synchronize(f.event.id),
-    ]);
+ await Promise.all([
+  new EventEligibilityService(prisma).getStudentEligibility(
+    f.event.id,
+    f.admin.account.id,
+  ),
+  new EventEligibilityService(prisma).getStudentEligibility(
+    f.event.id,
+    f.admin.account.id,
+  ),
+]);
 
     const after =
       await getRegistration(
@@ -4002,78 +4120,67 @@ function createOrganizerReconciler() {
     ).toBeNull();
   });
 
-  it('revokes organizer participation after the final qualifying appointment ends', async () => {
-    const f = await submittedFixture();
+ it('preserves organizer participation after the final qualifying appointment ends', async () => {
+  const f = await submittedFixture();
 
-    const boardMember =
-      await addBoardMember(
-        f.club.id,
-      );
+  const boardMember = await addBoardMember(f.club.id);
 
-    await publishEvent(f);
+  await publishEvent(f);
 
-    const before =
-      await getRegistration(
-        f.event.id,
+  const before = await getRegistration(
+    f.event.id,
+    boardMember.account.id,
+  );
 
-        boardMember.account.id,
-      );
+  expect(before.status).toBe('CONFIRMED');
 
-    expect(before.status)
-      .toBe('CONFIRMED');
-
-    await prisma.boardAppointment.update({
-      where: {
-        id: boardMember.appointment.id,
-      },
-
-      data: {
-        endedAt: new Date(),
-      },
-    });
-
-    await synchronize(f.event.id);
-
-    const after =
-      await getRegistration(
-        f.event.id,
-
-        boardMember.account.id,
-      );
-
-    expect(after).toMatchObject({
-      id: before.id,
-
-      generation: before.generation,
-
-      participationType: 'ORGANIZER',
-
-      status: 'CANCELLED',
-
-      endReason: 'ORGANIZER_REVOKED',
-    });
-
-    expect(after.cancelledAt)
-      .not.toBeNull();
-
-    expect(
-      await prisma.eventRegistrationHistory.count({
-        where: {
-          registrationId: before.id,
-
-          kind: 'REVOKED',
-        },
-      }),
-    ).toBe(1);
-
-    expect(
-      await prisma.payment.count({
-        where: {
-          eventRegistrationId: before.id,
-        },
-      }),
-    ).toBe(0);
+  await prisma.boardAppointment.update({
+    where: {
+      id: boardMember.appointment.id,
+    },
+    data: {
+      endedAt: new Date(),
+    },
   });
+
+  const eligibility = new EventEligibilityService(prisma);
+
+  const quote = await eligibility.getStudentEligibility(
+    f.event.id,
+    boardMember.account.id,
+  );
+
+  expect(quote).toMatchObject({
+    isOrganizer: true,
+    tier: 'ORGANIZER',
+    amount: '0.00',
+    canRegister: false,
+  });
+
+  const after = await getRegistration(
+    f.event.id,
+    boardMember.account.id,
+  );
+
+  expect(after).toEqual(before);
+
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: before.id,
+        kind: 'REVOKED',
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: before.id,
+      },
+    }),
+  ).toBe(0);
+});
 
   it('preserves historical organizer participation after an event starts', async () => {
     const f = await submittedFixture();
@@ -4122,11 +4229,10 @@ function createOrganizerReconciler() {
       },
     });
 
-    const result =
-      await synchronize(f.event.id);
-
-    expect(result.synchronized)
-      .toBe(false);
+    await registrationService().findMyRegistrations(
+      boardMember.account.id,
+      { participationType: 'ORGANIZER' },
+    );
 
     const after =
       await getRegistration(
@@ -4148,8 +4254,7 @@ function createOrganizerReconciler() {
     ).toBe(0);
   });
 
-  it('converts a confirmed free attendee into an organizer and releases the seat', async () => {
-    const f = await submittedFixture();
+it('converts a confirmed free attendee when a new organizing club joins and releases the seat', async () => {    const f = await submittedFixture();
 
     await publishEvent(f);
 
@@ -4196,39 +4301,17 @@ function createOrganizerReconciler() {
     expect(before.confirmedAttendeeCount)
       .toBe(1);
 
-    await prisma.membership.create({
-      data: {
-        clubId: f.club.id,
+   const collaborator = await createClub();
 
-        studentId: student.student.id,
+await grantBoardQualification(
+  collaborator.id,
+  student.student.id,
+);
 
-        activatedAt:
-          new Date(Date.now() - DAY_MS),
-
-        expiresAt:
-          new Date(Date.now() + 300 * DAY_MS),
-      },
-    });
-
-    await prisma.boardAppointment.create({
-      data: {
-        clubId: f.club.id,
-
-        studentId: student.student.id,
-
-        position: `Board Member ${suffix()}`,
-
-        startDate: getLocalBoardDate(
-          new Date(),
-        ),
-
-        endDate: getLocalBoardDate(
-          new Date(Date.now() + 90 * DAY_MS),
-        ),
-      },
-    });
-
-    await synchronize(f.event.id);
+await approveNewOrganizerCollaboration(
+  f,
+  collaborator,
+);
 
     const converted =
       await getRegistration(
@@ -4374,13 +4457,17 @@ function createOrganizerReconciler() {
       },
     });
 
-  await grantBoardQualification(
-    f.club.id,
+  const collaborator = await createClub();
 
-    student.student.id,
-  );
+await grantBoardQualification(
+  collaborator.id,
+  student.student.id,
+);
 
-  await synchronize(f.event.id);
+await approveNewOrganizerCollaboration(
+  f,
+  collaborator,
+);
 
   const converted =
     await getRegistration(
@@ -4505,9 +4592,14 @@ function createOrganizerReconciler() {
   });
 
   await Promise.all([
-    synchronize(f.event.id),
-
-    synchronize(f.event.id),
+    new EventEligibilityService(prisma).getStudentEligibility(
+      f.event.id,
+      f.admin.account.id,
+    ),
+    new EventEligibilityService(prisma).getStudentEligibility(
+      f.event.id,
+      f.admin.account.id,
+    ),
   ]);
 
   expect(
@@ -4624,13 +4716,17 @@ it('permanently invalidates an unresolved online attempt when an attendee become
     attempt.eventInvalidatedAt,
   ).toBeNull();
 
-  await grantBoardQualification(
-    f.club.id,
+ const collaborator = await createClub();
 
-    student.student.id,
-  );
+await grantBoardQualification(
+  collaborator.id,
+  student.student.id,
+);
 
-  await synchronize(f.event.id);
+await approveNewOrganizerCollaboration(
+  f,
+  collaborator,
+);
 
   const organizer =
     await getRegistration(
@@ -4676,7 +4772,12 @@ it('permanently invalidates an unresolved online attempt when an attendee become
     invalidated.eventInvalidatedAt,
   ).not.toBeNull();
 
-  await synchronize(f.event.id);
+  await new EventEligibilityService(
+  prisma,
+).getStudentEligibility(
+  f.event.id,
+  student.account.id,
+);
 
   const repeated =
     await prisma.paymentAttempt.findUniqueOrThrow({
@@ -4733,169 +4834,177 @@ it('permanently invalidates an unresolved online attempt when an attendee become
     .toBe('PROCESSING');
 });
 
-it('deduplicates organizers across clubs and revokes participation only after losing every qualifying role', async () => {
+it('deduplicates organizers across clubs and preserves historical qualification after both appointments end', async () => {
   const f = await submittedFixture();
 
-  await publishEvent(f);
-
-  const collaborator =
-    await createClub();
-
-  /*
-   * Synthetic accepted collaboration fixture.
-   * The full published-event revision workflow
-   * will be implemented in milestone 9F.
-   */
-  await prisma.eventClub.create({
-  data: {
-    eventId: f.event.id,
-
-    clubId: collaborator.id,
-
-    invitedByAccountId: f.admin.account.id,
-
-    status: 'ACCEPTED',
-
-    acceptedRevision: 1,
-  },
-});
+  const collaborator = await createClub();
 
   const student = await createStudent();
 
-  const first =
-    await grantBoardQualification(
-      f.club.id,
+  // Qualify through the primary club before publication.
+  const first = await grantBoardQualification(
+    f.club.id,
+    student.student.id,
+  );
 
-      student.student.id,
-    );
+  await publishEvent(f);
 
-  const second =
-    await grantBoardQualification(
-      collaborator.id,
-
-      student.student.id,
-    );
-
-  await synchronize(f.event.id);
-
-  const original =
-    await getRegistration(
-      f.event.id,
-
-      student.account.id,
-    );
+  const original = await getRegistration(
+    f.event.id,
+    student.account.id,
+  );
 
   expect(original).toMatchObject({
     generation: 1,
-
     participationType: 'ORGANIZER',
-
     status: 'CONFIRMED',
+    organizerClubIds: [f.club.id],
+  });
 
+  // Qualify through the new collaborating club.
+  const second = await grantBoardQualification(
+    collaborator.id,
+    student.student.id,
+  );
+
+  await approveNewOrganizerCollaboration(
+    f,
+    collaborator,
+  );
+
+  const combined = await getRegistration(
+    f.event.id,
+    student.account.id,
+  );
+
+  expect(combined).toMatchObject({
+    id: original.id,
+    generation: 1,
+    participationType: 'ORGANIZER',
+    status: 'CONFIRMED',
+    paymentStatus: 'NOT_REQUIRED',
     organizerClubIds: [
       f.club.id,
-
       collaborator.id,
     ].sort(),
   });
 
+  expect(combined.eligibilitySnapshot).toMatchObject({
+    organizerClubIds: [
+      f.club.id,
+      collaborator.id,
+    ].sort(),
+
+    organizerAppointmentIds: [
+      first.appointment.id,
+      second.appointment.id,
+    ].sort(),
+
+    organizerMembershipIds: [
+      first.membership.id,
+      second.membership.id,
+    ].sort(),
+  });
+
+  // There must still be only one registration.
   expect(
     await prisma.eventRegistration.count({
       where: {
         eventId: f.event.id,
-
         accountId: student.account.id,
       },
     }),
   ).toBe(1);
 
+  // End the first qualifying appointment.
   await prisma.boardAppointment.update({
     where: {
       id: first.appointment.id,
     },
-
     data: {
       endedAt: new Date(),
     },
   });
 
-  await synchronize(f.event.id);
+  const eligibility = new EventEligibilityService(prisma);
 
-  const remaining =
-    await getRegistration(
-      f.event.id,
+  await eligibility.getStudentEligibility(
+    f.event.id,
+    student.account.id,
+  );
 
-      student.account.id,
-    );
+  const remaining = await getRegistration(
+    f.event.id,
+    student.account.id,
+  );
 
-  expect(remaining).toMatchObject({
-    id: original.id,
+  expect(remaining).toEqual(combined);
 
-    generation: 1,
-
-    status: 'CONFIRMED',
-
-    participationType: 'ORGANIZER',
-
-    organizerClubIds: [
-      collaborator.id,
-    ],
+  // End the second qualifying appointment.
+  await prisma.boardAppointment.update({
+    where: {
+      id: second.appointment.id,
+    },
+    data: {
+      endedAt: new Date(),
+    },
   });
+
+  const quote = await eligibility.getStudentEligibility(
+    f.event.id,
+    student.account.id,
+  );
+
+  expect(quote).toMatchObject({
+    isOrganizer: true,
+    tier: 'ORGANIZER',
+    amount: '0.00',
+    canRegister: false,
+  });
+
+  const after = await getRegistration(
+    f.event.id,
+    student.account.id,
+  );
+
+  expect(after).toEqual(combined);
 
   expect(
     await prisma.eventRegistrationHistory.count({
       where: {
         registrationId: original.id,
-
         kind: 'REVOKED',
       },
     }),
   ).toBe(0);
 
-  await prisma.boardAppointment.update({
-    where: {
-      id: second.appointment.id,
-    },
-
-    data: {
-      endedAt: new Date(),
-    },
-  });
-
-  await synchronize(f.event.id);
-
-  const revoked =
-    await getRegistration(
-      f.event.id,
-
-      student.account.id,
-    );
-
-  expect(revoked).toMatchObject({
-    id: original.id,
-
-    generation: 1,
-
-    participationType: 'ORGANIZER',
-
-    status: 'CANCELLED',
-
-    endReason: 'ORGANIZER_REVOKED',
-  });
-
   expect(
     await prisma.eventRegistrationHistory.count({
       where: {
         registrationId: original.id,
-
-        kind: 'REVOKED',
       },
     }),
-  ).toBe(1);
+  ).toBe(2);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: original.id,
+      },
+    }),
+  ).toBe(0);
+
+  expect(
+    await prisma.eventRefund.count({
+      where: {
+        registrationId: original.id,
+      },
+    }),
+  ).toBe(0);
 });
 
 
-it('automatically synchronizes organizer participation after direct board appointment creation', async () => {
+it('does not create organizer participation after a late direct board appointment', async () => {
   const f = await submittedFixture();
 
   await publishEvent(f);
@@ -4945,38 +5054,10 @@ it('automatically synchronizes organizer participation after direct board appoin
   expect(result.outcome)
     .toBe('DIRECT_APPOINTMENT');
 
-  const registration =
-    await getRegistration(
-      f.event.id,
-
-      candidate.account.id,
-    );
-
-  expect(registration).toMatchObject({
-    generation: 1,
-
-    participationType: 'ORGANIZER',
-
-    status: 'CONFIRMED',
-
-    paymentStatus: 'NOT_REQUIRED',
-
-    organizerClubIds: [
-      f.club.id,
-    ],
-  });
-
-  expect(
-    registration.amountDue.toFixed(2),
-  ).toBe('0.00');
-
-  expect(
-    await prisma.eventRegistrationHistory.count({
-      where: {
-        registrationId: registration.id,
-      },
-    }),
-  ).toBe(2);
+ await expectOrdinaryAttendee(
+  f.event.id,
+  candidate.account.id,
+);
 
   expect(
     await prisma.clubAdminAssignment.count({
@@ -5000,7 +5081,7 @@ it('automatically synchronizes organizer participation after direct board appoin
 });
 
 
-it('automatically registers an organizer when a future board appointment becomes effective through rescheduling', async () => {
+it('does not create organizer participation after rescheduling a board appointment', async () => {
   const f = await submittedFixture();
 
   await publishEvent(f);
@@ -5075,131 +5156,92 @@ it('automatically registers an organizer when a future board appointment becomes
     boardDateAfter(0),
   );
 
-  const registration =
-    await getRegistration(
-      f.event.id,
-
-      candidate.account.id,
-    );
-
-  expect(registration).toMatchObject({
-    generation: 1,
-
-    participationType: 'ORGANIZER',
-
-    status: 'CONFIRMED',
-
-    paymentStatus: 'NOT_REQUIRED',
-  });
-
-  expect(
-    registration.amountDue.toFixed(2),
-  ).toBe('0.00');
+ await expectOrdinaryAttendee(
+  f.event.id,
+  candidate.account.id,
+);
 });
 
 
-it('automatically revokes organizer participation after board appointment termination', async () => {
+it('preserves organizer participation after board appointment termination through the service', async () => {
   const f = await submittedFixture();
 
-  await publishEvent(f);
+  const candidate = await createCoveredBoardCandidate(
+    f.club.id,
+  );
 
-  const candidate =
-    await createCoveredBoardCandidate(
-      f.club.id,
-    );
+  const boardService = createBoardService();
 
-  const boardService =
-    createBoardService();
+  const created = await boardService.create(
+    f.club.id,
+    {
+      studentId: candidate.student.id,
+      position: `Board Member ${suffix()}`,
+      startDate: boardDateAfter(0),
+      endDate: boardDateAfter(90),
+    },
+    f.admin.deanship.id,
+  );
 
-  const created =
-    await boardService.create(
-      f.club.id,
-
-      {
-        studentId:
-          candidate.student.id,
-
-        position:
-          `Board Member ${suffix()}`,
-
-        startDate:
-          boardDateAfter(0),
-
-        endDate:
-          boardDateAfter(90),
-      },
-
-      f.admin.deanship.id,
-    );
-
-  expect(created.outcome)
-    .toBe('DIRECT_APPOINTMENT');
+  expect(created.outcome).toBe('DIRECT_APPOINTMENT');
 
   if (
     created.outcome !== 'DIRECT_APPOINTMENT' ||
     !created.appointment
   ) {
-    throw new Error(
-      'Expected a direct board appointment.',
-    );
+    throw new Error('Expected a direct board appointment.');
   }
 
-  const before =
-    await getRegistration(
-      f.event.id,
+  await publishEvent(f);
 
-      candidate.account.id,
-    );
+  const before = await getRegistration(
+    f.event.id,
+    candidate.account.id,
+  );
 
   expect(before).toMatchObject({
     participationType: 'ORGANIZER',
-
     status: 'CONFIRMED',
+    paymentStatus: 'NOT_REQUIRED',
   });
 
-  const ended =
-    await boardService.end(
-      created.appointment.id,
+  const ended = await boardService.end(
+    created.appointment.id,
+    boardDateAfter(0),
+    f.admin.deanship.id,
+  );
 
-      boardDateAfter(0),
+  expect(ended.endedAt).not.toBeNull();
 
-      f.admin.deanship.id,
-    );
+  const quote = await new EventEligibilityService(
+    prisma,
+  ).getStudentEligibility(
+    f.event.id,
+    candidate.account.id,
+  );
 
-  expect(ended.endedAt)
-    .not.toBeNull();
-
-  const after =
-    await getRegistration(
-      f.event.id,
-
-      candidate.account.id,
-    );
-
-  expect(after).toMatchObject({
-    id: before.id,
-
-    generation: before.generation,
-
-    participationType: 'ORGANIZER',
-
-    status: 'CANCELLED',
-
-    endReason: 'ORGANIZER_REVOKED',
+  expect(quote).toMatchObject({
+    isOrganizer: true,
+    tier: 'ORGANIZER',
+    amount: '0.00',
+    canRegister: false,
   });
 
-  expect(after.cancelledAt)
-    .not.toBeNull();
+  const after = await getRegistration(
+    f.event.id,
+    candidate.account.id,
+  );
+
+  expect(after).toEqual(before);
 
   expect(
     await prisma.eventRegistrationHistory.count({
       where: {
         registrationId: before.id,
-
         kind: 'REVOKED',
       },
     }),
-  ).toBe(1);
+  ).toBe(0);
 
   expect(
     await prisma.membership.findUniqueOrThrow({
@@ -5212,15 +5254,14 @@ it('automatically revokes organizer participation after board appointment termin
   expect(
     await prisma.payment.count({
       where: {
-        eventRegistrationId:
-          before.id,
+        eventRegistrationId: before.id,
       },
     }),
   ).toBe(0);
 });
 
 
-it('scheduled reconciliation creates organizer participation when a board appointment becomes effective', async () => {
+it('does not create organizer participation when a board term becomes effective after publication', async () => {
   const f = await submittedFixture();
 
   const boardMember =
@@ -5263,122 +5304,68 @@ it('scheduled reconciliation creates organizer participation when a board appoin
     },
   });
 
-  const reconciler =
-    createOrganizerReconciler();
+  await expectOrdinaryAttendee(
+  f.event.id,
+  boardMember.account.id,
+);
 
-await reconciler.reconcileEvent(f.event.id);
-
-  const registration =
-    await getRegistration(
-      f.event.id,
-
-      boardMember.account.id,
-    );
-
-  expect(registration).toMatchObject({
-    generation: 1,
-
-    participationType: 'ORGANIZER',
-
-    status: 'CONFIRMED',
-
-    paymentStatus: 'NOT_REQUIRED',
-
-    organizerClubIds: [
-      f.club.id,
-    ],
-  });
-
-  expect(
-    registration.amountDue.toFixed(2),
-  ).toBe('0.00');
-
-await reconciler.reconcileEvent(f.event.id);
-  expect(
-    await getRegistration(
-      f.event.id,
-
-      boardMember.account.id,
-    ),
-  ).toEqual(registration);
-
-  expect(
-    await prisma.eventRegistrationHistory.count({
-      where: {
-        registrationId: registration.id,
-      },
-    }),
-  ).toBe(2);
+await expectOrdinaryAttendee(
+  f.event.id,
+  boardMember.account.id,
+);
 });
-
-it('scheduled reconciliation revokes organizer participation when membership coverage expires', async () => {
+it('preserves organizer participation when membership coverage expires after publication', async () => {
   const f = await submittedFixture();
 
-  const boardMember =
-    await addBoardMember(
-      f.club.id,
-    );
+  const boardMember = await addBoardMember(f.club.id);
 
   await publishEvent(f);
 
-  const before =
-    await getRegistration(
-      f.event.id,
+  const before = await getRegistration(
+    f.event.id,
+    boardMember.account.id,
+  );
 
-      boardMember.account.id,
-    );
+  expect(before.status).toBe('CONFIRMED');
 
-  expect(before.status)
-    .toBe('CONFIRMED');
-
-  const expiredMembership =
-    await prisma.membership.update({
-      where: {
-        id: boardMember.membership.id,
-      },
-
-      data: {
-        expiresAt:
-          new Date(Date.now() - 1000),
-      },
-    });
-
-  const reconciler =
-    createOrganizerReconciler();
-
-await reconciler.reconcileEvent(f.event.id);
-
-  const after =
-    await getRegistration(
-      f.event.id,
-
-      boardMember.account.id,
-    );
-
-  expect(after).toMatchObject({
-    id: before.id,
-
-    generation: before.generation,
-
-    participationType: 'ORGANIZER',
-
-    status: 'CANCELLED',
-
-    endReason: 'ORGANIZER_REVOKED',
+  const expiredMembership = await prisma.membership.update({
+    where: {
+      id: boardMember.membership.id,
+    },
+    data: {
+      expiresAt: new Date(Date.now() - 1000),
+    },
   });
 
-  expect(after.cancelledAt)
-    .not.toBeNull();
+  const eligibility = new EventEligibilityService(prisma);
+
+  const quote = await eligibility.getStudentEligibility(
+    f.event.id,
+    boardMember.account.id,
+  );
+
+  expect(quote).toMatchObject({
+    isOrganizer: true,
+    tier: 'ORGANIZER',
+    amount: '0.00',
+    canRegister: false,
+  });
+
+  const after = await getRegistration(
+    f.event.id,
+    boardMember.account.id,
+  );
+
+  expect(after).toEqual(before);
 
   expect(
     await prisma.eventRegistrationHistory.count({
       where: {
         registrationId: before.id,
-
         kind: 'REVOKED',
       },
     }),
-  ).toBe(1);
+  ).toBe(0);
 
   expect(
     await prisma.membership.findUniqueOrThrow({
@@ -5397,7 +5384,7 @@ await reconciler.reconcileEvent(f.event.id);
   ).toBe(0);
 });
 
-it('scheduled reconciliation does not modify historical organizer participation', async () => {
+it('registration retrieval does not modify historical organizer participation', async () => {
   const f = await submittedFixture();
 
   const boardMember =
@@ -5451,10 +5438,13 @@ it('scheduled reconciliation does not modify historical organizer participation'
     },
   });
 
-  const reconciler =
-    createOrganizerReconciler();
-
-await reconciler.reconcileEvent(f.event.id);
+ await registrationService().findMyRegistrations(
+  boardMember.account.id,
+  {
+    participationType: 'ORGANIZER',
+    status: 'CONFIRMED',
+  },
+);
 
   const after =
     await getRegistration(
@@ -5476,76 +5466,89 @@ await reconciler.reconcileEvent(f.event.id);
   ).toBe(0);
 });
 
-it('revokes organizer participation when the student account becomes disabled', async () => {
+it('preserves the active student account and organizer participation after board and membership expiration', async () => {
   const f = await submittedFixture();
 
-  const boardMember =
-    await addBoardMember(f.club.id);
+  const boardMember = await addBoardMember(f.club.id);
 
   await publishEvent(f);
 
-  const before =
-    await getRegistration(
-      f.event.id,
+  const before = await getRegistration(
+    f.event.id,
+    boardMember.account.id,
+  );
 
-      boardMember.account.id,
-    );
+  expect(before.status).toBe('CONFIRMED');
 
-  expect(before.status)
-    .toBe('CONFIRMED');
+  await prisma.boardAppointment.update({
+    where: {
+      id: boardMember.appointment.id,
+    },
+    data: {
+      endedAt: new Date(),
+    },
+  });
 
-  await prisma.account.update({
+  await prisma.membership.update({
+    where: {
+      id: boardMember.membership.id,
+    },
+    data: {
+      expiresAt: new Date(Date.now() - 1000),
+    },
+  });
+
+  const quote = await new EventEligibilityService(
+    prisma,
+  ).getStudentEligibility(
+    f.event.id,
+    boardMember.account.id,
+  );
+
+  expect(quote).toMatchObject({
+    isOrganizer: true,
+    tier: 'ORGANIZER',
+    amount: '0.00',
+    canRegister: false,
+  });
+
+  const account = await prisma.account.findUniqueOrThrow({
     where: {
       id: boardMember.account.id,
     },
-
-    data: {
-      status: 'DISABLED',
-    },
   });
 
-  await createOrganizerReconciler()
-    .reconcileEvent(f.event.id);
-
-  const after =
-    await getRegistration(
-      f.event.id,
-
-      boardMember.account.id,
-    );
-
-  expect(after).toMatchObject({
-    id: before.id,
-
-    generation: before.generation,
-
-    participationType: 'ORGANIZER',
-
-    status: 'CANCELLED',
-
-    endReason: 'ORGANIZER_REVOKED',
+  expect(account).toMatchObject({
+    role: 'STUDENT',
+    status: 'ACTIVE',
   });
 
-  expect(
-    await prisma.membership.findUniqueOrThrow({
-      where: {
-        id: boardMember.membership.id,
-      },
-    }),
-  ).toEqual(boardMember.membership);
+  const after = await getRegistration(
+    f.event.id,
+    boardMember.account.id,
+  );
+
+  expect(after).toEqual(before);
 
   expect(
     await prisma.eventRegistrationHistory.count({
       where: {
         registrationId: before.id,
-
         kind: 'REVOKED',
       },
     }),
-  ).toBe(1);
+  ).toBe(0);
+
+  expect(
+    await prisma.payment.count({
+      where: {
+        eventRegistrationId: before.id,
+      },
+    }),
+  ).toBe(0);
 });
 
-it('reconciles newly effective organizer participation during eligibility retrieval', async () => {
+it('returns ordinary attendee eligibility for a newly effective board member', async () => {
   const f = await submittedFixture();
 
   const boardMember =
@@ -5584,115 +5587,54 @@ it('reconciles newly effective organizer participation during eligibility retrie
     },
   });
 
-  const eligibility =
-    new EventEligibilityService(
-      prisma,
-
-      createOrganizerParticipationService(),
-    );
-
-  const quote =
-    await eligibility.getStudentEligibility(
-      f.event.id,
-
-      boardMember.account.id,
-    );
-
-  expect(quote).toMatchObject({
-    eligible: true,
-
-    isOrganizer: true,
-
-    tier: 'ORGANIZER',
-
-    amount: '0.00',
-
-    canRegister: false,
-  });
-
-  const registration =
-    await getRegistration(
-      f.event.id,
-
-      boardMember.account.id,
-    );
-
-  expect(registration).toMatchObject({
-    participationType: 'ORGANIZER',
-
-    status: 'CONFIRMED',
-
-    generation: 1,
-  });
+ await expectOrdinaryAttendee(
+  f.event.id,
+  boardMember.account.id,
+);
 });
 
-it('reconciles lost organizer qualification during eligibility retrieval', async () => {
+it('returns stored organizer participation during eligibility retrieval after board qualification ends', async () => {
   const f = await submittedFixture();
 
-  const boardMember =
-    await addBoardMember(f.club.id);
+  const boardMember = await addBoardMember(f.club.id);
 
   await publishEvent(f);
 
-  const before =
-    await getRegistration(
-      f.event.id,
-
-      boardMember.account.id,
-    );
+  const before = await getRegistration(
+    f.event.id,
+    boardMember.account.id,
+  );
 
   await prisma.boardAppointment.update({
     where: {
       id: boardMember.appointment.id,
     },
-
     data: {
       endedAt: new Date(),
     },
   });
 
-  const eligibility =
-    new EventEligibilityService(
-      prisma,
+  const eligibility = new EventEligibilityService(prisma);
 
-      createOrganizerParticipationService(),
-    );
-
-  const quote =
-    await eligibility.getStudentEligibility(
-      f.event.id,
-
-      boardMember.account.id,
-    );
+  const quote = await eligibility.getStudentEligibility(
+    f.event.id,
+    boardMember.account.id,
+  );
 
   expect(quote).toMatchObject({
     eligible: true,
-
-    isOrganizer: false,
-
-    tier: 'MEMBER',
-
-    amount: '10.00',
-
-    canRegister: true,
+    isOrganizer: true,
+    tier: 'ORGANIZER',
+    amount: '0.00',
+    canRegister: false,
   });
 
-  const after =
-    await getRegistration(
-      f.event.id,
+  const after = await getRegistration(
+    f.event.id,
+    boardMember.account.id,
+  );
 
-      boardMember.account.id,
-    );
-
-  expect(after).toMatchObject({
-    id: before.id,
-
-    generation: before.generation,
-
-    status: 'CANCELLED',
-
-    endReason: 'ORGANIZER_REVOKED',
-  });
+  expect(after).toEqual(before);
 
   expect(
     await prisma.payment.count({
@@ -5706,103 +5648,81 @@ it('reconciles lost organizer qualification during eligibility retrieval', async
 
 
 
-it('successfully executes a bounded organizer reconciliation batch against PostgreSQL', async () => {
-  const lifecycle =
-    new EventRegistrationLifecycleService();
+it('assigns organizers only to the event being published', async () => {
+  const first = await submittedFixture();
 
-  const organizerParticipation =
-    new EventOrganizerParticipationService(
-      lifecycle,
-    );
+  const second = await submittedFixture();
 
-  const reconciler =
-    new EventOrganizerReconcilerService(
-      prisma,
+  const boardMember = await addBoardMember(first.club.id);
 
-      organizerParticipation,
-    );
+  await grantBoardQualification(
+    second.club.id,
+    boardMember.student.id,
+  );
 
-  const reconcileEvent =
-    jest.spyOn(
-      reconciler,
+  await publishEvent(first);
 
-      'reconcileEvent',
-    );
+  const firstRegistration = await getRegistration(
+    first.event.id,
+    boardMember.account.id,
+  );
 
-  try {
-    await reconciler.reconcile();
+  expect(firstRegistration).toMatchObject({
+    participationType: 'ORGANIZER',
+    status: 'CONFIRMED',
+    generation: 1,
+  });
 
-    expect(
-      reconcileEvent.mock.calls.length,
-    ).toBeLessThanOrEqual(25);
+  expect(
+    await prisma.eventRegistration.count({
+      where: {
+        eventId: second.event.id,
+      },
+    }),
+  ).toBe(0);
 
-    expect(
-      reconcileEvent.mock.calls.length,
-    ).toBeGreaterThan(0);
+  await publishEvent(second);
 
-    const firstBatchIds =
-      reconcileEvent.mock.calls.map(
-        call => call[0],
-      );
+  const secondRegistration = await getRegistration(
+    second.event.id,
+    boardMember.account.id,
+  );
 
-    expect(
-      new Set(firstBatchIds).size,
-    ).toBe(firstBatchIds.length);
+  expect(secondRegistration).toMatchObject({
+    participationType: 'ORGANIZER',
+    status: 'CONFIRMED',
+    generation: 1,
+  });
 
-    await Promise.all(
-      reconcileEvent.mock.results.map(
-        result => result.value,
-      ),
-    );
+  expect(
+    await getRegistration(
+      first.event.id,
+      boardMember.account.id,
+    ),
+  ).toEqual(firstRegistration);
 
-    await reconciler.reconcile();
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: firstRegistration.id,
+      },
+    }),
+  ).toBe(2);
 
-    await Promise.all(
-      reconcileEvent.mock.results.map(
-        result => result.value,
-      ),
-    );
-
-    expect(
-      reconcileEvent.mock.calls.length,
-    ).toBeLessThanOrEqual(50);
-  } finally {
-    reconcileEvent.mockRestore();
-
-    await reconciler.onModuleDestroy();
-  }
+  expect(
+    await prisma.eventRegistrationHistory.count({
+      where: {
+        registrationId: secondRegistration.id,
+      },
+    }),
+  ).toBe(2);
 });
 
 
 });
-
 
 describe('Sprint 9C - Student registration', () => {
-  function registrationService() {
-    const lifecycle =
-      new EventRegistrationLifecycleService();
 
-    const organizer =
-      new EventOrganizerParticipationService(
-        lifecycle,
-      );
-
-    const eligibility =
-      new EventEligibilityService(
-        prisma,
-        organizer,
-      );
-
-    return new EventRegistrationsService(
-      prisma,
-
-      eligibility,
-
-      organizer,
-
-      lifecycle,
-    );
-  }
 
   function eventPaymentsService() {
   const lifecycle =
@@ -5816,7 +5736,6 @@ describe('Sprint 9C - Student registration', () => {
   return new EventPaymentsService(
     prisma,
     new ClubAdminAssignmentsService(prisma),
-    organizer,
     lifecycle,
     new EventPaymentConfirmationService(
       lifecycle,
@@ -5836,7 +5755,6 @@ function eventOnlinePaymentServices() {
   const online =
     new EventOnlinePaymentsService(
       prisma,
-      createOrganizerParticipationService(),
       provider,
     );
 
@@ -5859,7 +5777,6 @@ function eventPaymentExpirationService() {
   return new EventPaymentExpirationService(
     prisma,
     new EventRegistrationLifecycleService(),
-    createOrganizerParticipationService(),
   );
 }
 
@@ -5980,8 +5897,6 @@ function rosterService() {
     prisma,
 
     new ClubAdminAssignmentsService(prisma),
-
-    createOrganizerParticipationService(),
   );
 }
 
@@ -6751,27 +6666,10 @@ it('does not restore an invalidated online payment attempt when organizer conver
   expect(invalidated.eventInvalidationReason)
     .toBe('CAPACITY_FILLED');
 
-  await addActiveMembership(
-    f.club.id,
-    cashAttendee.student.student.id,
-  );
-
-  await prisma.boardAppointment.create({
-    data: {
-      clubId: f.club.id,
-
-      studentId:
-        cashAttendee.student.student.id,
-
-      position: 'Board Member',
-
-      startDate:
-        new Date(Date.now() - DAY_MS),
-
-      endDate:
-        new Date(Date.now() + 180 * DAY_MS),
-    },
-  });
+  await convertAttendeeThroughCollaboration(
+  f,
+  cashAttendee.student.student.id,
+);
 
   await registrationService()
     .findOwnRegistration(
@@ -9689,28 +9587,10 @@ it('refunds an old-generation online capture after organizer conversion without 
       registration.id,
     );
 
-  await addActiveMembership(
-    f.club.id,
-    student.student.id,
-  );
-
-  await prisma.boardAppointment.create({
-    data: {
-      clubId: f.club.id,
-
-      studentId: student.student.id,
-
-      position: 'Board Member',
-
-      startDate:
-        new Date(Date.now() - DAY_MS),
-
-      endDate:
-        new Date(
-          Date.now() + 180 * DAY_MS,
-        ),
-    },
-  });
+ await convertAttendeeThroughCollaboration(
+  f,
+  student.student.id,
+);
 
   const converted =
     await registrations.findOwnRegistration(
@@ -11439,21 +11319,10 @@ it('prevents a pending cash payment from being collected after an attendee becom
       f.event.id,
     );
 
-  await addActiveMembership(
-    f.club.id,
-    attendee.student.student.id,
-  );
-
-  await prisma.boardAppointment.create({
-    data: {
-      clubId: f.club.id,
-      studentId: attendee.student.student.id,
-      position: 'BOARD_MEMBER',
-
-      startDate:
-        new Date(Date.now() - DAY_MS),
-    },
-  });
+  await convertAttendeeThroughCollaboration(
+  f,
+  attendee.student.student.id,
+);
 
   const payments = eventPaymentsService();
 
@@ -11527,21 +11396,10 @@ it('preserves previous-generation payment history after organizer conversion', a
       f.event.id,
     );
 
-  await addActiveMembership(
-    f.club.id,
-    attendee.student.student.id,
-  );
-
-  await prisma.boardAppointment.create({
-    data: {
-      clubId: f.club.id,
-      studentId: attendee.student.student.id,
-      position: 'BOARD_MEMBER',
-
-      startDate:
-        new Date(Date.now() - DAY_MS),
-    },
-  });
+ await convertAttendeeThroughCollaboration(
+  f,
+  attendee.student.student.id,
+);
 
   await registrationService()
     .findOwnRegistration(
@@ -11929,27 +11787,10 @@ it('allows pending cash collection after organizer conversion releases a seat be
     ]),
   );
 
-  await addActiveMembership(
-    f.club.id,
-    first.student.student.id,
-  );
-
-  await prisma.boardAppointment.create({
-    data: {
-      clubId: f.club.id,
-
-      studentId:
-        first.student.student.id,
-
-      position: 'Board Member',
-
-      startDate:
-        new Date(Date.now() - DAY_MS),
-
-      endDate:
-        new Date(Date.now() + 180 * DAY_MS),
-    },
-  });
+  await convertAttendeeThroughCollaboration(
+  f,
+  first.student.student.id,
+);
 
   const reopened =
     await payments.getPendingCashPayments(
@@ -14126,26 +13967,12 @@ it('allows an accepted collaborator administrator to view the roster without ind
       student.account.id,
     );
 
-  const event =
-    await prisma.event.findUniqueOrThrow({
-      where: {
-        id: f.event.id,
-      },
-    });
+  await approveNewOrganizerCollaboration(
+  f,
+  collaborator.club,
+  collaborator.admin,
+);
 
-  await prisma.eventClub.create({
-    data: {
-      eventId: f.event.id,
-
-      clubId: collaborator.club.id,
-
-      status: 'ACCEPTED',
-
-      acceptedRevision: event.revision,
-
-      invitedByAccountId: f.admin.account.id,
-    },
-  });
 
   const roster = await rosterService().findRoster(
     f.event.id,
@@ -14340,8 +14167,7 @@ it('removes roster access from a former supervisor and grants access to the newl
 
 
 
-it('persists newly qualified organizer participation even when ordinary registration is rejected', async () => {
-  const f = await registrationFixture();
+it('allows ordinary attendee registration after a late board appointment', async () => {  const f = await registrationFixture();
 
   const student = await createStudent();
 
@@ -14376,44 +14202,35 @@ it('persists newly qualified organizer participation even when ordinary registra
     }),
   ).toBeNull();
 
-  await expect(
-    registrationService().register(
-      f.event.id,
+ await registrationService().register(
+  f.event.id,
+  student.account.id,
+);
 
-      student.account.id,
-    ),
-  ).rejects.toMatchObject({
-    response: expect.objectContaining({
-      code: 'ORGANIZER_PARTICIPATION',
-    }),
-  });
-
-  const registration =
-    await prisma.eventRegistration.findUniqueOrThrow({
-      where: {
-        eventId_accountId: {
-          eventId: f.event.id,
-
-          accountId: student.account.id,
-        },
+const registration =
+  await prisma.eventRegistration.findUniqueOrThrow({
+    where: {
+      eventId_accountId: {
+        eventId: f.event.id,
+        accountId: student.account.id,
       },
-    });
-
-  expect(registration).toMatchObject({
-    participationType: 'ORGANIZER',
-
-    status: 'CONFIRMED',
-
-    paymentStatus: 'NOT_REQUIRED',
+    },
   });
 
-  expect(
-    registration.amountDue.toFixed(2),
-  ).toBe('0.00');
+expect(registration).toMatchObject({
+  participationType: 'ATTENDEE',
+  status: 'PENDING_PAYMENT',
+  paymentStatus: 'PENDING',
+  quotedTier: 'MEMBER',
+});
+
+expect(
+  registration.amountDue.toFixed(2),
+).toBe('10.00');
 });
 
 
-it('discovers newly qualified organizer participation when retrieving the student registration list', async () => {
+it('does not create organizer participation when retrieving the registration list of a late board member', async () => {
   const f = await registrationFixture();
 
   const student = await createStudent();
@@ -14426,64 +14243,49 @@ it('discovers newly qualified organizer participation when retrieving the studen
   await prisma.boardAppointment.create({
     data: {
       clubId: f.club.id,
-
       studentId: student.student.id,
-
       position: 'Board Member',
-
-      startDate: getLocalBoardDate(
-        new Date(),
-      ),
+      startDate: getLocalBoardDate(new Date()),
     },
   });
 
   const registrations =
     await registrationService().findMyRegistrations(
       student.account.id,
-
       {
         participationType: 'ORGANIZER',
-
         status: 'CONFIRMED',
       },
     );
 
-  expect(registrations).toHaveLength(1);
+  expect(registrations).toHaveLength(0);
 
-  expect(registrations[0]).toMatchObject({
-    eventId: f.event.id,
-
-    participationType: 'ORGANIZER',
-
-    status: 'CONFIRMED',
-
-    amountDue: '0.00',
-
-    canPay: false,
-
-    canCancel: false,
-
-    canRequestWithdrawal: false,
-  });
+  expect(
+    await prisma.eventRegistration.findUnique({
+      where: {
+        eventId_accountId: {
+          eventId: f.event.id,
+          accountId: student.account.id,
+        },
+      },
+    }),
+  ).toBeNull();
 });
 
 
-it('reconciles lost organizer qualification before filtering the student registration list', async () => {
+it('preserves confirmed organizer participation in the student registration list after board qualification ends', async () => {
   const f = await registrationFixture();
 
   await prisma.boardAppointment.updateMany({
     where: {
       clubId: f.club.id,
-
       student: {
         account: {
           id: f.admin.account.id,
         },
       },
-
       endedAt: null,
     },
-
     data: {
       endedAt: new Date(),
     },
@@ -14491,45 +14293,40 @@ it('reconciles lost organizer qualification before filtering the student registr
 
   const service = registrationService();
 
-  const confirmed =
-    await service.findMyRegistrations(
-      f.admin.account.id,
-
-      {
-        participationType: 'ORGANIZER',
-
-        status: 'CONFIRMED',
-      },
-    );
+  const confirmed = await service.findMyRegistrations(
+    f.admin.account.id,
+    {
+      participationType: 'ORGANIZER',
+      status: 'CONFIRMED',
+    },
+  );
 
   expect(
-    confirmed.some(
-      row => row.eventId === f.event.id,
-    ),
-  ).toBe(false);
-
-  const cancelled =
-    await service.findMyRegistrations(
-      f.admin.account.id,
-
-      {
-        participationType: 'ORGANIZER',
-
-        status: 'CANCELLED',
-      },
-    );
-
-  expect(
-    cancelled.find(
+    confirmed.find(
       row => row.eventId === f.event.id,
     ),
   ).toMatchObject({
     participationType: 'ORGANIZER',
-
-    status: 'CANCELLED',
-
-    endReason: 'ORGANIZER_REVOKED',
+    status: 'CONFIRMED',
+    amountDue: '0.00',
+    canPay: false,
+    canCancel: false,
+    canRequestWithdrawal: false,
   });
+
+  const cancelled = await service.findMyRegistrations(
+    f.admin.account.id,
+    {
+      participationType: 'ORGANIZER',
+      status: 'CANCELLED',
+    },
+  );
+
+  expect(
+    cancelled.some(
+      row => row.eventId === f.event.id,
+    ),
+  ).toBe(false);
 });
 
 
@@ -14676,26 +14473,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
           new Date(Date.now() + DAY_MS),
       },
     });
-
-  await addActiveMembership(
-    f.club.id,
-
-    student.student.id,
-  );
-
-  await prisma.boardAppointment.create({
-    data: {
-      clubId: f.club.id,
-
-      studentId: student.student.id,
-
-      position: 'Board Member',
-
-      startDate:
-        getLocalBoardDate(new Date()),
-    },
-  });
-
+    await convertAttendeeThroughCollaboration(
+      f,
+      student.student.id,
+    );
   const result =
     await registrationService()
       .findOwnRegistration(
@@ -14744,11 +14525,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
         prisma,
         new ConfigService({ NODE_ENV: 'test', ENABLE_PAYMENT_SIMULATION: 'true' }),
         adminService,
-        organizers,
         provider,
       );
-      withdrawals = new EventWithdrawalsService(prisma, organizers, lifecycle, adminService, onlineRefunds);
-      refunds = new EventRefundsService(prisma, adminService, lifecycle, organizers);
+      withdrawals = new EventWithdrawalsService(prisma, lifecycle, adminService, onlineRefunds);
+      refunds = new EventRefundsService(prisma, adminService, lifecycle);
     });
 
     async function paid() {
@@ -15318,6 +15098,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
         },
       });
       await adminService.assignAdmin(f.club.id, { boardAppointmentId: appointment.id, position: 'SECOND_ADMIN' }, f.admin.deanship.id);
+      await convertAttendeeThroughCollaboration(
+          f,
+          f.student.student.id,
+        );
       await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
       const organizer = await state(f.registration.id);
       expect(organizer).toMatchObject({
@@ -15936,7 +15720,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
             prior = await getRefund(f);
           }
         }
-        await appoint(f);
+        await convertAttendeeThroughCollaboration(
+          f,
+          f.student.student.id,
+        );
         await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
         const converted = await participation(f);
         const refund = await getRefund(f);
@@ -16111,10 +15898,13 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     it('T30 organizer conversion racing success retains organizer participation and one settlement', async () => {
       const f = await captured();
       const { refund } = await processing(f);
-      await appoint(f);
       const success = await signed(refund, 'SUCCEEDED');
+
       await Promise.all([
-        eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id),
+        convertAttendeeThroughCollaboration(
+          f,
+          f.student.student.id,
+        ),
         callback(success).expect(200),
       ]);
       const after = await participation(f);
@@ -16139,11 +15929,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       await http().post(simulationPath(refund.id)).set('Authorization', await authorization(f.admin.deanship.id, 'DEANSHIP'))
         .send({ outcome: 'SUCCEEDED' }).expect(409);
       expect(await prisma.eventRefund.findUniqueOrThrow({ where: { id: refund.id } })).toEqual(refund);
-      await addActiveMembership(f.club.id, attendee.student.student.id);
-      await prisma.boardAppointment.create({ data: {
-        clubId: f.club.id, studentId: attendee.student.student.id, position: 'Board Member',
-        startDate: new Date(Date.now() - DAY_MS), endDate: new Date(Date.now() + 90 * DAY_MS),
-      } });
+      await convertAttendeeThroughCollaboration(
+  f,
+  attendee.student.student.id,
+);
       await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
       const registration = () => prisma.eventRegistration.findUniqueOrThrow({ where: { id: attendee.registration.id } });
       const organizer = await registration();
@@ -16661,15 +16450,14 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     it('T31 organizer conversion racing expiration keeps one payable conversion refund', async () => {
       const f = await cash();
       const before = await state(f.registration.id);
-      await close(f.event.id);
-      await addActiveMembership(f.club.id, f.student.student.id);
-      await prisma.boardAppointment.create({ data: {
-        clubId: f.club.id, studentId: f.student.student.id, position: 'Board Member',
-        startDate: new Date(Date.now() - DAY_MS), endDate: new Date(Date.now() + 60 * DAY_MS),
-      } });
+     await close(f.event.id);
+
       await Promise.all([
         expiration.expireEventWithdrawals(f.event.id),
-        eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id),
+        convertAttendeeThroughCollaboration(
+          f,
+          f.student.student.id,
+        ),
       ]);
       const after = await state(f.registration.id);
       expect(after).toMatchObject({
@@ -16721,7 +16509,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       const before = await state(later.registration.id);
       const blockedBefore = await state(blocked.registration.id);
       const worker = new EventOnlineRefundsService(
-        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+        prisma, config, adminService, app.get(SimulatedPaymentProvider),
       );
       const findMany = prisma.eventRefund.findMany.bind(prisma.eventRefund);
       const query = jest.spyOn(prisma.eventRefund, 'findMany').mockImplementation(args =>
@@ -16995,7 +16783,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       await prioritize(f);
       const evidence = await state(f.registration.id);
       const worker = new EventOnlineRefundsService(
-        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+        prisma, config, adminService, app.get(SimulatedPaymentProvider),
       );
       expect(await worker.recoverApprovedRefunds(1)).toBe(1);
       const after = await state(f.registration.id);
@@ -17015,7 +16803,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       await prioritize(later);
       await prioritize(first);
       const worker = new EventOnlineRefundsService(
-        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+        prisma, config, adminService, app.get(SimulatedPaymentProvider),
       );
       const findMany = prisma.eventRefund.findMany.bind(prisma.eventRefund);
       // Keep the real PostgreSQL cursor query, limited to the two fixtures in this test.
@@ -17054,6 +16842,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
             id: registration.id, generation: 2, amountDue: '27.00',
           });
         } else if (transition === 'organizer') {
+          await convertAttendeeThroughCollaboration(
+            f,
+            student.student.id,
+          );
           await addActiveMembership(f.club.id, student.student.id);
           await prisma.boardAppointment.create({ data: {
             clubId: f.club.id, studentId: student.student.id, position: 'Board Member',
@@ -17168,7 +16960,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
         revokedAt: await now(), revokedById: blocked.admin.deanship.id,
       } });
       const worker = new EventOnlineRefundsService(
-        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+        prisma, config, adminService, app.get(SimulatedPaymentProvider),
       );
       const findMany = prisma.eventRefund.findMany.bind(prisma.eventRefund);
       const query = jest.spyOn(prisma.eventRefund, 'findMany').mockImplementation(args =>
@@ -17201,7 +16993,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
         data: { requestedAt },
       });
       const worker = new EventOnlineRefundsService(
-        prisma, config, adminService, createOrganizerParticipationService(), app.get(SimulatedPaymentProvider),
+        prisma, config, adminService, app.get(SimulatedPaymentProvider),
       );
       const findMany = prisma.eventRefund.findMany.bind(prisma.eventRefund);
       const query = jest.spyOn(prisma.eventRefund, 'findMany').mockImplementation(args =>
@@ -17963,6 +17755,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
         startDate: new Date(Date.now() - DAY_MS), endDate: new Date(Date.now() + 60 * DAY_MS),
       } });
       await adminService.assignAdmin(f.club.id, { boardAppointmentId: appointment.id, position: 'SECOND_ADMIN' }, f.admin.deanship.id);
+     await convertAttendeeThroughCollaboration(
+        f,
+        attendee.student.student.id,
+      );
       await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
       await cancelEvent(f);
       const before = await registrationState(attendee.registration.id);
@@ -18974,19 +18770,33 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       expect((await stored(id))[0].revokedAt).toBeInstanceOf(Date);
     });
 
-    it('T55 organizer conversion, historical refund and organizer revocation protect the current generation', async () => {
-      const f = await registrationFixture();
+it('T55 collaboration-based organizer conversion and historical refund preserve the current invitation generation', async () => {      const f = await registrationFixture();
       const attendee = await confirmedCash(f);
       const account = attendee.student.account.id;
       const id = attendee.registration.id;
       const eventId = f.event.id;
       const at = await clock();
-      await addActiveMembership(f.club.id, attendee.student.student.id);
-      const appointment = await prisma.boardAppointment.create({ data: {
-        clubId: f.club.id, studentId: attendee.student.student.id, position: 'Board Member',
-        startDate: new Date(at.getTime() - DAY_MS), endDate: new Date(at.getTime() + 60 * DAY_MS),
-      } });
-      await app.get(EventOrganizerReconcilerService).reconcileEvent(eventId);
+     const collaborator = await createClub();
+
+await addActiveMembership(
+  collaborator.id,
+  attendee.student.student.id,
+);
+
+const appointment = await prisma.boardAppointment.create({
+  data: {
+    clubId: collaborator.id,
+    studentId: attendee.student.student.id,
+    position: 'Board Member',
+    startDate: new Date(at.getTime() - DAY_MS),
+    endDate: new Date(at.getTime() + 60 * DAY_MS),
+  },
+});
+
+await approveNewOrganizerCollaboration(
+  f,
+  collaborator,
+);
       const generation = await stored(id);
       expect(generation.map(row => [row.generation, row.revokedAt !== null])).toEqual([[1, true], [2, false]]);
       expect(await notices(eventId, account, 'ORGANIZER_PARTICIPATION_CONVERTED')).toHaveLength(1);
@@ -19002,13 +18812,48 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       expect(await prisma.eventRegistration.findUnique({ where: { id } })).toMatchObject({
         generation: 2, participationType: 'ORGANIZER', status: 'CONFIRMED',
       });
+await prisma.boardAppointment.update({
+  where: {
+    id: appointment.id,
+  },
+  data: {
+    endedAt: await clock(),
+  },
+});
 
-      await prisma.boardAppointment.update({ where: { id: appointment.id }, data: {
-        endDate: new Date(at.getTime() - DAY_MS),
-      } });
-      await app.get(EventOrganizerReconcilerService).reconcileEvent(eventId);
-      expect((await stored(id)).every(row => row.revokedAt !== null)).toBe(true);
-      expect(await notices(eventId, account, 'ORGANIZER_PARTICIPATION_REVOKED')).toHaveLength(1);
+await http()
+  .get(invitationUrl(id))
+  .set('Authorization', attendee.auth)
+  .expect(200);
+
+expect(
+  (await stored(id)).map(row => [
+    row.generation,
+    row.revokedAt !== null,
+  ]),
+).toEqual([
+  [1, true],
+  [2, false],
+]);
+
+expect(
+  await notices(
+    eventId,
+    account,
+    'ORGANIZER_PARTICIPATION_REVOKED',
+  ),
+).toHaveLength(0);
+
+expect(
+  await prisma.eventRegistration.findUnique({
+    where: { id },
+  }),
+).toMatchObject({
+  generation: 2,
+  participationType: 'ORGANIZER',
+  status: 'CONFIRMED',
+  paymentStatus: 'NOT_REQUIRED',
+});
     });
 
     it('T55/T57 duplicate historical payment and refund callbacks preserve the active organizer invitation', async () => {
@@ -19018,14 +18863,39 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       const accountId = attendee.student.account.id;
       const eventId = f.event.id;
       const at = await clock();
-      await addActiveMembership(f.club.id, attendee.student.student.id);
-      await prisma.boardAppointment.create({ data: {
-        clubId: f.club.id, studentId: attendee.student.student.id, position: 'Board Member',
-        startDate: new Date(at.getTime() - DAY_MS), endDate: new Date(at.getTime() + 60 * DAY_MS),
-      } });
-      const organizers = app.get(EventOrganizerReconcilerService);
-      await organizers.reconcileEvent(eventId);
-      await organizers.reconcileEvent(eventId);
+     const collaborator = await createClub();
+
+await addActiveMembership(
+  collaborator.id,
+  attendee.student.student.id,
+);
+
+await prisma.boardAppointment.create({
+  data: {
+    clubId: collaborator.id,
+    studentId: attendee.student.student.id,
+    position: 'Board Member',
+    startDate: new Date(at.getTime() - DAY_MS),
+    endDate: new Date(at.getTime() + 60 * DAY_MS),
+  },
+});
+
+await approveNewOrganizerCollaboration(
+  f,
+  collaborator,
+);
+
+const eligibility = new EventEligibilityService(prisma);
+
+await eligibility.getStudentEligibility(
+  eventId,
+  accountId,
+);
+
+await eligibility.getStudentEligibility(
+  eventId,
+  accountId,
+);
       const [invitation] = await stored(id);
       expect(invitation).toMatchObject({ generation: 2, revokedAt: null });
 
@@ -19697,12 +19567,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
     it('T49 retains actual cash history and liability across attendee-to-organizer conversion', async () => {
       const f = await registrationFixture({ nonMemberFee: '19.83' });
       const cash = await paidCash(f);
-      await addActiveMembership(f.club.id, cash.student.student.id);
-      const now = await clock();
-      await prisma.boardAppointment.create({ data: {
-        clubId: f.club.id, studentId: cash.student.student.id, position: 'Board Member',
-        startDate: new Date(now.getTime() - DAY_MS), endDate: new Date(now.getTime() + 60 * DAY_MS),
-      } });
+     await convertAttendeeThroughCollaboration(
+  f,
+  cash.student.student.id,
+);
       await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
       expect(await prisma.eventRegistration.findUnique({ where: { id: cash.registration.id } })).toMatchObject({
         generation: 2, participationType: 'ORGANIZER',
@@ -19802,12 +19670,10 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
           attendee = pending.student;
           paymentId = pending.payment.paymentId;
         }
-        await addActiveMembership(f.club.id, attendee.student.id);
-        const now = await clock();
-        await prisma.boardAppointment.create({ data: {
-          clubId: f.club.id, studentId: attendee.student.id, position: 'Board Member',
-          startDate: new Date(now.getTime() - DAY_MS), endDate: new Date(now.getTime() + 60 * DAY_MS),
-        } });
+       await convertAttendeeThroughCollaboration(
+  f,
+  attendee.student.id,
+);
         await eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id);
         const readRefund = () => prisma.eventRefund.findUniqueOrThrow({ where: { paymentId } });
         let refund = await readRefund();
@@ -20362,8 +20228,7 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
           findMany({ ...args, where: { AND: [args?.where ?? {}, { id: due.id }] } }),
         );
         try {
-          const worker = new EventOnlineRefundsService(modulePrisma, app.get(ConfigService), adminService,
-            createOrganizerParticipationService(), app.get(SimulatedPaymentProvider));
+          const worker = new EventOnlineRefundsService(modulePrisma, app.get(ConfigService), adminService, app.get(SimulatedPaymentProvider));
           if (due.status === 'REQUIRED') expect(await worker.recoverApprovedRefunds(1)).toBe(1);
           expect(await worker.recoverApprovedRefunds(1)).toBe(0);
         } finally { scoped.mockRestore(); }
@@ -21006,29 +20871,123 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       });
     });
 
-    it('F an administrator cannot repay their own exceptional cash obligation', async () => {
-      const f = await registrationFixture();
-      const attendee = await cashPaid(f);
-      await publish(f);
-      await exceptional(attendee.registration.id, attendee.student.account.id);
-      const assignmentTime = (await clock()).getTime();
-      await addActiveMembership(f.club.id, attendee.student.student.id);
-      const appointment = await prisma.boardAppointment.create({ data: {
-        clubId: f.club.id, studentId: attendee.student.student.id, position: 'Board Member',
-        startDate: new Date(assignmentTime - DAY_MS), endDate: new Date(assignmentTime + 60 * DAY_MS),
-      } });
-      await adminService.assignAdmin(f.club.id, { boardAppointmentId: appointment.id, position: 'SECOND_ADMIN' }, f.admin.deanship.id);
-      const before = await state(attendee.registration.id);
-      expect(before.refunds).toEqual([expect.objectContaining({ reason: 'MATERIAL_CHANGE', status: 'REQUIRED' })]);
-      await expect(refunds.confirmCashRefund(f.event.id, before.refunds[0].id, attendee.student.account.id))
-        .rejects.toMatchObject({ response: { code: 'SELF_CONFIRMATION_FORBIDDEN' } });
-      expect(await state(attendee.registration.id)).toEqual(before);
-      await refunds.confirmCashRefund(f.event.id, before.refunds[0].id, f.admin.account.id);
-      expect(await state(attendee.registration.id)).toMatchObject({
-        participationType: 'ORGANIZER', generation: 2, status: 'CONFIRMED',
-        refunds: [{ status: 'COMPLETED', generation: 1 }],
-      });
-    });
+   it('F an administrator cannot repay their own exceptional cash obligation', async () => {
+  const f = await registrationFixture();
+
+  const attendee = await cashPaid(f);
+
+  await publish(f);
+
+  await exceptional(
+    attendee.registration.id,
+    attendee.student.account.id,
+  );
+
+  const original = await state(
+    attendee.registration.id,
+  );
+
+  expect(original.refunds).toEqual([
+    expect.objectContaining({
+      reason: 'MATERIAL_CHANGE',
+      status: 'REQUIRED',
+      generation: 1,
+    }),
+  ]);
+
+  const assignmentTime = (await clock()).getTime();
+
+  await addActiveMembership(
+    f.club.id,
+    attendee.student.student.id,
+  );
+
+  const appointment = await prisma.boardAppointment.create({
+    data: {
+      clubId: f.club.id,
+      studentId: attendee.student.student.id,
+      position: 'Board Member',
+      startDate: new Date(assignmentTime - DAY_MS),
+      endDate: new Date(assignmentTime + 60 * DAY_MS),
+    },
+  });
+
+  await adminService.assignAdmin(
+    f.club.id,
+    {
+      boardAppointmentId: appointment.id,
+      position: 'SECOND_ADMIN',
+    },
+    f.admin.deanship.id,
+  );
+
+  await convertAttendeeThroughCollaboration(
+    f,
+    attendee.student.student.id,
+  );
+
+  const before = await state(
+    attendee.registration.id,
+  );
+
+  expect(before).toMatchObject({
+    participationType: 'ORGANIZER',
+    generation: 2,
+    status: 'CONFIRMED',
+    paymentStatus: 'NOT_REQUIRED',
+  });
+
+  expect(before.refunds).toEqual([
+    expect.objectContaining({
+      id: original.refunds[0].id,
+      paymentId: original.refunds[0].paymentId,
+      idempotencyKey: original.refunds[0].idempotencyKey,
+      amount: original.refunds[0].amount,
+      currency: original.refunds[0].currency,
+      generation: 1,
+      reason: 'ORGANIZER_CONVERSION',
+      status: 'REQUIRED',
+    }),
+  ]);
+
+  await expect(
+    refunds.confirmCashRefund(
+      f.event.id,
+      before.refunds[0].id,
+      attendee.student.account.id,
+    ),
+  ).rejects.toMatchObject({
+    response: {
+      code: 'SELF_CONFIRMATION_FORBIDDEN',
+    },
+  });
+
+  expect(
+    await state(attendee.registration.id),
+  ).toEqual(before);
+
+  await refunds.confirmCashRefund(
+    f.event.id,
+    before.refunds[0].id,
+    f.admin.account.id,
+  );
+
+  expect(
+    await state(attendee.registration.id),
+  ).toMatchObject({
+    participationType: 'ORGANIZER',
+    generation: 2,
+    status: 'CONFIRMED',
+    paymentStatus: 'NOT_REQUIRED',
+    refunds: [
+      {
+        id: original.refunds[0].id,
+        status: 'COMPLETED',
+        generation: 1,
+      },
+    ],
+  });
+});
 
     async function membershipApplication(clubId: string, status: 'PENDING_PAYMENT' | 'PAYMENT_PROCESSING') {
       const student = await createStudent();
@@ -21192,24 +21151,20 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       expect(await confirmedAttendeeCount(f.event.id)).toBe(0);
     });
 
-    it('J exceptional refund settlement racing organizer synchronization preserves the new organizer and settles once', async () => {
-      const f = await registrationFixture();
+it('J exceptional refund settlement racing approved collaboration preserves the new organizer and settles once', async () => {      const f = await registrationFixture();
       const attendee = await online(f, true);
       await publish(f);
       await exceptional(attendee.registration.id, attendee.student.account.id);
       const findRefund = () => prisma.eventRefund.findUniqueOrThrow({ where: { paymentId: attendee.payment.paymentId } });
       await app.get(EventOnlineRefundsService).initiateOrRetryRefund(f.event.id, (await findRefund()).id, f.admin.account.id);
       const processing = await findRefund();
-      await addActiveMembership(f.club.id, attendee.student.student.id);
-      const now = (await clock()).getTime();
-      await prisma.boardAppointment.create({ data: {
-        clubId: f.club.id, studentId: attendee.student.student.id, position: 'Board Member',
-        startDate: new Date(now - DAY_MS), endDate: new Date(now + 60 * DAY_MS),
-      } });
-      await Promise.all([
-        eventPaymentsService().getPendingCashPayments(f.admin.account.id, f.event.id),
-        outcome(processing, 'SUCCEEDED'),
-      ]);
+     await Promise.all([
+  convertAttendeeThroughCollaboration(
+    f,
+    attendee.student.student.id,
+  ),
+  outcome(processing, 'SUCCEEDED'),
+]);
       expect(await state(attendee.registration.id)).toMatchObject({
         status: 'CONFIRMED', participationType: 'ORGANIZER', paymentStatus: 'NOT_REQUIRED', generation: 2,
         refunds: [{ id: processing.id, status: 'COMPLETED', generation: 1, currentOperationId: processing.currentOperationId }],
@@ -24008,7 +23963,6 @@ describe('Personalized eligibility API logic', () => {
   function eligibilityService() {
     return new EventEligibilityService(
   prisma,
-  createOrganizerParticipationService(),
 )
   }
 
@@ -24573,7 +24527,6 @@ it('hides an ongoing published event after organizer archival and restores it af
   const eligibility =
    new EventEligibilityService(
   prisma,
-  createOrganizerParticipationService(),
 )
 
   await expect(
@@ -25376,7 +25329,6 @@ describe('Sprint 8E - Published meeting-link updates', () => {
     const eligibility =
       new EventEligibilityService(
         prisma,
-        createOrganizerParticipationService(),
       );
 
     const quote =

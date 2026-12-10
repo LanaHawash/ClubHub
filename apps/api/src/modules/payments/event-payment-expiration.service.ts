@@ -19,9 +19,6 @@ import {
   EventRegistrationLifecycleService,
 } from '../events/event-registration-lifecycle.service';
 
-import {
-  EventOrganizerParticipationService,
-} from '../events/event-organizer-participation.service';
 
 import {
   withEventTransactionRetry,
@@ -35,8 +32,6 @@ export class EventPaymentExpirationService {
     private readonly lifecycle:
       EventRegistrationLifecycleService,
 
-    private readonly organizers:
-      EventOrganizerParticipationService,
   ) {}
 
  async expireRegistration(
@@ -65,11 +60,6 @@ export class EventPaymentExpirationService {
           initial.eventId,
         );
 
-        await this.organizers
-          .synchronizeOrganizers(
-            tx,
-            initial.eventId,
-          );
 
         return this.expireUnderEventLock(
           tx,

@@ -26,9 +26,6 @@ import {
   isWithinEventPaymentGrace,
 } from '../../shared/events/event-payment-time';
 
-import {
-  EventOrganizerParticipationService,
-} from '../events/event-organizer-participation.service';
 
 import {
   EventRegistrationLifecycleService,
@@ -59,8 +56,6 @@ export class EventPaymentProviderEventsService {
   constructor(
     private readonly prisma: PrismaService,
 
-    private readonly organizerParticipation:
-      EventOrganizerParticipationService,
 
     private readonly lifecycle:
       EventRegistrationLifecycleService,
@@ -73,7 +68,6 @@ export class EventPaymentProviderEventsService {
     new EventPaymentExpirationService(
       prisma,
       lifecycle,
-      organizerParticipation,
     ),
   ) {}
 
@@ -102,11 +96,6 @@ export class EventPaymentProviderEventsService {
           eventId,
         );
 
-        await this.organizerParticipation
-          .synchronizeOrganizers(
-            tx,
-            eventId,
-          );
 
         const attempt =
           await tx.paymentAttempt.findUniqueOrThrow({

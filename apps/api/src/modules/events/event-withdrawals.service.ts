@@ -27,9 +27,6 @@ import {
   assertEventPaymentMatchesQuote,
 } from '../../shared/events/event-payment-rules';
 
-import {
-  EventOrganizerParticipationService,
-} from './event-organizer-participation.service';
 
 import {
   EventRegistrationLifecycleService,
@@ -54,8 +51,6 @@ export class EventWithdrawalsService {
 constructor(
   private readonly prisma: PrismaService,
 
-  private readonly organizers:
-    EventOrganizerParticipationService,
 
   private readonly lifecycle:
     EventRegistrationLifecycleService,
@@ -129,10 +124,6 @@ constructor(
       initial.eventId,
     );
 
-    await this.organizers.synchronizeOrganizers(
-      tx,
-      initial.eventId,
-    );
 
     await tx.$queryRaw<{ id: string }[]>`
       SELECT "id"
@@ -1735,10 +1726,6 @@ await withEventTransactionRetry(
             tx,
           );
 
-          await this.organizers.synchronizeOrganizers(
-            tx,
-            eventId,
-          );
 
           const withdrawal =
             await tx.eventWithdrawalRequest.findFirst({

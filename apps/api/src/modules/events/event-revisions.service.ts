@@ -2531,11 +2531,32 @@ for (const approval of approvals) {
    * Refresh effective organizers against
    * the newly approved club configuration.
    */
-  await this.organizers.synchronizeOrganizers(
+ /*
+ * Existing organizer participation is preserved.
+ *
+ * Only newly approved collaborating clubs
+ * introduce additional organizer assignments.
+ */
+const previousParticipatingClubSet =
+  new Set(previousParticipatingClubIds);
+
+const newlyAddedClubIds =
+  candidate.collaboratingClubIds.filter(
+    clubId =>
+      !previousParticipatingClubSet.has(clubId),
+  );
+
+if (newlyAddedClubIds.length > 0) {
+  await this.organizers.assignOrganizers(
     tx,
 
     event.id,
+
+    now,
+
+    newlyAddedClubIds,
   );
+}
 
   await reconcileRevisionPaymentTerms(
   tx,

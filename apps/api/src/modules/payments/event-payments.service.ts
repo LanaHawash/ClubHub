@@ -36,9 +36,6 @@ import {
   ClubAdminAssignmentsService,
 } from '../clubs/club-admin-assignments.service';
 
-import {
-  EventOrganizerParticipationService,
-} from '../events/event-organizer-participation.service';
 
 import {
   EventRegistrationLifecycleService,
@@ -64,8 +61,6 @@ export class EventPaymentsService {
     private readonly prisma: PrismaService,
     private readonly adminAssignments:
       ClubAdminAssignmentsService,
-    private readonly organizerParticipation:
-      EventOrganizerParticipationService,
     private readonly lifecycle:
       EventRegistrationLifecycleService,
     private readonly confirmation:
@@ -75,7 +70,6 @@ export class EventPaymentsService {
     new EventPaymentExpirationService(
       prisma,
       lifecycle,
-      organizerParticipation,
     ),
   ) {}
 
@@ -239,11 +233,6 @@ export class EventPaymentsService {
               initial.eventId,
             );
 
-            await this.organizerParticipation
-              .synchronizeOrganizers(
-                tx,
-                initial.eventId,
-              );
 
             await this.lockAccount(
               tx,
@@ -788,11 +777,6 @@ await notifyEventFinancialTransition(
                 tx,
               );
 
-            await this.organizerParticipation
-              .synchronizeOrganizers(
-                tx,
-                eventId,
-              );
 
             const payment =
               await tx.payment.findFirst({
@@ -1509,11 +1493,6 @@ if (
   tx,
 );
 
-            await this.organizerParticipation
-            .synchronizeOrganizers(
-                tx,
-                eventId,
-            );
 
             await this.assertPrimaryAdministrator(
             tx,

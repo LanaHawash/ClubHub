@@ -869,11 +869,13 @@ if (reconciliation) {
           * Publication and organizer participation must
           * commit or roll back together.
           */
-          await this.organizerParticipation
-            .synchronizeOrganizers(
+         await this.organizerParticipation
+            .assignOrganizers(
               tx,
 
               eventId,
+
+              publicationTime,
             );
       }
 

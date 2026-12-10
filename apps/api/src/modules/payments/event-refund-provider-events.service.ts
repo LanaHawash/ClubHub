@@ -39,9 +39,6 @@ import {
   EventRegistrationLifecycleService,
 } from '../events/event-registration-lifecycle.service';
 
-import {
-  EventOrganizerParticipationService,
-} from '../events/event-organizer-participation.service';
 
 import {
   ONLINE_REFUND_PROVIDER,
@@ -66,8 +63,6 @@ export class EventRefundProviderEventsService {
     private readonly lifecycle:
       EventRegistrationLifecycleService,
 
-    private readonly organizers:
-      EventOrganizerParticipationService,
 
     @Inject(ONLINE_REFUND_PROVIDER)
     private readonly provider:
@@ -194,10 +189,6 @@ export class EventRefundProviderEventsService {
             eventId,
           );
 
-          await this.organizers.synchronizeOrganizers(
-            tx,
-            eventId,
-          );
 
           const refund =
             await tx.eventRefund.findUniqueOrThrow({

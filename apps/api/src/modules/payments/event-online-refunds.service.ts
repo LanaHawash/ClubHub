@@ -31,9 +31,6 @@ import {
   ClubAdminAssignmentsService,
 } from '../clubs/club-admin-assignments.service';
 
-import {
-  EventOrganizerParticipationService,
-} from '../events/event-organizer-participation.service';
 
 import {
   ONLINE_REFUND_PROVIDER,
@@ -65,8 +62,6 @@ export class EventOnlineRefundsService {
     private readonly adminAssignments:
       ClubAdminAssignmentsService,
 
-    private readonly organizers:
-      EventOrganizerParticipationService,
 
     @Inject(ONLINE_REFUND_PROVIDER)
     private readonly provider:
@@ -212,10 +207,6 @@ private async executeRefund(
   );
 }
 
-          await this.organizers.synchronizeOrganizers(
-            tx,
-            eventId,
-          );
 
           const refund =
             await tx.eventRefund.findFirst({

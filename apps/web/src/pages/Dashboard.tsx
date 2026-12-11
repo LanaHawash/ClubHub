@@ -16,11 +16,21 @@ import MembershipApplications from '../components/MembershipApplications'
 
 import StudentBoardNominations from '../components/StudentBoardNominations'
 
+import StudentEventRegistrations from '../components/StudentEventRegistrations'
+
 import DashboardNotifications from '../components/DashboardNotifications'
 
 import {
   useStudentMemberships,
 } from '../hooks/useStudentMemberships'
+
+import {
+  useStudentEventRegistrations,
+} from '../hooks/useStudentEventRegistrations'
+
+import {
+  getStudentEventStats,
+} from '../utils/studentEventPresentation'
 
 import type {
   StudentMembership,
@@ -31,6 +41,7 @@ type DashboardProps = {
   account: SignedInAccount
   accessToken: string
   onClubs: () => void
+  onEvents: () => void
   onProfile: () => void
   onClub: (clubId: string) => void
 }
@@ -48,6 +59,7 @@ export default function Dashboard({
   account,
   accessToken,
   onClubs,
+  onEvents,
   onProfile,
   onClub,
 }: DashboardProps) {
@@ -57,6 +69,18 @@ export default function Dashboard({
     loading,
     refresh,
   } = useStudentMemberships(accessToken)
+
+  const {
+    data: eventRegistrations,
+    loading: eventsLoading,
+    error: eventsError,
+    refresh: refreshEvents,
+  } = useStudentEventRegistrations(accessToken)
+
+  const eventStats =
+    eventRegistrations !== null
+      ? getStudentEventStats(eventRegistrations)
+      : null
 
   const [cardId, setCardId] =
     useState<string | null>(null)
@@ -85,12 +109,16 @@ export default function Dashboard({
     },
     {
       k: 'Upcoming events',
-      v: '—',
+      v: eventStats?.upcoming ?? '—',
       bg: 'bg-butter',
     },
     {
       k: 'Payments pending',
-      v: data?.stats.pendingApplications ?? '—',
+      v:
+        data && eventStats
+          ? data.stats.pendingApplications +
+            eventStats.pending
+          : '—',
       bg: 'bg-rose-soft',
     },
     {
@@ -319,20 +347,15 @@ export default function Dashboard({
             />
           )}
 
-          {/* Original upcoming events section */}
-
-          <section>
-
-            <h2 className="mb-5 font-display text-4xl">
-              My upcoming events
-            </h2>
-
-            <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
-              Your registered events will appear here
-              when event registration becomes available.
-            </p>
-
-          </section>
+          <StudentEventRegistrations
+            accessToken={accessToken}
+            registrations={eventRegistrations}
+            loading={eventsLoading}
+            error={eventsError}
+            onRefresh={refreshEvents}
+            onEvents={onEvents}
+            onClub={onClub}
+          />
 
         </div>
 

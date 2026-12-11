@@ -576,6 +576,11 @@ isSignedIn={Boolean(session)}
                ) : session?.account.role === 'STUDENT' ? (
                 <Dashboard
                   account={session.account}
+                  key={session.account.id}
+                  onEvents={() => {
+                    setPage('events')
+                    window.scrollTo(0, 0)
+                  }}
                   onClubs={() => {setPage('clubs') 
                      window.scrollTo(0, 0)
                      }}

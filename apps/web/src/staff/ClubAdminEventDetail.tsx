@@ -5,13 +5,10 @@ import {
 } from 'react'
 
 import {
-  Award,
   Bell,
-  Download,
   Link2,
   Pencil,
   QrCode,
-  Search,
   XCircle,
 } from 'lucide-react'
 
@@ -25,6 +22,11 @@ import type {
   ManagementEvent,
 } from '../api/events.types'
 
+import EventRosterPanel from './EventRosterPanel'
+import EventCashPaymentsPanel from './EventCashPaymentsPanel'
+import EventWithdrawalsPanel from './EventWithdrawalsPanel'
+import EventRefundsPanel from './EventRefundsPanel'
+
 import { useRequestState } from '../hooks/useRequestState'
 
 import {
@@ -36,8 +38,7 @@ import {
 } from '../utils/eventDates'
 
 import { Bar, Btn, Empty, PageHead, Panel, Stat, StatusChip } from './EventAdminUI'
-import { cx, inputCls } from '../utils/uiStyles'
-
+import { inputCls } from '../utils/uiStyles'
 import ExpensesPanel from './EventExpensesPanel'
 import EventCollaborations from './EventCollaborations'
 import EventApprovalTracking from './EventApprovalTracking'
@@ -95,11 +96,12 @@ const {
   ]),
 )
 
-  const [q, setQ] =
-    useState('')
+ const [registrationRefresh, setRegistrationRefresh] =
+  useState(0)
 
-  const [filter, setFilter] =
-    useState<'all' | 'confirmed' | 'pending'>('all')
+function refreshRegistrations() {
+  setRegistrationRefresh(n => n + 1)
+}
 
   const [link, setLink] =
     useState('')
@@ -896,130 +898,59 @@ onChange={ev => {
     />
   </div>
 )}
+{(e.status === 'PUBLISHED' ||
+  e.status === 'CANCELLED') && (
+    <>
+      <EventRosterPanel
+        key={`roster:${e.id}`}
+        accessToken={accessToken}
+        eventId={e.id}
+        refreshVersion={registrationRefresh}
+      />
 
-      {/* TODO(Sprint 9): Connect actual roster,
-          membership pricing, payments and CSV export. */}
+      {e.managementRole === 'ORGANIZER' && (
+        <>
+          <EventCashPaymentsPanel
+            key={`cash:${e.id}`}
+            accessToken={accessToken}
+            eventId={e.id}
+            onChanged={refreshRegistrations}
+          />
 
-      <Panel
-        className="mt-6"
-        title="Registrations"
-        action={
-          <Btn
-            size="sm"
-            v="ghost"
-            disabled
-          >
-            <Download size={14} />
+          <EventWithdrawalsPanel
+            key={`withdrawals:${e.id}`}
+            accessToken={accessToken}
+            eventId={e.id}
+            onChanged={refreshRegistrations}
+          />
 
-            Export CSV
+          <EventRefundsPanel
+            key={`refunds:${e.id}`}
+            accessToken={accessToken}
+            eventId={e.id}
+            refreshVersion={registrationRefresh}
+            onChanged={refreshRegistrations}
+          />
+        </>
+      )}
+
+      {e.issuesCertificate && started && (
+        <Panel
+          className="mt-6"
+          title="Certificates"
+        >
+          <p className="text-sm text-ink-2">
+            Attendance verification and certificate
+            issuance will be available in Sprint 10.
+          </p>
+
+          <Btn className="mt-3" disabled>
+            Issue certificates
           </Btn>
-        }
-      >
-        <div className="mb-4 flex flex-wrap items-center gap-3">
-          <div className="relative min-w-48 flex-1">
-            <Search
-              size={16}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-2"
-            />
-
-            <input
-              className={inputCls + ' pl-10'}
-              placeholder="Search name, email or major"
-              value={q}
-              aria-label="Search registrations"
-              onChange={ev =>
-                setQ(ev.target.value)
-              }
-              disabled
-            />
-          </div>
-
-          {(
-            [
-              'all',
-              'confirmed',
-              'pending',
-            ] as const
-          ).map(key => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setFilter(key)}
-              disabled
-              className={cx(
-                'rounded-full px-4 py-2 text-sm font-semibold transition',
-
-                filter === key
-                  ? 'bg-ink text-paper'
-                  : 'border border-ink/20 hover:bg-ink/10',
-              )}
-            >
-              {key === 'all'
-                ? 'All'
-                : key === 'confirmed'
-                  ? 'Confirmed'
-                  : 'Pending'}
-            </button>
-          ))}
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-ink/10 text-xs uppercase tracking-wider text-ink-2">
-              <tr>
-                <th className="py-3 pr-4">
-                  Student
-                </th>
-
-                <th className="py-3 pr-4">
-                  Payment
-                </th>
-
-                <th className="py-3 pr-4">
-                  Membership
-                </th>
-
-                <th className="py-3 pr-4">
-                  Status
-                </th>
-
-                {e.issuesCertificate && (
-                  <th className="py-3">
-                    Attended
-                  </th>
-                )}
-              </tr>
-            </thead>
-
-            <tbody>
-              <tr>
-                <td
-                  colSpan={e.issuesCertificate ? 5 : 4}
-                  className="py-8 text-center text-sm text-ink-2"
-                >
-                  Registration records are not connected yet.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* TODO(Sprint 10): Real certificate issuance. */}
-
-        {e.issuesCertificate && started && (
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-4">
-            <p className="text-sm text-ink-2">
-              Issue certificates to confirmed attendees.
-            </p>
-
-            <Btn disabled>
-              <Award size={16} />
-
-              Issue certificates
-            </Btn>
-          </div>
-        )}
-      </Panel>
+        </Panel>
+      )}
+    </>
+  )}
 
       <ExpensesPanel event={e} />
     </>

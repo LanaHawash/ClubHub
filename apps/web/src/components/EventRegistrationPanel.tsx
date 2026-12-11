@@ -29,6 +29,10 @@ import {
   ownRegistrationLabel,
 } from '../utils/eventRegistrationPresentation'
 
+
+import EventPaymentPanel
+  from './EventPaymentPanel'
+
 type Props = {
   event: PublicEvent
 
@@ -107,8 +111,32 @@ function EventRegistrationContent({
   const [result, setResult] =
     useState<EventRegistration | null>(null)
 
+    const [paymentOpen, setPaymentOpen] =
+  useState(false)
+
   const registration =
     quote?.ownRegistration ?? null
+
+    const paymentRegistration =
+  quote?.ownRegistration ??
+  result
+
+const canViewPayment =
+  accessToken !== null &&
+  paymentRegistration !== null &&
+  (
+    paymentRegistration.status ===
+      'PENDING_PAYMENT' ||
+
+    paymentRegistration.paymentStatus ===
+      'PAID' ||
+
+    paymentRegistration.paymentStatus ===
+      'FAILED' ||
+
+    paymentRegistration.paymentStatus ===
+      'REFUNDED'
+  )
 
   const registrationState =
     availability?.registrationState ??
@@ -441,8 +469,48 @@ function EventRegistrationContent({
           >
             Refresh registration status
           </button>
-        </>
+               </>
       )}
+
+      {canViewPayment &&
+        accessToken &&
+        paymentRegistration && (
+          <div className="space-y-4">
+            <button
+              type="button"
+              disabled={submitting}
+              aria-expanded={paymentOpen}
+              onClick={() =>
+                setPaymentOpen(
+                  current => !current,
+                )
+              }
+              className="w-full rounded-full bg-ink px-6 py-3 font-semibold text-paper hover:bg-plum-2 disabled:opacity-50"
+            >
+              {paymentOpen
+                ? 'Hide payment details'
+                : paymentRegistration.status ===
+                    'PENDING_PAYMENT'
+                  ? 'Continue payment'
+                  : 'View payment history'}
+            </button>
+
+            {paymentOpen && (
+              <EventPaymentPanel
+                accessToken={accessToken}
+                registrationId={
+                  paymentRegistration.id
+                }
+                generation={
+                  paymentRegistration.generation
+                }
+                eventTitle={event.title}
+                clubName={event.club.name}
+                onRegistrationChanged={onRefresh}
+              />
+            )}
+          </div>
+        )}
     </div>
   )
 }

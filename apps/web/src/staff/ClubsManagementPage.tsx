@@ -1,7 +1,10 @@
 import type { FormEvent } from 'react'
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Plus, X, Trash2 } from 'lucide-react'
+import { Plus, Search, Trash2, UserRound, X } from 'lucide-react'
+import ClubFolders from '../components/ClubFolders'
+import { buildFolders, folderIdsForClub } from '../utils/clubFolders'
+import type { ClubFolderTile } from '../utils/clubFolders'
 import StudentBoardPicker from './StudentBoardPicker'
 import ClubImageUpload from './ClubImageUpload'
 import ClubLabelsPicker from './ClubLabelsPicker'
@@ -108,6 +111,7 @@ export default function ClubsManagementPage({
   const [clubs, setClubs] = useState<Club[]>([])
  
   const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'ARCHIVED'>('ACTIVE')
+  const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [showAddClub, setShowAddClub] = useState(false)
@@ -463,6 +467,27 @@ const visibleClubs =
     ? activeClubs
     : archivedClubs
 
+// Folder view: file each club under General interest or the faculties it serves,
+// using the faculty and eligible majors returned by the clubs API.
+const clubFolders = buildFolders(faculties)
+
+const clubTiles: ClubFolderTile[] = visibleClubs.map((club) => ({
+  id: club.id,
+  name: club.name,
+  logoUrl: club.logoUrl,
+  folderIds: folderIdsForClub(club, majors),
+  subtitle: eligibilityLabel(club),
+  footer: (
+    <>
+      <UserRound size={14} aria-hidden="true" />
+      {club.supervisor?.fullName ?? 'No supervisor assigned'}
+    </>
+  ),
+}))
+
+const filedFacultyIds = new Set(clubTiles.flatMap((tile) => tile.folderIds))
+const hiddenFacultyCount = faculties.filter((faculty) => !filedFacultyIds.has(faculty.id)).length
+
 // Sprint 3.3: Archive or reactivate a club.
  
 
@@ -475,116 +500,71 @@ const visibleClubs =
       <div className="mb-8 flex flex-wrap items-end justify-between gap-5">
         <div>
           <p className="mb-3 font-mono text-xs uppercase tracking-[0.2em] text-rose">Clubs</p>
-          <h1 className="font-display text-5xl leading-tight sm:text-6xl">Every club</h1>
-          <p className="mt-3 max-w-xl text-ink-2">Manage the university's clubs and their information.</p>
+          <h1 className="font-display text-5xl leading-tight sm:text-6xl">Every club, <em className="text-rose">filed by faculty</em></h1>
+          <p className="mt-3 max-w-xl text-ink-2">Open a folder to see the clubs of that faculty. Clubs that serve majors from several faculties appear in each of them.</p>
         </div>
-        <button type="button" onClick={openAddClub} className="inline-flex items-center gap-2 rounded-full bg-ink px-6 py-3 text-sm font-semibold text-paper transition hover:bg-plum-2">
+        <button type="button" onClick={openAddClub} className="inline-flex items-center gap-2 rounded-full bg-plum px-6 py-3 text-sm font-semibold text-paper transition hover:bg-plum-2">
           <Plus size={17} aria-hidden="true" /> Add club
         </button>
       </div>
 
       {/* Sprint 3.3: Active and Archived filters */}
-<div className="mb-6 flex gap-2">
-
-  <button
-    type="button"
-    onClick={() => setStatusFilter('ACTIVE')}
-    aria-pressed={statusFilter === 'ACTIVE'}
-    className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-      statusFilter === 'ACTIVE'
-        ? 'bg-ink text-paper'
-        : 'bg-ink/5 text-ink-2 hover:bg-ink/10'
-    }`}
-  >
-    Active · {activeClubs.length}
-  </button>
-
-  <button
-    type="button"
-    onClick={() => setStatusFilter('ARCHIVED')}
-    aria-pressed={statusFilter === 'ARCHIVED'}
-    className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-      statusFilter === 'ARCHIVED'
-        ? 'bg-ink text-paper'
-        : 'bg-ink/5 text-ink-2 hover:bg-ink/10'
-    }`}
-  >
-    Archived · {archivedClubs.length}
-  </button>
-
-</div>
-
-      {error && <p role="alert" className="mb-5 rounded-2xl border border-rose/20 bg-rose/10 p-4 text-sm text-rose">{error}</p>}
-      <div className="overflow-x-auto rounded-3xl border border-ink/10 bg-card">
-        <table className="w-full min-w-[40rem] text-left text-sm">
-  <thead className="border-b border-ink/10 text-xs uppercase tracking-wider text-ink-2">
-    <tr>
-      <th className="p-4 font-semibold">Club</th>
-      <th className="p-4 font-semibold">Supervisor</th>
-      <th className="p-4 font-semibold">Members</th>
-      <th className="p-4 font-semibold">Adminaccount</th>
-    </tr>
-  </thead>
-
-  <tbody className="divide-y divide-ink/10">
-    {loading && (
-      <tr>
-        <td colSpan={4} className="p-6 text-center text-ink-2">
-          Loading clubs...
-        </td>
-      </tr>
-    )}
-
-    {!loading && !error && visibleClubs.length === 0 && (
-      <tr>
-        <td colSpan={4} className="p-6 text-center text-ink-2">
-          No {statusFilter.toLowerCase()} clubs found.
-        </td>
-      </tr>
-    )}
-
-    {!loading &&
-      !error &&
-      visibleClubs.map((club) => (
-        <tr
-          key={club.id}
-          onClick={() => onClubSelect(club.id)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault()
-              onClubSelect(club.id)
-            }
-          }}
-          tabIndex={0}
-          aria-label={`Manage ${club.name}`}
-          className="cursor-pointer transition hover:bg-paper focus-visible:bg-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-plum"
-        >
-          <td className="p-4">
-            <p className="font-semibold text-ink">
-              {club.name}
-            </p>
-
-            <p className="mt-1 max-w-sm text-xs text-ink-2">
-              {eligibilityLabel(club)}
-            </p>
-          </td>
-
-          <td className="p-4 text-sm text-ink-2">
-            {club.supervisor?.fullName ?? 'Not assigned'}
-          </td>
-
-          <td className="p-4 text-sm text-ink-2">
-            —
-          </td>
-
-          <td className="p-4 text-xs text-ink-2">
-            Not created yet
-          </td>
-        </tr>
-      ))}
-  </tbody>
-</table>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('ACTIVE')}
+            aria-pressed={statusFilter === 'ACTIVE'}
+            className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
+              statusFilter === 'ACTIVE' ? 'bg-plum text-paper' : 'bg-ink/5 text-ink-2 hover:bg-ink/10'
+            }`}
+          >
+            Active · {activeClubs.length}
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('ARCHIVED')}
+            aria-pressed={statusFilter === 'ARCHIVED'}
+            className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
+              statusFilter === 'ARCHIVED' ? 'bg-plum text-paper' : 'bg-ink/5 text-ink-2 hover:bg-ink/10'
+            }`}
+          >
+            Archived · {archivedClubs.length}
+          </button>
+        </div>
+        <label className="ml-auto flex h-11 w-full max-w-xs items-center gap-2 rounded-full border border-ink/15 bg-card px-4 focus-within:border-plum focus-within:ring-4 focus-within:ring-rose/20">
+          <Search size={16} className="shrink-0 text-ink-2" aria-hidden="true" />
+          <span className="sr-only">Find a club</span>
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Find a club by name"
+            className="min-w-0 flex-1 bg-transparent text-[15px] outline-none"
+          />
+        </label>
       </div>
+
+      {error && <p role="alert" className="mt-6 rounded-2xl border border-rose/20 bg-rose/10 p-4 text-sm text-rose">{error}</p>}
+
+      {loading ? (
+        <p role="status" className="mt-10 text-ink-2">Loading clubs...</p>
+      ) : !error && (
+        <ClubFolders
+          key={statusFilter}
+          storageKey={`clubhub:deanship-clubs-folder:${statusFilter}`}
+          folders={clubFolders}
+          tiles={clubTiles}
+          query={search}
+          onOpenClub={onClubSelect}
+          emptyText={`No ${statusFilter.toLowerCase()} clubs found.`}
+          footnote={
+            hiddenFacultyCount > 0
+              ? `${hiddenFacultyCount} ${hiddenFacultyCount === 1 ? 'faculty has' : 'faculties have'} no ${statusFilter.toLowerCase()} clubs, so ${hiddenFacultyCount === 1 ? 'its folder stays' : 'their folders stay'} hidden.`
+              : undefined
+          }
+        />
+      )}
 
       {showAddClub && createPortal(
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 p-0 backdrop-blur-sm sm:items-center sm:p-6" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAddClub(false) }}>
@@ -701,7 +681,7 @@ const visibleClubs =
                 />
               <label className="text-sm font-semibold">Founded year<input type="number" min="1800" max="2100" value={foundedYear} onChange={(e) => setFoundedYear(e.target.value)} className="mt-1 w-full rounded-xl border border-ink/20 bg-white px-4 py-3" /></label></div></details>
               <ClubLabelsPicker value={clubLabels} onChange={setClubLabels} disabled={saving} />
-              {formError && <p role="alert" className="mt-4 rounded-xl bg-rose-soft px-4 py-3 text-sm font-medium text-[#8a1f47]">{formError}</p>}
+              {formError && <p role="alert" className="mt-4 rounded-xl bg-rose-soft px-4 py-3 text-sm font-medium text-[#6e1630]">{formError}</p>}
               <button type="submit" disabled={saving} className="mt-6 inline-flex items-center justify-center rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-paper disabled:opacity-40">{saving ? 'Saving...' : 'Create club'}</button>
               <p className="mt-2 text-xs text-ink-2">
                 Club details, provisional board nominations, membership fees,

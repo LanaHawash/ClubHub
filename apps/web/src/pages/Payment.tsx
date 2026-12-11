@@ -337,7 +337,7 @@ export default function Payment({
           {requestError && (
             <p
               role="alert"
-              className="mt-4 text-sm font-medium text-[#8a1f47]"
+              className="mt-4 text-sm font-medium text-[#6e1630]"
             >
               {requestError}
             </p>
@@ -379,7 +379,7 @@ export default function Payment({
             className={cx(
               'relative isolate aspect-[1.6/1] overflow-hidden rounded-3xl bg-plum p-6 text-white shadow-xl transition-colors',
               brand === 'VISA' && 'bg-[#1f2a5c]',
-              brand === 'MC' && 'bg-[#4a1d3a]',
+              brand === 'MC' && 'bg-[#3d1020]',
             )}
           >
 
@@ -492,7 +492,7 @@ function Field({
       {err && (
         <span
           role="alert"
-          className="mt-1.5 block text-sm font-medium text-[#8a1f47]"
+          className="mt-1.5 block text-sm font-medium text-[#6e1630]"
         >
           {err}
         </span>

@@ -128,7 +128,7 @@ export default function ClubCard({
           </span>
           <span
             aria-hidden="true"
-            className="grid size-9 place-items-center rounded-full bg-ink text-paper transition group-hover:bg-rose group-hover:text-ink"
+            className="grid size-9 place-items-center rounded-full bg-ink text-paper transition group-hover:bg-rose group-hover:text-white"
           >
             <ArrowUpRight size={16} />
           </span>

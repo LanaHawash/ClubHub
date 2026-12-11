@@ -188,7 +188,7 @@ export default function StudentProfilePhoto({
           type="button"
           disabled={busy}
           onClick={() => fileInput.current?.click()}
-          className="absolute bottom-2 right-2 grid size-10 place-items-center rounded-full bg-ink text-paper shadow-lg transition hover:bg-rose hover:text-ink disabled:cursor-wait disabled:opacity-60"
+          className="absolute bottom-2 right-2 grid size-10 place-items-center rounded-full bg-ink text-paper shadow-lg transition hover:bg-rose hover:text-white disabled:cursor-wait disabled:opacity-60"
           aria-label={
             profilePhotoUrl
               ? 'Change photo'
@@ -217,7 +217,7 @@ export default function StudentProfilePhoto({
             onClick={() => {
               void handleRemove()
             }}
-            className="absolute bottom-2 left-2 grid size-10 place-items-center rounded-full bg-ink text-paper shadow-lg transition hover:bg-rose hover:text-ink disabled:cursor-wait disabled:opacity-60"
+            className="absolute bottom-2 left-2 grid size-10 place-items-center rounded-full bg-ink text-paper shadow-lg transition hover:bg-rose hover:text-white disabled:cursor-wait disabled:opacity-60"
             aria-label="Remove photo"
             title="Remove photo"
           >

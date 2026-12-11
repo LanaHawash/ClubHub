@@ -20,15 +20,15 @@ export function scopeLabel(scope: ClubScope): string {
 // Color pairs copied from Figma's data.ts, never randomly generated at render time.
 // The original demo clubs have their specified pair; new DB clubs use a deterministic pair.
 const FIGMA_TONES = [
-  ["#2a1744", "#f5d968"],
-  ["#ef6c9c", "#1a1028"],
-  ["#cdbcff", "#241539"],
+  ["#22335a", "#f5d968"],
+  ["#8a1c3b", "#f6f1e9"],
+  ["#c9d4ea", "#1b2a4a"],
   ["#a8e6cf", "#16342a"],
-  ["#f5d968", "#241539"],
-  ["#f9d3e1", "#5a1333"],
-  ["#241539", "#ef6c9c"],
-  ["#7a1f3d", "#f9d3e1"],
-  ["#f5d968", "#1a1028"],
+  ["#f5d968", "#1b2a4a"],
+  ["#f2dde2", "#5e1228"],
+  ["#1b2a4a", "#f2dde2"],
+  ["#6e1630", "#f2dde2"],
+  ["#f5d968", "#121a2e"],
 ] as const;
 export function clubTone(clubId: string): readonly [string, string] {
   let hash = 0;

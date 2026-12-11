@@ -271,7 +271,7 @@ const reload = useCallback(
   </p>
 )}
           </div>
-          {error && <p role="alert" className="mt-3 text-sm font-medium text-[#8a1f47]">{error}</p>}
+          {error && <p role="alert" className="mt-3 text-sm font-medium text-[#6e1630]">{error}</p>}
           {notice && <p role="status" className="mt-3 text-sm text-ink-2">{notice}</p>}
           <div className="mt-5 flex items-center justify-end gap-3 border-t border-ink/10 pt-4">
             <button type="submit" disabled={busy || !SLOTS.some((position) => !byPosition(position) && selection[position])} className="shrink-0 rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-paper transition hover:bg-plum-2 disabled:opacity-50">{busy ? 'Saving…' : 'Save administrators'}</button>

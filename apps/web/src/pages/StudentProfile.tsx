@@ -384,7 +384,7 @@ const profileClubs =
           {photoError && (
             <p
               role="alert"
-              className="mt-4 rounded-xl bg-rose-soft px-4 py-2 text-sm font-semibold text-[#8a1f47]"
+              className="mt-4 rounded-xl bg-rose-soft px-4 py-2 text-sm font-semibold text-[#6e1630]"
             >
               {photoError}
             </p>

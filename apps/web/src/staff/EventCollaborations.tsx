@@ -52,7 +52,7 @@ export function CollaborationStatusChip({
   const styles = {
     PENDING: 'bg-butter text-ink',
     ACCEPTED: 'bg-mint text-[#16342a]',
-    DECLINED: 'bg-rose-soft text-[#8a1f47]',
+    DECLINED: 'bg-rose-soft text-[#6e1630]',
   }
 
   const labels = {
@@ -431,7 +431,7 @@ useEffect(() => {
       {error && (
         <p
           role="alert"
-          className="mt-3 text-sm font-medium text-[#8a1f47]"
+          className="mt-3 text-sm font-medium text-[#6e1630]"
         >
           {error}
         </p>

@@ -814,7 +814,7 @@ onChange={ev => {
                 {linkErr && (
                   <p
                     role="alert"
-                    className="mt-2 text-sm font-medium text-[#8a1f47]"
+                    className="mt-2 text-sm font-medium text-[#6e1630]"
                   >
                     {linkErr}
                   </p>

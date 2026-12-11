@@ -203,7 +203,7 @@ export default function EventSubmissionBlockers({
           {error && (
             <p
               role="alert"
-              className="mt-3 text-sm font-medium text-[#8a1f47]"
+              className="mt-3 text-sm font-medium text-[#6e1630]"
             >
               {error}
             </p>

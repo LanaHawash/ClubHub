@@ -105,7 +105,7 @@ const catalog = data ?? []
     <div>
       <p className="mb-2 mt-6 text-sm font-semibold">Labels</p>
       {loading && <p className="text-sm text-ink-2">Loading labels…</p>}
-      {loadError && <p role="alert" className="text-sm text-[#8a1f47]">{loadError}</p>}
+      {loadError && <p role="alert" className="text-sm text-[#6e1630]">{loadError}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {catalog.map((label) => (
           <button key={label.id} type="button" disabled={disabled} aria-pressed={selectedIds.has(label.id)}
@@ -139,7 +139,7 @@ const catalog = data ?? []
               <button type="button" disabled={disabled} aria-label="Cancel" onClick={close}
                 className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-ink/10"><X size={16} /></button>
             </div>
-            {error && <p role="alert" className="mt-1 text-sm font-medium text-[#8a1f47]">{error}</p>}
+            {error && <p role="alert" className="mt-1 text-sm font-medium text-[#6e1630]">{error}</p>}
           </div>
         )}
       </div>

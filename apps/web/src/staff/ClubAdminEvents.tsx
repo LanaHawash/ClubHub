@@ -430,7 +430,7 @@ const events = useMemo(
       {actionError && (
         <p
           role="alert"
-          className="mb-4 rounded-2xl bg-rose-soft p-4 text-sm text-[#8a1f47]"
+          className="mb-4 rounded-2xl bg-rose-soft p-4 text-sm text-[#6e1630]"
         >
           {actionError}
         </p>

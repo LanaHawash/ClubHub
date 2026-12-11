@@ -3,7 +3,7 @@ export default function Footer() {
     <footer className="bg-ink py-14 text-paper">
       <div className="mx-auto flex max-w-7xl flex-wrap items-end justify-between gap-8 px-5 sm:px-8">
         <p className="max-w-md font-display text-5xl leading-none">
-          Clubhouse <em className="text-rose">by</em> the
+          Clubhouse <em className="text-rose-light">by</em> the
           Deanship of Student Affairs
         </p>
 

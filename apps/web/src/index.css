@@ -9,16 +9,17 @@
   --color-paper: #f6f1e9;
   --color-paper-2: #ece5d9;
   --color-card: #fffdf9;
-  --color-ink: #1a1028;
-  --color-ink-2: #5d5470;
-  --color-plum: #241539;
-  --color-plum-2: #35204f;
-  --color-rose: #ef6c9c;
-  --color-rose-soft: #f9d3e1;
-  --color-lilac: #cdbcff;
+  --color-ink: #121a2e;
+  --color-ink-2: #4f5871;
+  --color-plum: #1b2a4a;
+  --color-plum-2: #263a63;
+  --color-rose: #8a1c3b;
+  --color-rose-soft: #f2dde2;
+  --color-rose-light: #b04a66;
+  --color-lilac: #c9d4ea;
   --color-butter: #f5d968;
   --color-mint: #a8e6cf;
-  --color-line: #1a102820;
+  --color-line: #121a2e20;
 }
 
 html {
@@ -177,7 +178,7 @@ html {
 
 .payment-history-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #7c608f #e9e0f8;
+  scrollbar-color: #5b6a8c #e3e8f2;
 }
 
 .payment-history-scroll::-webkit-scrollbar {
@@ -185,24 +186,24 @@ html {
 }
 
 .payment-history-scroll::-webkit-scrollbar-track {
-  background: #e9e0f8;
+  background: #e3e8f2;
   border-radius: 999px;
 }
 
 .payment-history-scroll::-webkit-scrollbar-thumb {
-  background: #7c608f;
+  background: #5b6a8c;
   border-radius: 999px;
-  border: 2px solid #e9e0f8;
+  border: 2px solid #e3e8f2;
 }
 
 .payment-history-scroll::-webkit-scrollbar-thumb:hover {
-  background: #51345f;
+  background: #34446b;
 }
 /* Registration periods — ClubHub themed scrollbar */
 
 .registration-period-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #cdbcff transparent;
+  scrollbar-color: #c9d4ea transparent;
   scrollbar-gutter: stable;
 }
 
@@ -216,16 +217,132 @@ html {
 }
 
 .registration-period-scroll::-webkit-scrollbar-thumb {
-  background: #cdbcff;
+  background: #c9d4ea;
   border-radius: 999px;
 }
 
 .registration-period-scroll::-webkit-scrollbar-thumb:hover {
-  background: #ef6c9c;
+  background: #8a1c3b;
 }
 
 .registration-period-scroll:focus-visible {
-  outline: 2px solid #cdbcff;
+  outline: 2px solid #c9d4ea;
   outline-offset: 4px;
   border-radius: 12px;
+}
+/* =========================================
+   CLUB FOLDERS (Deanship + Supervisor clubs)
+   ========================================= */
+
+.club-folder {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 210px;
+  perspective: 900px;
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.club-folder:hover,
+.club-folder:focus-visible {
+  transform: translateY(-6px);
+  outline: none;
+}
+.club-folder:focus-visible .club-folder-front {
+  box-shadow: 0 0 0 3px var(--color-rose);
+}
+.club-folder-tab,
+.club-folder-back {
+  position: absolute;
+  background: var(--color-plum);
+}
+.club-folder-tab {
+  left: 0;
+  top: 20px;
+  width: 44%;
+  height: 32px;
+  border-radius: 12px 12px 0 0;
+}
+.club-folder-back {
+  inset: 40px 0 0 0;
+  border-radius: 4px 16px 16px 16px;
+}
+.club-folder[data-kind='general'] .club-folder-tab,
+.club-folder[data-kind='general'] .club-folder-back {
+  background: var(--color-rose);
+}
+.club-folder[data-kind='archived'] .club-folder-tab,
+.club-folder[data-kind='archived'] .club-folder-back,
+.club-folder[data-kind='other'] .club-folder-tab,
+.club-folder[data-kind='other'] .club-folder-back {
+  background: var(--color-ink-2);
+}
+.club-folder-sheet {
+  position: absolute;
+  top: 58px;
+  width: 42%;
+  height: 112px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--color-card);
+  border: 1px solid rgb(18 26 46 / 0.15);
+  padding-top: 8px;
+  text-align: center;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 22px;
+  color: var(--color-plum);
+  overflow: hidden;
+  transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.club-folder-sheet[data-i='0'] { left: 7%; transform: rotate(-5deg); }
+.club-folder-sheet[data-i='1'] { left: 29%; transform: rotate(1deg); }
+.club-folder-sheet[data-i='2'] { left: 51%; transform: rotate(6deg); }
+.club-folder:hover .club-folder-sheet[data-i='0'],
+.club-folder:focus-visible .club-folder-sheet[data-i='0'] { transform: translateY(-44px) rotate(-10deg); }
+.club-folder:hover .club-folder-sheet[data-i='1'],
+.club-folder:focus-visible .club-folder-sheet[data-i='1'] { transform: translateY(-56px) rotate(0deg); }
+.club-folder:hover .club-folder-sheet[data-i='2'],
+.club-folder:focus-visible .club-folder-sheet[data-i='2'] { transform: translateY(-44px) rotate(10deg); }
+.club-folder-front {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 132px;
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: var(--color-card);
+  border: 1px solid rgb(18 26 46 / 0.14);
+  transform-origin: 50% 100%;
+  transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.club-folder:hover .club-folder-front,
+.club-folder:focus-visible .club-folder-front {
+  transform: rotateX(-16deg);
+}
+.club-tile {
+  transition: transform 0.25s, box-shadow 0.25s;
+}
+.club-tile:hover,
+.club-tile:focus-visible {
+  transform: translateY(-5px);
+  box-shadow: 0 18px 34px -18px rgb(27 42 74 / 0.55);
+  outline: none;
+}
+.club-tile:focus-visible {
+  box-shadow: 0 0 0 3px var(--color-rose);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .club-folder,
+  .club-folder-sheet,
+  .club-folder-front,
+  .club-tile {
+    transition: none;
+  }
 }

@@ -19,6 +19,7 @@ import {
 import BoardNominationPaymentsPanel from "./BoardNominationPaymentsPanel";
 import BoardNominationsPanel from "./BoardNominationsPanel";
 import RegistrationPeriodMonth from "../components/RegistrationPeriodMonth";
+import { clubTone, getClubInitials } from "../utils/clubPresentation";
 import StaffClubMembers from "./StaffClubMembers";
 type Club = {
   id: string;
@@ -91,6 +92,127 @@ type ClubManagementDetailPageProps = {
   accessToken: string;
   onBack: () => void;
 };
+type OverviewSection =
+  | "profile"
+  | "people"
+  | "eligibility"
+  | "membership"
+  | "board"
+  | "labels";
+
+const overviewSections: { id: OverviewSection; label: string; hint: string }[] = [
+  { id: "profile", label: "Profile", hint: "Description, contact, image" },
+  { id: "people", label: "People", hint: "Supervisor, board, admins" },
+  { id: "eligibility", label: "Eligibility", hint: "Category and majors" },
+  { id: "membership", label: "Membership", hint: "Fees and registration" },
+  { id: "board", label: "Board elections", hint: "Nominations and payments" },
+  { id: "labels", label: "Labels", hint: "Filtering labels" },
+];
+
+const classificationTitle: Record<Club["classification"], string> = {
+  GENERAL: "University-wide club",
+  FACULTY_BASED: "Faculty club",
+  MAJOR_BASED: "Major club",
+};
+
+function formatShortDate(value: string) {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(value));
+}
+
+// Summary shown above the tabs, derived only from the club returned by the API.
+function buildGlance(club: Club) {
+  const now = Date.now();
+
+  const audience =
+    club.classification === "GENERAL"
+      ? "Every student"
+      : club.classification === "FACULTY_BASED"
+        ? (club.faculty?.name ?? "Faculty not specified")
+        : `${club.eligibleMajors.length} eligible ${
+            club.eligibleMajors.length === 1 ? "major" : "majors"
+          }`;
+
+  const currentFee = [...(club.membershipFeeVersions ?? [])]
+    .filter((version) => new Date(version.effectiveAt).getTime() <= now)
+    .sort(
+      (a, b) =>
+        new Date(b.effectiveAt).getTime() - new Date(a.effectiveAt).getTime(),
+    )[0];
+  const settings = club.membershipSettings;
+  const feeValue = currentFee
+    ? `${currentFee.currency} ${currentFee.firstTimeFee} first time`
+    : settings
+      ? `${settings.currency} ${settings.pendingFirstTimeFee} first time`
+      : "Not set up";
+  const feeHint = currentFee
+    ? `${currentFee.currency} ${currentFee.renewalFee} to renew`
+    : settings
+      ? `${settings.currency} ${settings.pendingRenewalFee} to renew (pending)`
+      : "No membership fees yet";
+
+  let registrationValue = "Not set up";
+  let registrationHint = "No registration settings yet";
+  if (settings?.registrationMode === "ALWAYS_OPEN") {
+    registrationValue = "Open any time";
+    registrationHint = "No window needed";
+  } else if (settings?.registrationMode === "WINDOWED") {
+    const windows = (club.registrationWindows ?? []).filter(
+      (window) => !window.canceledAt && !window.closedAt,
+    );
+    const open = windows.find(
+      (window) =>
+        new Date(window.opensAt).getTime() <= now &&
+        new Date(window.closesAt).getTime() > now,
+    );
+    const next = windows
+      .filter((window) => new Date(window.opensAt).getTime() > now)
+      .sort(
+        (a, b) =>
+          new Date(a.opensAt).getTime() - new Date(b.opensAt).getTime(),
+      )[0];
+    registrationValue = open ? "Open now" : next ? "Upcoming window" : "Closed";
+    registrationHint = open
+      ? `Until ${formatShortDate(open.closesAt)}`
+      : next
+        ? `Opens ${formatShortDate(next.opensAt)}`
+        : "No window scheduled";
+  }
+
+  return {
+    audience,
+    cards: [
+      {
+        label: "Supervisor",
+        value: club.supervisor?.fullName ?? "Not assigned",
+        hint: club.supervisor ? "Assigned" : "Choose one in People",
+        section: "people" as OverviewSection,
+      },
+      {
+        label: "Membership fee",
+        value: feeValue,
+        hint: feeHint,
+        section: "membership" as OverviewSection,
+      },
+      {
+        label: "Registration",
+        value: registrationValue,
+        hint: registrationHint,
+        section: "membership" as OverviewSection,
+      },
+      {
+        label: "Eligibility",
+        value: classificationTitle[club.classification],
+        hint: audience,
+        section: "eligibility" as OverviewSection,
+      },
+    ],
+  };
+}
+
 function formatRegistrationDay(value: string) {
   return new Intl.DateTimeFormat("en-GB", {
     timeZone: "UTC",
@@ -183,6 +305,8 @@ function ClubManagementDetailContent({
   const [activeTab, setActiveTab] = useState<
     "overview" | "members" | "events" | "finance"
   >("overview");
+  const [overviewSection, setOverviewSection] =
+    useState<OverviewSection>("profile");
 
 const membershipConfigKey = JSON.stringify([
   club?.id,
@@ -1096,6 +1220,9 @@ if (previousConfigKey !== membershipConfigKey) {
     }
   }
 
+  const glance = club ? buildGlance(club) : { audience: "", cards: [] };
+  const heroTone = clubTone(club?.id ?? "");
+
   return (
     <section className="mx-auto max-w-5xl anim-rise">
       <button
@@ -1120,30 +1247,49 @@ if (previousConfigKey !== membershipConfigKey) {
 
       {!loading && !error && club && (
         <>
-          <p className="mb-3 font-mono text-xs uppercase tracking-[0.2em] text-rose">
-            Club Management
-          </p>
-
-          <h1 className="font-display text-5xl leading-tight sm:text-6xl">
-            {club.name}
-          </h1>
-
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap gap-3">
-              <span className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-paper">
-                {club.status}
+          <section className="flex flex-wrap items-center gap-6 rounded-[28px] border border-ink/10 bg-card p-5">
+            {club.logoUrl ? (
+              <img
+                src={club.logoUrl}
+                alt={`${club.name} cover`}
+                className="size-36 shrink-0 rounded-[20px] object-cover"
+              />
+            ) : (
+              <span
+                className="grid size-36 shrink-0 place-items-center rounded-[20px] font-display text-5xl italic"
+                style={{ background: heroTone[0], color: heroTone[1] }}
+              >
+                {getClubInitials(club.name)}
               </span>
+            )}
 
-              <span className="rounded-full border border-ink/20 px-4 py-2 text-sm font-semibold">
-                {club.classification.replaceAll("_", " ")}
-              </span>
+            <div className="min-w-[16rem] flex-1">
+              <p className="mb-2 font-mono text-xs uppercase tracking-[0.2em] text-rose">
+                Club Management
+              </p>
+              <h1 className="font-display text-5xl leading-none">{club.name}</h1>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <span
+                  className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold ${
+                    club.status === "ACTIVE" ? "bg-plum text-paper" : "bg-ink/10 text-ink-2"
+                  }`}
+                >
+                  {club.status === "ACTIVE" ? "Active" : "Archived"}
+                </span>
+                <span className="rounded-full border border-ink/20 px-3.5 py-1.5 text-[13px] font-semibold">
+                  {classificationTitle[club.classification]}
+                </span>
+                <span className="rounded-full bg-rose-soft px-3.5 py-1.5 text-[13px] font-semibold text-[#6e1630]">
+                  {glance.audience}
+                </span>
+              </div>
             </div>
 
             <button
               type="button"
               onClick={() => void toggleClubStatus()}
               disabled={updatingStatus}
-              className="rounded-full border border-ink/20 px-5 py-2.5 text-sm font-semibold transition hover:bg-ink/5 disabled:cursor-not-allowed disabled:opacity-50"
+              className="self-start rounded-full border border-rose px-5 py-2.5 text-sm font-semibold text-rose transition hover:bg-rose hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               {updatingStatus
                 ? "Updating..."
@@ -1151,6 +1297,27 @@ if (previousConfigKey !== membershipConfigKey) {
                   ? "Archive Club"
                   : "Activate Club"}
             </button>
+          </section>
+
+          {/* At-a-glance facts; each opens the section that edits it. */}
+          <div className="mt-4 grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]">
+            {glance.cards.map((card) => (
+              <button
+                key={card.label}
+                type="button"
+                onClick={() => {
+                  setActiveTab("overview");
+                  setOverviewSection(card.section);
+                }}
+                className="flex flex-col gap-1 rounded-[18px] border border-ink/10 bg-card px-4.5 py-4 text-left transition hover:-translate-y-0.5 hover:border-rose/40"
+              >
+                <span className="font-mono text-[11px] uppercase tracking-[0.12em] text-rose">
+                  {card.label}
+                </span>
+                <span className="text-[17px] font-bold">{card.value}</span>
+                <span className="text-[13px] text-ink-2">{card.hint}</span>
+              </button>
+            ))}
           </div>
 
           {/* Club management navigation — Figma layout */}
@@ -1183,7 +1350,31 @@ if (previousConfigKey !== membershipConfigKey) {
           </nav>
 
           {activeTab === "overview" && (
-            <div className="mt-8 grid gap-6 lg:grid-cols-2">
+            <div className="mt-8 flex flex-wrap items-start gap-6">
+              <nav
+                aria-label="Overview sections"
+                className="flex w-full flex-col gap-1 rounded-[22px] border border-ink/10 bg-card p-2 lg:sticky lg:top-6 lg:w-56 lg:shrink-0"
+              >
+                {overviewSections.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setOverviewSection(item.id)}
+                    aria-current={overviewSection === item.id ? "true" : undefined}
+                    className={`flex flex-col gap-0.5 rounded-2xl px-3.5 py-3 text-left transition ${
+                      overviewSection === item.id
+                        ? "bg-rose-soft text-[#6e1630]"
+                        : "text-ink hover:bg-ink/5"
+                    }`}
+                  >
+                    <span className="text-[15px] font-bold">{item.label}</span>
+                    <span className="text-xs opacity-80">{item.hint}</span>
+                  </button>
+                ))}
+              </nav>
+
+              <div className="flex min-w-0 flex-1 basis-[480px] flex-col gap-6">
+              <div hidden={overviewSection !== "profile"} className="space-y-6">
               {/* CLUB DETAILS */}
 <section className="rounded-3xl border border-ink/10 bg-card p-6">
                 <h2 className="font-display text-3xl">Details</h2>
@@ -1339,7 +1530,9 @@ if (previousConfigKey !== membershipConfigKey) {
                   </div>
                 )}
               </section>
+              </div>
 
+              <div hidden={overviewSection !== "people"} className="space-y-6">
 {/* SUPERVISOR — Sprint 3.4 */}
 <section className="rounded-3xl border border-ink/10 bg-card p-6">
                 <div className="flex items-center justify-between gap-3">
@@ -1416,9 +1609,11 @@ if (previousConfigKey !== membershipConfigKey) {
                   supervisor preserves the club's existing information.
                 </p>
               </section>
+              </div>
 
 
 
+              <div hidden={overviewSection !== "eligibility"} className="space-y-6">
               {/* Original Figma AudiencePicker: full-width and editable with Sprint 3 API. */}
               <section className="lg:col-span-2 rounded-3xl border border-ink/10 bg-card p-6">
                 <h2 className="font-display text-3xl">
@@ -1551,7 +1746,9 @@ if (previousConfigKey !== membershipConfigKey) {
                   {eligibilitySaving ? "Saving..." : "Save eligibility"}
                 </button>
               </section>
+              </div>
                             {/* Figma: membership fees editor — backend scheduled for a later sprint. */}
+              <div hidden={overviewSection !== "membership"} className="space-y-6">
               {/* Membership fees and authoritative price configuration. */}
 <section className="lg:col-span-2 rounded-3xl border border-ink/10 bg-card p-6">
   <h2 className="font-display text-3xl">Membership fees</h2>
@@ -2091,33 +2288,33 @@ if (previousConfigKey !== membershipConfigKey) {
                       />
                   )}
               </section>
+              </div>
 
-              <div className="lg:col-span-2 space-y-6">
-
+              <div hidden={overviewSection !== "people"} className="space-y-6">
                 <BoardAppointmentsPanel
                   clubId={club.id}
                   accessToken={accessToken}
                 />
-
-<BoardNominationsPanel
-  key={`nominations:${club.id}`}
-  clubId={club.id}
-  accessToken={accessToken}
-/>
-
-<BoardNominationPaymentsPanel
-  key={`nomination-payments:${club.id}`}
-  clubId={club.id}
-  clubName={club.name}
-  accessToken={accessToken}
-/>
-
                 <ClubAdministratorsPanel
                   clubId={club.id}
                   accessToken={accessToken}
                 />
-
               </div>
+
+              <div hidden={overviewSection !== "board"} className="space-y-6">
+                <BoardNominationsPanel
+                  key={`nominations:${club.id}`}
+                  clubId={club.id}
+                  accessToken={accessToken}
+                />
+                <BoardNominationPaymentsPanel
+                  key={`nomination-payments:${club.id}`}
+                  clubId={club.id}
+                  clubName={club.name}
+                  accessToken={accessToken}
+                />
+              </div>
+              <div hidden={overviewSection !== "labels"} className="space-y-6">
               <section className="lg:col-span-2 rounded-3xl border border-ink/10 bg-card p-5 sm:p-6">
                 <h2 className="mb-4 font-display text-2xl leading-none">
                   Labels
@@ -2146,6 +2343,8 @@ if (previousConfigKey !== membershipConfigKey) {
                   label for filtering. Clubs keep control of their own hashtags.
                 </p>
               </section>
+              </div>
+              </div>
             </div>
           )}
 

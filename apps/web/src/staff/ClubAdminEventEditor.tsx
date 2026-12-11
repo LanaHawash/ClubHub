@@ -135,7 +135,7 @@ export default function ClubAdminEventEditor({ accessToken, clubId, clubName, ex
                     </button>
                   ))}
                 </div>
-                {imgErr ? <p role="alert" className="mt-2 text-sm font-medium text-[#8a1f47]">{imgErr}</p> : <p className="mt-2 text-xs text-ink-2">Choose an illustrative cover or upload your own. JPG, PNG or WebP up to 5 MB; wide photos work best.</p>}
+                {imgErr ? <p role="alert" className="mt-2 text-sm font-medium text-[#6e1630]">{imgErr}</p> : <p className="mt-2 text-xs text-ink-2">Choose an illustrative cover or upload your own. JPG, PNG or WebP up to 5 MB; wide photos work best.</p>}
               </div>
             </div>
           </Panel>
@@ -472,7 +472,7 @@ export default function ClubAdminEventEditor({ accessToken, clubId, clubName, ex
             </div>
             {error && <p role="alert" className="mt-3 text-sm text-rose">{error}</p>}
             {(st === "PENDING_APPROVAL" || st === "AWAITING_COLLABORATORS") && <p className="mt-3 text-sm text-ink-2">Changing the proposal resets current approvals and collaboration consent.</p>}
-            {Object.keys(errs).length > 0 && <p role="alert" className="mt-3 text-sm font-medium text-[#8a1f47]">Fix the highlighted fields to continue.</p>}
+            {Object.keys(errs).length > 0 && <p role="alert" className="mt-3 text-sm font-medium text-[#6e1630]">Fix the highlighted fields to continue.</p>}
           </Panel>
         </aside>
       </fieldset>

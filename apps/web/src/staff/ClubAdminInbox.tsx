@@ -29,7 +29,7 @@ type Props = {
 const statusStyle = {
   PENDING: 'bg-butter text-ink',
   ACCEPTED: 'bg-mint text-[#16342a]',
-  DECLINED: 'bg-rose-soft text-[#8a1f47]',
+  DECLINED: 'bg-rose-soft text-[#6e1630]',
 }
 
 const statusLabel = {
@@ -286,7 +286,7 @@ export default function ClubAdminInbox({
           role="alert"
           className="mb-8 rounded-2xl border border-rose/30 bg-card p-5"
         >
-          <p className="text-sm text-[#8a1f47]">
+          <p className="text-sm text-[#6e1630]">
             {error}
           </p>
 
@@ -304,7 +304,7 @@ export default function ClubAdminInbox({
       {actionError && (
         <p
           role="alert"
-          className="mb-4 text-sm font-semibold text-[#8a1f47]"
+          className="mb-4 text-sm font-semibold text-[#6e1630]"
         >
           {actionError}
         </p>

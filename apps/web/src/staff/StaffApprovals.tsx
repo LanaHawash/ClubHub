@@ -231,7 +231,7 @@ function ReviewerIndicators({
               approved
                 ? 'bg-mint text-[#16342a]'
                 : rejected
-                  ? 'bg-rose-soft text-[#8a1f47]'
+                  ? 'bg-rose-soft text-[#6e1630]'
                   : 'bg-ink/10 text-ink-2'
             }
           >
@@ -785,7 +785,7 @@ useEffect(() => {
       {actionError && (
         <p
           role="alert"
-          className="mb-4 rounded-xl bg-rose-soft/50 p-3 text-sm text-[#8a1f47]"
+          className="mb-4 rounded-xl bg-rose-soft/50 p-3 text-sm text-[#6e1630]"
         >
           {actionError}
         </p>
@@ -881,7 +881,7 @@ useEffect(() => {
                   className={
                     approved
                       ? 'bg-mint text-[#16342a]'
-                      : 'bg-rose-soft text-[#8a1f47]'
+                      : 'bg-rose-soft text-[#6e1630]'
                   }
                 >
                   {approved

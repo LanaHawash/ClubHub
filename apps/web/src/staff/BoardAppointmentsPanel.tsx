@@ -521,7 +521,7 @@ async function load() {
           <Plus size={16} /> Add board member
         </button>
       </div>
-      {error && <p role="alert" className="mt-4 rounded-xl bg-rose-soft p-3 text-sm text-[#8a1f47]">{error}</p>}
+      {error && <p role="alert" className="mt-4 rounded-xl bg-rose-soft p-3 text-sm text-[#6e1630]">{error}</p>}
       {success && <p role="status" className="mt-4 inline-flex items-center gap-2 text-sm text-ink"><Check size={16} />{success}</p>}
       {adding && (
         <div className="mt-5 rounded-2xl border border-ink/10 bg-paper p-4">

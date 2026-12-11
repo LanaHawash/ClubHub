@@ -24,7 +24,7 @@ export const EVENT_STATUS: Record<
 
   REJECTED: {
     label: 'Needs changes',
-    cls: 'bg-rose-soft text-[#8a1f47]',
+    cls: 'bg-rose-soft text-[#6e1630]',
   },
 
   PUBLISHED: {

@@ -43,11 +43,11 @@ export default function AuthLayout({
           {isSignUp ? (
             <>
               New here? Be part of the{' '}
-              <em className="text-rose">team</em>.
+              <em className="text-rose-light">team</em>.
             </>
           ) : (
             <>
-              Find your <em className="text-rose">people</em>.
+              Find your <em className="text-rose-light">people</em>.
               Join in a minute.
             </>
           )}

@@ -230,7 +230,7 @@ export default function CashPaymentConfirmationModal({
           onChange={event => {
             setReceived(event.target.checked)
           }}
-          className="mt-0.5 size-5 shrink-0 accent-[#241539]"
+          className="mt-0.5 size-5 shrink-0 accent-[#1b2a4a]"
         />
 
         <span className="text-sm font-semibold">

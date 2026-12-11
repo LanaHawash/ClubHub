@@ -38,11 +38,11 @@ export const EVENT_CATEGORY_TONES: Record<
   WORKSHOP: 'bg-mint text-[#16342a]',
   COMPETITION: 'bg-butter text-ink',
   TALK: 'bg-lilac text-plum',
-  SOCIAL: 'bg-rose-soft text-[#8a1f47]',
+  SOCIAL: 'bg-rose-soft text-[#6e1630]',
   PERFORMANCE: 'bg-ink text-paper',
 
   SEMINAR: 'bg-lilac text-plum',
-  CAMPAIGN: 'bg-rose-soft text-[#8a1f47]',
+  CAMPAIGN: 'bg-rose-soft text-[#6e1630]',
   CONFERENCE: 'bg-butter text-ink',
   VOLUNTEERING: 'bg-mint text-[#16342a]',
   OTHER: 'bg-paper-2 text-ink',

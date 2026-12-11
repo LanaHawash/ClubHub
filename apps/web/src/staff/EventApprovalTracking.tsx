@@ -33,7 +33,7 @@ type Props = {
 const approvalStyles = {
   PENDING: 'bg-butter text-ink',
   APPROVED: 'bg-mint text-[#16342a]',
-  REJECTED: 'bg-rose-soft text-[#8a1f47]',
+  REJECTED: 'bg-rose-soft text-[#6e1630]',
   SUPERSEDED: 'bg-ink/10 text-ink-2',
 }
 
@@ -366,7 +366,7 @@ const {
             <>
               <p
                 role="alert"
-                className="text-sm text-[#8a1f47]"
+                className="text-sm text-[#6e1630]"
               >
                 {error}
               </p>

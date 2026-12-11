@@ -22,7 +22,7 @@ export function Btn({
 }: BtnProps) {
   const vs = {
     ink: 'bg-ink text-paper hover:bg-plum-2',
-    rose: 'bg-rose text-ink hover:bg-[#f482ad]',
+    rose: 'bg-rose text-white hover:bg-[#a33a55]',
     butter: 'bg-butter text-ink hover:bg-[#f8e283]',
     ghost: 'border border-ink/25 text-ink hover:bg-ink hover:text-paper',
     light: 'border border-white/30 text-white hover:bg-white hover:text-ink',

@@ -45,7 +45,7 @@ export function toFeedEvent(
 
     capacity: event.capacity,
 
-    seatsLeft: event.seatsLeft,
+    seatsLeft: event.remainingSeats,
 
     isFree: event.isFree,
 

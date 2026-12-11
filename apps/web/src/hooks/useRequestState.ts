@@ -10,30 +10,25 @@ type RequestResult<T> = {
 
 type RequestState<T> = {
   key: string
-
   generation: number
-
   result: RequestResult<T> | null
 }
 
 export function useRequestState<T>(
   requestKey: string,
+  preserveDataOnError = false,
 ) {
   const [state, setState] =
     useState<RequestState<T>>({
       key: requestKey,
-
       generation: 0,
-
       result: null,
     })
 
   if (state.key !== requestKey) {
     setState({
       key: requestKey,
-
       generation: state.generation + 1,
-
       result: null,
     })
   }
@@ -45,7 +40,6 @@ export function useRequestState<T>(
       setState(current => {
         if (
           current.key !== requestKey ||
-
           current.generation !== generation
         ) {
           return current
@@ -53,16 +47,13 @@ export function useRequestState<T>(
 
         return {
           ...current,
-
           result: {
             data,
-
             error: null,
           },
         }
       })
     },
-
     [
       requestKey,
       generation,
@@ -74,7 +65,6 @@ export function useRequestState<T>(
       setState(current => {
         if (
           current.key !== requestKey ||
-
           current.generation !== generation
         ) {
           return current
@@ -82,19 +72,19 @@ export function useRequestState<T>(
 
         return {
           ...current,
-
           result: {
-            data: null,
-
+            data: preserveDataOnError
+              ? current.result?.data ?? null
+              : null,
             error,
           },
         }
       })
     },
-
     [
       requestKey,
       generation,
+      preserveDataOnError,
     ],
   )
 
@@ -105,13 +95,9 @@ export function useRequestState<T>(
 
   return {
     data: current?.data ?? null,
-
     error: current?.error ?? null,
-
     loading: current === null,
-
     succeed,
-
     fail,
   }
 }

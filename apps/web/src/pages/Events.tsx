@@ -33,6 +33,8 @@ export default function Events({
       const [period, setPeriod] = useState<Period>('upcoming')
       const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
     const [retry, setRetry] = useState(0)
+    const [refreshVersion, setRefreshVersion] =
+  useState(0)
 
     const requestKey = JSON.stringify([
       period,
@@ -45,40 +47,91 @@ export default function Events({
       error,
       succeed,
       fail,
-    } = useRequestState<EventFeedData[]>(requestKey)
+    } = useRequestState<EventFeedData[]>(
+  requestKey,
+  true,
+)
 
     const events = data ?? []
 
  useEffect(() => {
   const controller = new AbortController()
 
-  getPublicEvents(
-    { period },
-    controller.signal,
+let inProgress = false
+
+async function loadEvents() {
+  if (
+    inProgress ||
+    controller.signal.aborted
+  ) {
+    return
+  }
+
+  inProgress = true
+
+  try {
+    const result = await getPublicEvents(
+      { period },
+      controller.signal,
+    )
+
+    if (!Array.isArray(result)) {
+      throw new Error(
+        'Unexpected events response',
+      )
+    }
+
+    if (!controller.signal.aborted) {
+      succeed(result.map(toFeedEvent))
+    }
+  } catch (cause) {
+    if (!controller.signal.aborted) {
+      fail(
+        cause instanceof Error
+          ? cause.message
+          : 'Unable to load events',
+      )
+    }
+  } finally {
+    inProgress = false
+  }
+}
+
+void loadEvents()
+
+function refreshVisible() {
+  if (
+    document.visibilityState === 'visible'
+  ) {
+    void loadEvents()
+  }
+}
+
+const interval = period === 'upcoming'
+  ? window.setInterval(refreshVisible, 30_000)
+  : null
+
+window.addEventListener(
+  'focus',
+  refreshVisible,
+)
+
+return () => {
+  controller.abort()
+
+  if (interval !== null) {
+    window.clearInterval(interval)
+  }
+
+  window.removeEventListener(
+    'focus',
+    refreshVisible,
   )
-    .then(data => {
-      if (!Array.isArray(data)) {
-        throw new Error('Unexpected events response')
-      }
-
-      if (!controller.signal.aborted) {
-        succeed(data.map(toFeedEvent))
-      }
-    })
-    .catch((err: unknown) => {
-      if (!controller.signal.aborted) {
-        fail(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load events',
-        )
-      }
-    })
-
-  return () => controller.abort()
+}
 }, [
   period,
   retry,
+  refreshVersion,
   succeed,
   fail,
 ])
@@ -107,16 +160,40 @@ export default function Events({
 
         {loading ? (
           <p role="status" className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">Loading {periodLabel.toLowerCase()}â€¦</p>
-        ) : error ? (
+       ) : error && data === null ? (
           <div role="alert" className="rounded-3xl border border-rose/30 bg-rose-soft p-8 text-ink">
             <p className="font-semibold">Couldn't load events.</p>
             <p className="mt-2 text-sm">{error}</p>
             <button type="button" onClick={() => setRetry((value) => value + 1)} className="mt-4 rounded-full bg-ink px-5 py-2 text-sm font-semibold text-paper">Retry</button>
           </div>
         ) : (
-          <EventFeed key={period} onEventClick={setSelectedEventId} events={events} limit={Number.POSITIVE_INFINITY} accessToken={accessToken} sortOrder={period === 'upcoming' ? 'asc' : 'desc'} isPast={period === 'past'}
-            emptyMessage={period === 'upcoming' ? 'No upcoming events have been published yet. Explore Past Events to see university activities.' : 'Nopast events are available yet.'} />
+          <EventFeed
+  key={period}
+  onEventClick={setSelectedEventId}
+  events={events}
+  limit={Number.POSITIVE_INFINITY}
+  accessToken={accessToken}
+  refreshVersion={refreshVersion}
+  sortOrder={period === 'upcoming' ? 'asc' : 'desc'}
+  isPast={period === 'past'}
+  emptyMessage={
+    period === 'upcoming'
+      ? 'No upcoming events have been published yet. Explore Past Events to see university activities.'
+      : 'No past events are available yet.'
+  }
+/>
         )}
+
+        {error && data !== null && (
+  <p
+    role="status"
+    className="mt-4 rounded-xl bg-butter/30 p-3 text-sm text-ink"
+  >
+    Event information could not be refreshed.
+    Displayed availability may be outdated.
+  </p>
+)}
+
         <EventModal
           event={events.find((event) => event.id === selectedEventId) ?? null}
           isPast={period === 'past'}
@@ -124,6 +201,9 @@ export default function Events({
           onSignIn={onSignIn}
           onClose={() => setSelectedEventId(null)}
           accessToken={accessToken}
+         onRegistrationChanged={() => {
+  setRefreshVersion(current => current + 1)
+}}
 onClubClick={onClubClick}
         />
       </main>

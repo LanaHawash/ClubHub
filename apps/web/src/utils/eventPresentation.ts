@@ -1,6 +1,6 @@
 import type {
   PublicEvent,
-} from '../api/events.types'
+} from '../api/events.types.ts'
 
 export const EVENT_CATEGORIES = [
   'COMPETITION',
@@ -146,29 +146,53 @@ export function eventFeeLabel(
 }
 
 export function eventCapacityLabel(
-  event: PublicEvent,
+  event: Pick<
+    PublicEvent,
+    | 'registrationOpen'
+    | 'registrationState'
+    | 'capacity'
+    | 'remainingSeats'
+    | 'frozen'
+  >,
 ): string {
-  if (!event.registrationOpen) {
+  if (
+    !event.registrationOpen ||
+    event.registrationState === 'NOT_REQUIRED'
+  ) {
     return 'No registration required'
   }
 
-  if (
-    event.registrationState === 'CLOSED'
-  ) {
-    return 'Registration closed'
+  switch (event.registrationState) {
+    case 'CLOSED':
+      return 'Registration closed'
+
+    case 'UNAVAILABLE':
+      return 'Registration unavailable'
+
+    case 'FROZEN':
+      return 'Registration temporarily paused'
+
+    case 'FULL':
+      return 'Fully booked'
   }
 
-  if (
-    event.registrationState === 'UNAVAILABLE'
-  ) {
-    return 'Registration unavailable'
+  if (event.frozen) {
+    return 'Registration temporarily paused'
   }
 
   if (event.capacity === null) {
     return 'Unlimited seats'
   }
 
-  return `${event.capacity} seats`
+  if (event.remainingSeats === null) {
+    return 'Seat availability unavailable'
+  }
+
+  if (event.remainingSeats <= 0) {
+    return 'Fully booked'
+  }
+
+  return `${event.remainingSeats} of ${event.capacity} seats left`
 }
 
 export function eventEligibilityLabel(

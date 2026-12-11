@@ -323,6 +323,9 @@ function ClubPageContent({
 const [eventsRetry, setEventsRetry] =
   useState(0)
 
+  const [eventsRefresh, setEventsRefresh] =
+  useState(0)
+
 const [selectedEventId, setSelectedEventId] =
   useState<string | null>(null)
 
@@ -364,6 +367,7 @@ const {
   fail: setEventFailure,
 } = useRequestState<EventFeedData[]>(
   eventsRequestKey,
+  true,
 )
 
 const upcomingEvents = eventResults ?? []
@@ -371,7 +375,17 @@ const upcomingEvents = eventResults ?? []
 useEffect(() => {
   const controller = new AbortController()
 
+  let inProgress = false
+
   async function loadEvents() {
+    if (
+  inProgress ||
+  controller.signal.aborted
+) {
+  return
+}
+
+inProgress = true
     try {
       const events = await getClubPublicEvents(
         clubId,
@@ -392,15 +406,45 @@ useEffect(() => {
             : 'Unable to load upcoming events.',
         )
       }
-    }
+    } finally {
+  inProgress = false
+}
   }
 
-  void loadEvents()
+ void loadEvents()
 
-  return () => controller.abort()
+function refreshVisible() {
+  if (
+    document.visibilityState === 'visible'
+  ) {
+    void loadEvents()
+  }
+}
+
+const interval = window.setInterval(
+  refreshVisible,
+  30_000,
+)
+
+window.addEventListener(
+  'focus',
+  refreshVisible,
+)
+
+return () => {
+  controller.abort()
+
+  window.clearInterval(interval)
+
+  window.removeEventListener(
+    'focus',
+    refreshVisible,
+  )
+}
 }, [
   clubId,
   eventsRetry,
+  eventsRefresh,
   membershipRefresh,
   setEventResults,
   setEventFailure,
@@ -1012,6 +1056,17 @@ if (
     </h2>
 
     <div className="mt-6">
+
+      {eventsError && eventResults !== null && (
+  <p
+    role="status"
+    className="mb-3 rounded-xl bg-butter/30 p-3 text-sm text-ink"
+  >
+    Event information could not be refreshed.
+    Displayed availability may be outdated.
+  </p>
+)}
+
       {eventsLoading ? (
         <p
           role="status"
@@ -1019,7 +1074,7 @@ if (
         >
           Loading upcoming events...
         </p>
-      ) : eventsError ? (
+     ) : eventsError && eventResults === null ? (
         <div role="alert">
           <p className="text-sm text-rose">
             Unable to load upcoming events.
@@ -1036,13 +1091,14 @@ if (
           </button>
         </div>
       ) : (
-        <EventFeed
-          events={upcomingEvents}
-          accessToken={accessToken}
-          filterable={false}
-          limit={Number.POSITIVE_INFINITY}
-          onEventClick={setSelectedEventId}
-        />
+       <EventFeed
+  events={upcomingEvents}
+  accessToken={accessToken}
+  refreshVersion={eventsRefresh}
+  filterable={false}
+  limit={Number.POSITIVE_INFINITY}
+  onEventClick={setSelectedEventId}
+/>
       )}
     </div>
   </section>
@@ -1516,6 +1572,9 @@ if (
   isPast={false}
   isSignedIn={isSignedIn}
   accessToken={accessToken}
+  onRegistrationChanged={() => {
+  setEventsRefresh(current => current + 1)
+}}
   onSignIn={onSignIn}
   onClose={() => setSelectedEventId(null)}
   onClubClick={targetClubId => {

@@ -48,6 +48,7 @@ export type EventFeedData = {
 }
 
 type EventFeedProps = {
+  refreshVersion?: number
     filterable?: boolean
   events: EventFeedData[]
   onEventClick?: (id: string) => void
@@ -80,12 +81,13 @@ function dayParts(value: string) {
 export default function EventFeed({
   events,
   accessToken = null,
+  refreshVersion = 0,
   onEventClick,
   limit = 5,
   emptyMessage = 'Nothing scheduled here yet. Check back soon.',
   sortOrder = 'asc',
   isPast = false,
-    filterable = true,
+  filterable = true,
 }: EventFeedProps) {
   const [type, setType] = useState<EventType | 'All'>('All')
   const availableTypes = types.filter((item) => item === 'All' || events.some((event) => event.type === item))
@@ -253,17 +255,19 @@ const percentage =
                 {!isPast && hasPrice ? (
                   <>
 {event.publicEvent ? (
-  <EventPrice
-    event={event.publicEvent}
-    accessToken={accessToken}
-  />
+<EventPrice
+  event={event.publicEvent}
+  accessToken={accessToken}
+  refreshVersion={refreshVersion}
+/>
 ) : (
   <p className="font-display text-3xl">
     {priceLabel}
   </p>
 )}
 <div className="w-28">
-  {hasCapacity &&
+ {hasCapacity &&
+    event.seatsLeft != null &&
     event.registrationOpen !== false && (
       <div
         className="h-1.5 overflow-hidden rounded-full bg-ink/10"
@@ -282,9 +286,17 @@ const percentage =
       </div>
     )}
 
-  <p className="mt-1 text-right text-xs text-ink-2">
-    {capacityLabel}
-  </p>
+ <p
+  className={`mt-1 text-right text-xs ${
+    event.publicEvent?.registrationState === 'FULL'
+      ? 'font-semibold text-rose'
+      : event.publicEvent?.registrationState === 'FROZEN'
+        ? 'font-semibold text-plum'
+        : 'text-ink-2'
+  }`}
+>
+  {capacityLabel}
+</p>
 </div>
                   </>
                 ) : (

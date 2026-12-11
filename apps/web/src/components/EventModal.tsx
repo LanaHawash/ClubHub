@@ -4,9 +4,14 @@ import {
   eventCategoryTone,
   eventEligibilityLabel,
   eventCapacityLabel,
-  eventFeeLabel,
-  formatEventFee,
 } from '../utils/eventPresentation'
+
+import EventRegistrationPanel
+  from './EventRegistrationPanel'
+
+import {
+  usePublicEventAvailability,
+} from '../hooks/usePublicEventAvailability'
 
 import {
   useStudentEventQuote,
@@ -23,6 +28,7 @@ type Props = {
   onClose: () => void
     accessToken?: string | null
   onClubClick?: (clubId: string) => void
+  onRegistrationChanged?: () => void
 }
 
 function prettyDate(value?: string | null) {
@@ -39,23 +45,48 @@ export default function EventModal({
   onSignIn,
   onClose,
   accessToken = null,
-  onClubClick,
+ onClubClick,
+onRegistrationChanged,
 }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null)
-const publicEvent = event?.publicEvent
+
+  const publicEvent = event?.publicEvent
 
 const {
   quote,
   loading: quoteLoading,
   error: quoteError,
+  refresh: refreshQuote,
 } = useStudentEventQuote(
   accessToken,
-  publicEvent &&
-    publicEvent.registrationOpen &&
-    !isPast
-      ? publicEvent.id
-      : null,
+  publicEvent?.id ?? null,
+  0,
+  !isPast,
 )
+
+const {
+  availability: liveAvailability,
+  loading: availabilityLoading,
+  error: availabilityError,
+  refresh: refreshAvailability,
+} = usePublicEventAvailability(
+  publicEvent && !isPast
+    ? publicEvent.id
+    : null,
+)
+
+function refreshRegistration() {
+  refreshQuote()
+
+  refreshAvailability()
+}
+
+function refreshAfterRegistration() {
+  refreshRegistration()
+
+  onRegistrationChanged?.()
+}
+
   useEffect(() => {
     if (!event) return
     const previousOverflow = document.body.style.overflow
@@ -71,8 +102,15 @@ const {
 
   if (!event) return null
 
-const capacity = event.capacity
-const seatsLeft = event.seatsLeft
+const capacity =
+  liveAvailability
+    ? liveAvailability.capacity
+    : event.capacity
+
+const seatsLeft =
+  liveAvailability
+    ? liveAvailability.remainingSeats
+    : event.seatsLeft
 
 const hasCapacity =
   capacity != null && capacity > 0
@@ -82,99 +120,43 @@ const registrationRequired =
   event.registrationOpen ??
   false
 
-const registrationState =
-  publicEvent?.registrationState ??
-  (
-    isPast
-      ? 'CLOSED'
-      : !registrationRequired
-        ? 'NOT_REQUIRED'
-        : 'UNAVAILABLE'
-  )
-
-const effectiveRegistrationState =
-  quote?.registrationState ??
-  registrationState
-
 const deadline =
-  publicEvent?.registrationDeadlineAt ??
-  null
+  liveAvailability
+    ? liveAvailability.cutoffAt
+    : publicEvent?.registrationDeadlineAt ??
+      null
 
 const deadlineLabel = deadline
-  ? new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Hebron',
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    }).format(new Date(deadline))
+  ? new Intl.DateTimeFormat(
+      'en-GB',
+      {
+        timeZone: 'Asia/Hebron',
+
+        dateStyle: 'medium',
+
+        timeStyle: 'short',
+      },
+    ).format(new Date(deadline))
   : event.registrationDeadline
     ? prettyDate(event.registrationDeadline)
     : null
 
 const availability = isPast
-  ? 'Event ended'
-  : publicEvent
-    ? eventCapacityLabel(publicEvent)
-    : !registrationRequired
-      ? 'No registration required'
-      : hasCapacity
-        ? `${capacity} seats`
-        : 'Capacity unavailable'
-
-let fee = publicEvent
-  ? eventFeeLabel(publicEvent)
-  : event.isFree === true
-    ? 'Free'
-    : 'Price unavailable'
-
-let feeHint = ''
-
-if (
-  publicEvent &&
-  registrationRequired &&
-  !isPast
-) {
-  if (accessToken) {
-    if (quoteLoading) {
-      fee = '—'
-      feeHint = 'Checking your fee…'
-    } else if (quoteError || !quote) {
-      fee = '—'
-      feeHint = 'Price unavailable'
-    } else if (!quote.eligible) {
-      fee = '—'
-      feeHint = 'Not eligible'
-    } else if (quote.amount !== null) {
-      fee = formatEventFee(quote.amount)
-    } else {
-      fee = '—'
-      feeHint = 'Price unavailable'
-    }
-  } else if (
-    !publicEvent.isFree &&
-    publicEvent.eligibility === 'ALL_STUDENTS' &&
-    Number(publicEvent.memberFee) !==
-      Number(publicEvent.nonMemberFee)
-  ) {
-    feeHint = 'Member / Non-member'
-  }
-}
-
-const eligibilityReasons =
-  quote?.reasons.map(reason => {
-    switch (reason) {
-      case 'ACADEMIC_RESTRICTION':
-        return 'This event is restricted to specific faculties or majors.'
-
-      case 'MEMBERSHIP_REQUIRED':
-        return 'An active membership in a participating club is required.'
-
-      case 'INACTIVE_ACCOUNT':
-        return 'An active student account is required.'
-
-      default:
-        return 'You do not meet the eligibility requirements.'
-    }
-  }) ?? []
+  ? 'Registration closed'
+  : availabilityLoading
+    ? 'Checking availability…'
+    : availabilityError
+      ? 'Availability unavailable'
+      : publicEvent
+        ? eventCapacityLabel({
+            ...publicEvent,
+            ...(liveAvailability ?? {}),
+          })
+        : !registrationRequired
+          ? 'No registration required'
+          : hasCapacity
+            ? `${capacity} seats`
+            : 'Capacity unavailable'
 
 const occupancy =
   hasCapacity && seatsLeft != null
@@ -247,7 +229,10 @@ const occupancy =
 )}
 {hasCapacity &&
   registrationRequired &&
-  !isPast && (
+  !isPast &&
+  !availabilityLoading &&
+  !availabilityError &&
+  seatsLeft != null && (
     <div className="mt-4">
       <div
         className="h-2 overflow-hidden rounded-full bg-ink/10"
@@ -266,116 +251,50 @@ const occupancy =
       </div>
 
       <p className="mt-1 text-right text-xs text-ink-2">
-        {seatsLeft == null
-          ? 'Live seat counts coming soon'
-          : `${seatsLeft} of ${capacity} seats left`}
+       {`${seatsLeft} of ${capacity} seats left`}
       </p>
     </div>
   )}
-<div className="mt-6 border-t border-ink/10 pt-6">
-  {isPast ? (
+
+  {publicEvent ? (
+  <EventRegistrationPanel
+    event={publicEvent}
+
+    availability={liveAvailability}
+
+    availabilityLoading={availabilityLoading}
+
+    availabilityError={availabilityError}
+
+    quote={quote}
+
+    quoteLoading={quoteLoading}
+
+    quoteError={quoteError}
+
+    accessToken={accessToken}
+
+    isSignedIn={isSignedIn}
+
+    isPast={isPast}
+
+    onSignIn={() => {
+      onClose()
+      onSignIn()
+    }}
+
+    onRefresh={refreshAfterRegistration}
+  />
+) : (
+  <div className="mt-6 border-t border-ink/10 pt-6">
     <p className="text-sm text-ink-2">
-      This event has ended. Registration is closed.
+      {isPast
+        ? 'Registration is closed for this event.'
+        : 'Online registration is unavailable.'}
     </p>
-  ) : !registrationRequired ? (
-    <p className="text-sm text-ink-2">
-      No registration required.
-    </p>
-  ) : (
-    <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="font-display text-3xl">
-            {fee}
-          </p>
+  </div>
+)}
 
-          {feeHint && (
-            <p className="text-sm text-ink-2">
-              {feeHint}
-            </p>
-          )}
-
-          {!isSignedIn &&
-            effectiveRegistrationState === 'OPEN' && (
-              <p className="mt-1 text-sm text-ink-2">
-                Sign in with your university account
-                to check your eligibility and fee.
-              </p>
-            )}
-        </div>
-
-        {effectiveRegistrationState === 'OPEN' && (
-          !isSignedIn ? (
-            <button
-              type="button"
-              onClick={() => {
-                onClose()
-                onSignIn()
-              }}
-              className="rounded-full bg-ink px-6 py-3 font-semibold text-paper hover:bg-plum-2"
-            >
-              Sign in to reserve your seat
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled
-              title="Event registration will be available in Sprint 9."
-              className="cursor-not-allowed rounded-full bg-ink px-6 py-3 font-semibold text-paper opacity-50"
-            >
-              {quoteLoading
-                ? 'Checking eligibility…'
-                : quoteError
-                  ? 'Eligibility unavailable'
-                  : accessToken && quote && !quote.eligible
-                    ? 'Not eligible'
-                    : !accessToken
-                      ? 'Student account required'
-                      : !quote
-                        ? 'Eligibility unavailable'
-                        : 'Reserve my seat · Coming soon'}
-            </button>
-          )
-        )}
-      </div>
-
-      {effectiveRegistrationState === 'CLOSED' && (
-        <p className="mt-3 text-sm text-ink-2">
-          Registration is closed.
-        </p>
-      )}
-
-      {effectiveRegistrationState === 'UNAVAILABLE' && (
-        <p className="mt-3 text-sm text-ink-2">
-          Registration is unavailable.
-        </p>
-      )}
-
-      {quoteError && (
-        <p
-          role="alert"
-          className="mt-3 text-sm text-rose"
-        >
-          Unable to verify your eligibility.
-          Reopen the event to try again.
-        </p>
-      )}
-
-      {eligibilityReasons.length > 0 && (
-        <div className="mt-4 rounded-xl bg-rose-soft/50 p-3">
-          {eligibilityReasons.map(reason => (
-            <p
-              key={reason}
-              className="text-sm text-ink-2"
-            >
-              {reason}
-            </p>
-          ))}
-        </div>
-      )}
-    </>
-  )}
-</div>
 <div className="mt-6 space-y-3 rounded-2xl bg-paper p-4">
   <p className="text-xs uppercase tracking-widest text-ink-2">
     Organised by

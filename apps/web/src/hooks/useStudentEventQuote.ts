@@ -19,6 +19,8 @@ import {
 export function useStudentEventQuote(
   accessToken: string | null,
   eventId: string | null,
+  externalRefresh = 0,
+  poll = false,
 ) {
   const [refreshVersion, setRefreshVersion] =
     useState(0)
@@ -27,11 +29,12 @@ export function useStudentEventQuote(
     accessToken !== null &&
     eventId !== null
 
-  const requestKey = JSON.stringify([
-    accessToken,
-    eventId,
-    refreshVersion,
-  ])
+ const requestKey = JSON.stringify([
+  accessToken,
+  eventId,
+  refreshVersion,
+  externalRefresh,
+])
 
   const {
     data,
@@ -47,49 +50,101 @@ export function useStudentEventQuote(
     setRefreshVersion(current => current + 1)
   }, [])
 
-  useEffect(() => {
-    if (!accessToken || !eventId) {
+ useEffect(() => {
+  if (!accessToken || !eventId) {
+    return
+  }
+
+  const controller = new AbortController()
+
+  const token = accessToken
+  const id = eventId
+
+  let inProgress = false
+
+  async function load() {
+    if (
+      inProgress ||
+      controller.signal.aborted
+    ) {
       return
     }
 
-    const controller = new AbortController()
+    inProgress = true
 
-    async function load(
-      token: string,
-      id: string,
-    ) {
-      try {
-        const quote =
-          await getStudentEventQuote(
-            token,
-            id,
-            controller.signal,
-          )
+    try {
+      const quote = await getStudentEventQuote(
+        token,
+        id,
+        controller.signal,
+      )
 
-        if (!controller.signal.aborted) {
-          succeed(quote)
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          fail(
-            cause instanceof Error
-              ? cause.message
-              : 'Unable to load your event information.',
-          )
-        }
+      if (!controller.signal.aborted) {
+        succeed(quote)
       }
+    } catch (cause) {
+      if (!controller.signal.aborted) {
+        fail(
+          cause instanceof Error
+            ? cause.message
+            : 'Unable to load your event information.',
+        )
+      }
+    } finally {
+      inProgress = false
+    }
+  }
+
+  void load()
+
+  function refreshVisible() {
+    if (
+      document.visibilityState === 'visible'
+    ) {
+      void load()
+    }
+  }
+
+  const interval = poll
+    ? window.setInterval(refreshVisible, 15_000)
+    : null
+
+  if (poll) {
+    window.addEventListener(
+      'focus',
+      refreshVisible,
+    )
+
+    document.addEventListener(
+      'visibilitychange',
+      refreshVisible,
+    )
+  }
+
+  return () => {
+    controller.abort()
+
+    if (interval !== null) {
+      window.clearInterval(interval)
     }
 
-    void load(accessToken, eventId)
+    window.removeEventListener(
+      'focus',
+      refreshVisible,
+    )
 
-    return () => controller.abort()
-  }, [
-    accessToken,
-    eventId,
-    succeed,
-    fail,
-  ])
-
+    document.removeEventListener(
+      'visibilitychange',
+      refreshVisible,
+    )
+  }
+}, [
+  accessToken,
+  eventId,
+  poll,
+  succeed,
+  fail,
+])
   return {
     quote: enabled ? data : null,
 

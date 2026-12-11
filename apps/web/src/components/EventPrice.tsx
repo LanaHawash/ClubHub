@@ -14,22 +14,25 @@ import {
 type Props = {
   event: PublicEvent
   accessToken?: string | null
+  refreshVersion?: number
 }
 
 export default function EventPrice({
   event,
   accessToken = null,
+  refreshVersion = 0,
 }: Props) {
   const {
-    quote,
-    loading,
-    error,
-  } = useStudentEventQuote(
-    accessToken,
-    event.registrationOpen
-      ? event.id
-      : null,
-  )
+  quote,
+  loading,
+  error,
+} = useStudentEventQuote(
+  accessToken,
+  event.registrationOpen
+    ? event.id
+    : null,
+  refreshVersion,
+)
 
   let price = eventFeeLabel(event)
   let hint: string | null = null
@@ -42,7 +45,29 @@ export default function EventPrice({
       } else if (error || !quote) {
         price = '—'
         hint = 'Price unavailable'
-      } else if (!quote.eligible) {
+} else if (
+  quote.ownRegistration?.participationType ===
+    'ORGANIZER' &&
+  quote.ownRegistration.status === 'CONFIRMED'
+) {
+  price = 'Free'
+
+  hint = 'Organizer'
+
+} else if (
+  quote.ownRegistration?.status === 'CONFIRMED' ||
+  quote.ownRegistration?.status === 'PENDING_PAYMENT'
+) {
+  price = formatEventFee(
+    quote.ownRegistration.amountDue,
+  )
+
+  hint =
+    quote.ownRegistration.status === 'CONFIRMED'
+      ? 'Registered'
+      : 'Payment pending'
+
+} else if (!quote.eligible) {
         price = '—'
         hint = 'Not eligible'
       } else if (quote.amount !== null) {

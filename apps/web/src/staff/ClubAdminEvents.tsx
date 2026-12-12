@@ -558,14 +558,13 @@ const events = useMemo(
 
                     {published || cancelled ? (
                     <EventRegistrationProgress
-                        capacity={e.capacity}
-                        registrationOpen={e.registrationOpen}
-                        isFree={e.isFree}
-
-                        // TODO(Sprint 9): Connect confirmed registration
-                        // count from the event registration statistics API.
-                        confirmedCount={null}
-                    />
+  capacity={e.capacity}
+  registrationOpen={e.registrationOpen}
+  isFree={e.isFree}
+  confirmedCount={
+    e.confirmedAttendeeCount ?? null
+  }
+/>
                     ) : (
                     <p className="mt-3 text-sm text-ink-2">
                       {reviewDescription(e)}

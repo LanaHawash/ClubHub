@@ -1461,20 +1461,60 @@ const where: Prisma.EventWhereInput = {
       take: limit,
     });
 
-    return {
-      items: events.map(
-        (event) =>
-          this.formatManagementEvent(
-  event,
+   const publishedEvents = events.filter(
+  event =>
+    event.status === EventStatus.PUBLISHED ||
+    event.status === EventStatus.CANCELLED,
+);
 
-  clubId,
-),
-      ),
+const registrationCounts =
+  publishedEvents.length > 0
+    ? await tx.eventRegistration.groupBy({
+        by: ['eventId'],
 
-      total,
-      page,
-      limit,
-    };
+        where: {
+          eventId: {
+            in: publishedEvents.map(
+              event => event.id,
+            ),
+          },
+
+          participationType: 'ATTENDEE',
+
+          status: 'CONFIRMED',
+        },
+
+        _count: {
+          _all: true,
+        },
+      })
+    : [];
+
+const confirmedCounts = new Map(
+  registrationCounts.map(row => [
+    row.eventId,
+    row._count._all,
+  ]),
+);
+
+return {
+  items: events.map(event => ({
+    ...this.formatManagementEvent(
+      event,
+      clubId,
+    ),
+
+    confirmedAttendeeCount:
+      event.status === EventStatus.PUBLISHED ||
+      event.status === EventStatus.CANCELLED
+        ? confirmedCounts.get(event.id) ?? 0
+        : null,
+  })),
+
+  total,
+  page,
+  limit,
+};
   });
 }
 

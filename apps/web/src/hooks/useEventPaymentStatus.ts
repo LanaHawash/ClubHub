@@ -40,7 +40,6 @@ export function useEventPaymentStatus(
   const requestKey = JSON.stringify([
     accessToken,
     registrationId,
-    refreshVersion,
   ])
 
   const {
@@ -172,11 +171,12 @@ export function useEventPaymentStatus(
       )
     }
   }, [
-    accessToken,
-    registrationId,
-    succeed,
-    fail,
-  ])
+  accessToken,
+  registrationId,
+  refreshVersion,
+  succeed,
+  fail,
+])
 
   return {
     registration:

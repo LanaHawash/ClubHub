@@ -13,6 +13,10 @@ import {
 } from 'lucide-react'
 
 import {
+  useEventRegistrationStats,
+} from '../hooks/useEventRegistrationStats'
+
+import {
   getManagedEvent,
   updateEventMeetingLink,
   EventApiError,
@@ -102,6 +106,20 @@ const {
 function refreshRegistrations() {
   setRegistrationRefresh(n => n + 1)
 }
+const {
+  data: registrationStats,
+  loading: registrationStatsLoading,
+  error: registrationStatsError,
+  refresh: refreshRegistrationStats,
+} = useEventRegistrationStats(
+  accessToken,
+  eventId,
+  event?.status === 'PUBLISHED' ||
+    event?.status === 'CANCELLED',
+  registrationRefresh,
+)
+
+
 
   const [link, setLink] =
     useState('')
@@ -233,17 +251,30 @@ const [linkVersion, setLinkVersion] =
 
   const e = event
   const st = e.status
-  const s = unavailableStats
+const s: EventStats = {
+  ...unavailableStats,
+
+  taken:
+    registrationStats?.confirmedAttendeeCount ??
+    null,
+
+  pendingCount:
+    registrationStats?.pendingAttendeeCount ??
+    null,
+
+  shownConfirmed:
+    registrationStats?.totalConfirmedParticipants ??
+    null,
+}
+
   const started = isPastEvent(e)
   const live = st === 'PUBLISHED'
 
   const unlimited =
     e.registrationOpen && e.capacity === null
 
-  const left =
-    s.taken !== null && e.capacity !== null
-      ? Math.max(0, e.capacity - s.taken)
-      : null
+ const left =
+  registrationStats?.remainingSeats ?? null
 
   const currentLink = e.meetingLink ?? ''
 
@@ -547,9 +578,43 @@ async function saveLink(
 
       {/* Original Figma statistics layout. */}
 
+
+      {(st === 'PUBLISHED' || st === 'CANCELLED') && (
+  <>
+    {registrationStatsLoading && (
+      <p
+        role="status"
+        className="mb-3 text-sm text-ink-2"
+      >
+        Loading registration statistics…
+      </p>
+    )}
+
+    {registrationStatsError && (
+      <div
+        role="alert"
+        className="mb-3 rounded-xl bg-rose-soft p-3"
+      >
+        <p className="text-sm">
+          {registrationStatsError}
+        </p>
+
+        <Btn
+          size="sm"
+          v="ghost"
+          className="mt-2"
+          onClick={refreshRegistrationStats}
+        >
+          Retry statistics
+        </Btn>
+      </div>
+    )}
+  </>
+)}
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
-          label="Registered"
+         label="Registered attendees"
           value={
             <>
               {s.taken ?? '—'}
@@ -601,13 +666,15 @@ async function saveLink(
               ? 0
               : s.pendingCount ?? '—'
           }
-          hint={
-            e.isFree
-              ? 'Nothing to collect'
-              : s.pendingAmount === null
-                ? 'Payment statistics unavailable'
-                : `${s.pendingAmount} ILS not yet collected`
-          }
+         hint={
+  e.isFree
+    ? 'Nothing to collect'
+    : s.pendingCount === null
+      ? 'Registration statistics unavailable'
+      : s.pendingCount === 0
+        ? 'No pending registrations'
+        : 'Attendees awaiting payment'
+}
           tone="bg-butter/60"
         />
 

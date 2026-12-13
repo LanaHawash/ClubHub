@@ -22,6 +22,10 @@ import {
   formatEventFee,
 } from '../utils/eventPresentation'
 
+import { ArrowUpRight, CheckCircle2 } from 'lucide-react'
+import { Btn } from './PaymentUI'
+
+
 import {
   eventEligibilityReasonLabel,
   eventRegistrationStateLabel,
@@ -253,9 +257,13 @@ const canViewPayment =
                 : 'bg-paper-2'
           }`}
         >
-          <p className="font-semibold">
-            {ownRegistrationLabel(registration)}
-          </p>
+         <p className="flex items-center gap-2 font-semibold">
+  {registration.status === 'CONFIRMED' && (
+    <CheckCircle2 className="shrink-0 text-[#2c8a63]" />
+  )}
+
+  {ownRegistrationLabel(registration)}
+</p>
 
           {registration.participationType ===
             'ORGANIZER' &&
@@ -375,26 +383,23 @@ const canViewPayment =
               !result &&
               !isSignedIn &&
               registrationState === 'OPEN' && (
-                <button
-                  type="button"
-                  onClick={onSignIn}
-                  className="rounded-full bg-ink px-6 py-3 font-semibold text-paper hover:bg-plum-2"
-                >
-                  Sign in to register
-                </button>
+               <Btn
+  type="button"
+  onClick={onSignIn}
+>
+  Sign in to register
+</Btn>
               )}
 
             {!activeRegistration &&
               !result &&
               isSignedIn && (
-                <button
-                  type="button"
-                  disabled={!canRegister}
-                  onClick={() =>
-                    void handleRegistration()
-                  }
-                  className="rounded-full bg-ink px-6 py-3 font-semibold text-paper hover:bg-plum-2 disabled:cursor-not-allowed disabled:opacity-50"
-                >
+                <Btn
+  type="button"
+  size="lg"
+  disabled={!canRegister}
+  onClick={() => void handleRegistration()}
+>
                   {submitting
                     ? 'Registering…'
                     : !accessToken
@@ -413,8 +418,10 @@ const canViewPayment =
                                 )
                               : !quote.canRegister
                                 ? 'Registration unavailable'
-                                : 'Reserve my seat'}
-                </button>
+                               : 'Reserve my seat'}
+
+{canRegister && <ArrowUpRight size={18} />}
+</Btn>
               )}
           </div>
 
@@ -461,14 +468,15 @@ const canViewPayment =
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={handleRefresh}
-            className="rounded-full border border-ink/20 px-4 py-2 text-sm font-semibold hover:border-ink disabled:opacity-50"
-          >
-            Refresh registration status
-          </button>
+          <Btn
+  type="button"
+  v="ghost"
+  size="sm"
+  disabled={submitting}
+  onClick={handleRefresh}
+>
+  Refresh registration status
+</Btn>
                </>
       )}
 

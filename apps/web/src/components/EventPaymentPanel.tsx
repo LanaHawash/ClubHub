@@ -522,67 +522,43 @@ submittingRef.current = false
 
                   {!onlineCheckout ? (
                     <>
-                      <div className="mt-4 space-y-3">
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          aria-pressed={
-                            method === 'ONLINE'
-                          }
-                          onClick={() =>
-                            setMethod('ONLINE')
-                          }
-                          className={`flex w-full items-center gap-3 rounded-xl border-2 p-4 text-left ${
-                            method === 'ONLINE'
-                              ? 'border-ink bg-paper'
-                              : 'border-ink/15'
-                          }`}
-                        >
-                          <CreditCard size={23} />
-
-                          <span>
-                            <span className="block font-semibold">
-                              Pay online
-                            </span>
-
-                            <span className="text-sm text-ink-2">
-                              Simulated test payment
-                            </span>
-                          </span>
-                        </button>
-
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          aria-pressed={
-                            method === 'IN_PERSON'
-                          }
-                          onClick={() =>
-                            setMethod('IN_PERSON')
-                          }
-                          className={`flex w-full items-center gap-3 rounded-xl border-2 p-4 text-left ${
-                            method === 'IN_PERSON'
-                              ? 'border-ink bg-paper'
-                              : 'border-ink/15'
-                          }`}
-                        >
-                          <Banknote size={23} />
-
-                          <span>
-                            <span className="block font-semibold">
-                              Pay in person
-                            </span>
-
-                            <span className="text-sm text-ink-2">
-                              Confirmation by the
-                              organizing club
-                            </span>
-                          </span>
-                        </button>
-                      </div>
+                      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+  {([
+    [
+      'ONLINE',
+      CreditCard,
+      'Pay online',
+      'Simulated test payment',
+    ],
+    [
+      'IN_PERSON',
+      Banknote,
+      'Pay in person',
+      'Seat confirmed when the organiser accepts',
+    ],
+  ] as const).map(([k, I, t, s]) => (
+    <button
+      key={k}
+      type="button"
+      disabled={!canSelectMethod}
+      onClick={() => setMethod(k)}
+      className={`rounded-2xl border-2 p-4 text-left transition ${
+        method === k
+          ? 'border-ink bg-paper'
+          : 'border-ink/15 hover:border-ink/40'
+      }`}
+      aria-pressed={method === k}
+    >
+      <I size={20} className="mb-2 text-rose" />
+      <p className="font-semibold">{t}</p>
+      <p className="text-xs text-ink-2">{s}</p>
+    </button>
+  ))}
+</div>
 
                       <Btn
                         type="button"
+                        size="lg"
                         className="mt-4 w-full"
                         disabled={!canSelectMethod}
                         onClick={() => {
@@ -596,10 +572,10 @@ submittingRef.current = false
                         }}
                       >
                         {submitting
-                          ? 'Please wait…'
-                          : method === 'ONLINE'
-                            ? 'Continue to test checkout'
-                            : 'Select cash payment'}
+  ? 'Please wait…'
+  : method === 'ONLINE'
+    ? `Continue to test checkout · ${price}`
+    : `Pay ${price} in person`}
                       </Btn>
                     </>
                   ) : (

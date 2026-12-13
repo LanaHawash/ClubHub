@@ -9,6 +9,8 @@ import {
   Video,
 } from 'lucide-react'
 
+import { Modal, Btn, Eyebrow } from './PaymentUI'
+
 import { QRCodeSVG } from 'qrcode.react'
 
 import {
@@ -96,21 +98,13 @@ function InvitationDetails({
       ? safeMeetingLink(data.meetingLink)
       : null
 
-  return (
-    <div className="mt-4 rounded-2xl bg-paper p-4">
-      <div className="mb-4 flex items-center justify-between">
-        <h4 className="font-semibold">
-          Your invitation
-        </h4>
-
-        <button
-          type="button"
-          className="text-sm font-semibold underline"
-          onClick={onClose}
-        >
-          Close
-        </button>
-      </div>
+ return (
+  <Modal open={true} onClose={onClose}>
+    <div className="text-center">
+      <Eyebrow className="mb-3 text-rose opacity-100">
+        Your invitation
+      </Eyebrow>
+    </div>
 
       {loading && (
         <p role="status" className="text-sm">
@@ -149,10 +143,10 @@ function InvitationDetails({
                 data.qrPayload &&
                 data.shortCode ? (
                   <div className="text-center">
-                    <div className="mx-auto w-fit max-w-full rounded-2xl bg-white p-4">
+                   <div className="relative mx-auto mt-6 w-fit max-w-full rounded-3xl border border-ink/10 bg-white p-5">
                       <QRCodeSVG
                         value={data.qrPayload}
-                        size={200}
+                        size={208}
                         level="M"
                         marginSize={4}
                         style={{
@@ -166,9 +160,9 @@ function InvitationDetails({
                       Invitation code
                     </p>
 
-                    <p className="mt-2 font-mono text-2xl font-bold tracking-widest">
-                      {data.shortCode}
-                    </p>
+                   <p className="mt-4 font-mono text-xl tracking-widest">
+                    {data.shortCode}
+                  </p>
 
                     <p className="mt-3 text-xs text-ink-2">
                       Keep this invitation private.
@@ -214,7 +208,7 @@ function InvitationDetails({
           )}
         </>
       )}
-    </div>
+    </Modal>
   )
 }
 
@@ -249,9 +243,9 @@ export default function StudentEventInvitations({
   return (
     <section id="student-event-invitations">
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-4xl">
-          Invitations
-        </h2>
+       <h2 className="mb-1 font-display text-4xl">
+  My event invites
+</h2>
 
         <button
           type="button"
@@ -265,6 +259,10 @@ export default function StudentEventInvitations({
           Refresh
         </button>
       </div>
+
+      <p className="mb-5 text-ink-2">
+  Your confirmed event invitations will appear here.
+</p>
 
       {loading && (
         <p role="status" className="text-sm text-ink-2">
@@ -288,7 +286,7 @@ export default function StudentEventInvitations({
             </p>
           )}
 
-          <div className="grid gap-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             {data.items.map(invitation => {
               const selected =
                 selectedId === invitation.invitationId
@@ -299,16 +297,21 @@ export default function StudentEventInvitations({
                   className="min-w-0 rounded-3xl border border-ink/10 bg-card p-5"
                 >
                   <div className="flex items-start gap-3">
-                    <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-lilac">
+                   <span
+                    className={`grid size-14 shrink-0 place-items-center rounded-2xl ${
+                      invitation.ready
+                        ? 'bg-ink text-paper'
+                        : 'bg-paper-2'
+                    }`}
+                  >
                       {invitation.kind === 'QR'
-                        ? <QrCode size={23} />
-                        : <Video size={23} />}
+                        ? <QrCode size={26} />
+                        : <Video size={22} />}
                     </span>
 
                     <div className="min-w-0 flex-1">
-                      <h3 className="break-words font-display text-2xl">
-                        {invitation.event.title}
-                      </h3>
+                    <h3 className="mt-4 break-words font-display text-2xl leading-tight">
+                        </h3>
 
                       <p className="mt-1 text-sm text-ink-2">
                         {invitation.event.club.name}
@@ -349,22 +352,30 @@ export default function StudentEventInvitations({
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    aria-expanded={selected}
-                    onClick={() =>
-                      setSelectedId(
-                        selected
-                          ? null
-                          : invitation.invitationId,
-                      )
-                    }
-                    className="mt-4 rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-paper"
-                  >
-                    {selected
-                      ? 'Hide invitation'
-                      : 'View invitation'}
-                  </button>
+                 <Btn
+  v="ink"
+  className="mt-4"
+  aria-haspopup="dialog"
+  onClick={() =>
+    setSelectedId(invitation.invitationId)
+  }
+>
+ <Btn
+  v="ink"
+  className="mt-4"
+  aria-haspopup="dialog"
+  onClick={() =>
+    setSelectedId(invitation.invitationId)
+  }
+>
+  {invitation.kind === 'QR'
+    ? <QrCode size={16} />
+    : <Video size={16} />}
+
+  View invitation
+</Btn>
+  View invitation
+</Btn>
 
                   {selected && (
                     <InvitationDetails

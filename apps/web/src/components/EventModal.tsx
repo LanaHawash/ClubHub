@@ -6,6 +6,8 @@ import {
   eventCapacityLabel,
 } from '../utils/eventPresentation'
 
+import { CalendarDays, Clock, MapPin, Users, X } from 'lucide-react'
+
 import EventRegistrationPanel
   from './EventRegistrationPanel'
 
@@ -174,8 +176,17 @@ const occupancy =
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 p-0 backdrop-blur-sm sm:items-center sm:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="event-modal-title" className="relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-card p-6 text-ink shadow-2xl sm:rounded-3xl sm:p-8">
-        <button ref={closeRef} onClick={onClose} aria-label="Close event details" className="absolute right-4 top-4 z-10 grid h-9 w-9 place-items-center rounded-full bg-paper-2 text-xl hover:bg-ink hover:text-paper">×</button>
+      <section role="dialog" aria-modal="true" aria-labelledby="event-modal-title" className="anim-pop relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-3xl bg-card p-6 text-ink shadow-2xl sm:rounded-3xl sm:p-8">
+       <button
+  ref={closeRef}
+  type="button"
+  onClick={onClose}
+  aria-label="Close event details"
+  className="absolute right-4 top-4 z-10 grid size-9 place-items-center rounded-full bg-paper-2 hover:bg-ink hover:text-paper"
+>
+  <X size={16} />
+</button>
+
         {event.imageUrl ? <img src={event.imageUrl} alt="" className="-mx-6 -mt-6 mb-6 h-52 w-[calc(100%+3rem)] max-w-none rounded-t-3xl object-cover sm:-mx-8 sm:-mt-8 sm:w-[calc(100%+4rem)]" /> : <div aria-hidden="true" className="-mx-6 -mt-6 mb-6 grid h-52 place-items-center rounded-t-3xl bg-lilac font-display text-7xl italic sm:-mx-8 sm:-mt-8">CH</div>}
         <div className="flex flex-wrap gap-2"><span
   className={`rounded-full px-3 py-1 text-xs font-semibold ${eventCategoryTone(event.type)}`}
@@ -184,26 +195,57 @@ const occupancy =
 </span><span className="rounded-full bg-paper-2 px-3 py-1 text-xs font-semibold">{event.organizerName}</span></div>
         <h2 id="event-modal-title" className="mt-3 font-display text-4xl leading-tight">{event.title}</h2>
         <p className="mt-3 whitespace-pre-line text-ink-2">{event.description || 'Event details will be announced.'}</p>
-        <dl className="mt-6 grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
-          <div className="rounded-2xl bg-paper p-3"><dt className="text-xs text-ink-2">Date</dt><dd className="mt-1 font-semibold">{prettyDate(event.date)}{event.endDate && event.endDate !== event.date ? ` – ${prettyDate(event.endDate)}` : ''}</dd></div>
-          <div className="rounded-2xl bg-paper p-3"><dt className="text-xs text-ink-2">Starts</dt><dd className="mt-1 font-semibold">{event.startTime || 'To be announced'}</dd></div>
-          <div className="rounded-2xl bg-paper p-3"><dt className="text-xs text-ink-2">Where</dt><dd className="mt-1 font-semibold">{event.location || 'To be announced'}</dd></div>
-          <div className="rounded-2xl bg-paper p-3">
-  <dt className="text-xs text-ink-2">
-    Availability
-  </dt>
+       <dl className="mt-6 grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+  {[
+    [
+      CalendarDays,
+      `${prettyDate(event.date)}${
+        event.endDate && event.endDate !== event.date
+          ? ` – ${prettyDate(event.endDate)}`
+          : ''
+      }`,
+      'Date',
+    ],
+    [
+      Clock,
+      event.startTime || 'To be announced',
+      'Starts',
+    ],
+    [
+      MapPin,
+      event.location || 'To be announced',
+      'Where',
+    ],
+    [
+      Users,
+      availability,
+      hasCapacity
+        ? `Capacity ${capacity}`
+        : 'Availability',
+    ],
+  ].map(([Icon, v, k]) => {
+    const I = Icon as typeof Clock;
 
-  <dd className="mt-1 font-semibold">
-    {availability}
-  </dd>
-</div>
-        </dl>
+    return (
+      <div key={k as string} className="rounded-2xl bg-paper p-3">
+        <I size={16} className="mb-2 text-rose" />
+        <dd className="font-semibold leading-tight">
+          {v as string}
+        </dd>
+        <dt className="text-xs text-ink-2">
+          {k as string}
+        </dt>
+      </div>
+    );
+  })}
+</dl>
         {deadlineLabel &&
   registrationRequired &&
   !isPast && (
-    <p className="mt-4 text-sm text-ink-2">
-      Registration closes {deadlineLabel}.
-    </p>
+   <p className="mt-4 text-xs text-ink-2">
+  Registration closes {deadlineLabel}.
+  Seats are held only by confirmed registrations.
+</p>
   )}
 
 {publicEvent && (

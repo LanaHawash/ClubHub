@@ -17,6 +17,7 @@ import StaffApprovals from './StaffApprovals'
 import DeanshipOverview from './DeanshipOverview'
 import SupervisorOverview from './SupervisorOverview'
 import EventRevisionInbox from './EventRevisionInbox'
+import { PageHead } from './EventAdminUI'
 import DashboardNotifications from '../components/DashboardNotifications'
 
 import {
@@ -314,15 +315,13 @@ onClick={() => {
   </div>
 ) : section === 'notifications' ? (
   <div className="mx-auto max-w-5xl anim-rise">
+    <PageHead eyebrow="Notification center" title="Requests for you" />
     <DashboardNotifications
-  key={`staff-notifications:${accountId}`}
-  accessToken={accessToken}
-  notifications={notifications}
-  context={{
-    mode: 'staff',
-    accountId,
-  }}
-/>
+      key={`staff-notifications:${accountId}`}
+      accessToken={accessToken}
+      notifications={notifications}
+      context={{ mode: 'staff', accountId }}
+    />
   </div>
 ) : section === 'approvals' ? (
   <div className="mx-auto max-w-5xl anim-rise">

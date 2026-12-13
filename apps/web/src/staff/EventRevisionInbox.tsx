@@ -31,6 +31,49 @@ type Props = {
 
 const PAGE_SIZE = 20
 
+function decisionKey(item: PendingEventRevisionDecision) {
+  return JSON.stringify([item.kind, item.revisionId, item.clubId])
+}
+
+async function loadClubDecisions(accessToken: string, clubId: string, signal: AbortSignal) {
+  const read = (page: number) =>
+    getPendingEventRevisionDecisions(accessToken, { page, limit: 100 }, signal)
+
+  // Offset pages have no snapshot token. Check the account-wide collection
+  // before filtering and allow one restart if decisions moved between pages.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    signal.throwIfAborted()
+    const first = await read(1)
+    const pages = Math.max(1, Math.ceil(first.total / first.limit))
+    if (!Number.isSafeInteger(pages)) throw new Error('Invalid decision count.')
+
+    const decisions = new Map<string, PendingEventRevisionDecision>()
+    for (let index = 1; index <= pages; index++) {
+      signal.throwIfAborted()
+      const batch = index === 1 ? first : await read(index)
+      if (batch.total !== first.total || batch.limit !== first.limit || batch.page !== index) break
+      for (const item of batch.items) decisions.set(decisionKey(item), item)
+    }
+    if (decisions.size !== first.total) continue
+
+    if (pages > 1) {
+      signal.throwIfAborted()
+      const check = await read(1)
+      if (check.total !== first.total || check.items.length !== first.items.length ||
+        check.items.some((item, i) => item.round !== first.items[i].round ||
+          decisionKey(item) !== decisionKey(first.items[i]))) {
+        continue
+      }
+    }
+
+    const items = [...decisions.values()].filter(
+      item => item.kind === 'COLLABORATION' && item.clubId === clubId,
+    )
+    return { ...first, items, total: items.length }
+  }
+  throw new Error('Pending decisions changed while loading. Refresh to try again.')
+}
+
 function formatDate(value: string | null) {
   if (!value) return '—'
 
@@ -50,7 +93,14 @@ function formatDate(value: string | null) {
   ).format(date)
 }
 
-export default function EventRevisionInbox({
+export default function EventRevisionInbox(props: Props) {
+  return <DecisionInbox
+    key={JSON.stringify([props.accessToken, props.accountId, props.clubId])}
+    {...props}
+  />
+}
+
+function DecisionInbox({
   accessToken,
   accountId,
   clubId,
@@ -60,17 +110,15 @@ export default function EventRevisionInbox({
   const [selected, setSelected] =
     useState<PendingEventRevisionDecision | null>(null)
 
+  // Local page changes reuse the full club collection.
+  const serverPage = clubId ? 1 : page
   const load = useCallback(
-    (signal: AbortSignal) =>
-      getPendingEventRevisionDecisions(
-        accessToken,
-        {
-          page,
-          limit: PAGE_SIZE,
-        },
-        signal,
-      ),
-    [accessToken, page],
+    (signal: AbortSignal) => clubId
+      ? loadClubDecisions(accessToken, clubId, signal)
+      : getPendingEventRevisionDecisions(
+          accessToken, { page: serverPage, limit: PAGE_SIZE }, signal,
+        ),
+    [accessToken, clubId, serverPage],
   )
 
   const {
@@ -83,18 +131,12 @@ export default function EventRevisionInbox({
       accessToken,
       accountId,
       clubId,
-      page,
+      serverPage,
     ]),
     load,
   )
 
-  const items = (data?.items ?? []).filter(
-    item =>
-      clubId
-        ? item.kind === 'COLLABORATION' &&
-          item.clubId === clubId
-        : item.kind === 'APPROVAL',
-  )
+  const collection = data?.items ?? []
 
   const maxPage = Math.max(
     1,
@@ -102,6 +144,12 @@ export default function EventRevisionInbox({
       (data?.total ?? 0) / PAGE_SIZE,
     ),
   )
+
+  const visiblePage = clubId && data ? Math.min(page, maxPage) : page
+  if (visiblePage !== page) setPage(visiblePage)
+  const items = clubId
+    ? collection.slice((visiblePage - 1) * PAGE_SIZE, visiblePage * PAGE_SIZE)
+    : collection.filter(item => item.kind === 'APPROVAL')
 
   function onDecisionChanged() {
     setPage(1)

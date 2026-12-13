@@ -318,7 +318,7 @@ export default function EventExpensesPanel({
       className="mt-6"
       title="Expenses"
       action={
-        <span className="rounded-full bg-paper px-3 py-1 text-xs font-semibold">
+        <span className="text-sm font-semibold text-ink-2">
           {expenseWindow
             ? expenseWindow.state.replaceAll('_', ' ')
             : 'Loading'}
@@ -405,7 +405,7 @@ export default function EventExpensesPanel({
           </div>
 
           {data.items.length === 0 && (
-            <p className="py-5 text-center text-sm text-ink-2">
+            <p className="rounded-2xl bg-paper p-4 text-sm text-ink-2">
               No expenses recorded.
             </p>
           )}
@@ -414,10 +414,10 @@ export default function EventExpensesPanel({
             {data.items.map(expense => (
               <li
                 key={expense.id}
-                className="flex flex-wrap items-center justify-between gap-3 py-3"
+                className="flex flex-wrap items-center gap-3 py-2.5"
               >
-                <div className="min-w-0">
-                  <p className="break-words font-semibold">
+                <div className="min-w-0 flex-1">
+                  <p className="break-words">
                     {expense.label}
                   </p>
 
@@ -428,8 +428,8 @@ export default function EventExpensesPanel({
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-sm font-semibold">
+                <div className="flex max-w-full flex-wrap items-center gap-2">
+                  <span className="min-w-0 break-words font-mono">
                     {formatFinanceAmount(
                       expense.amount,
                       expense.currency,
@@ -472,68 +472,59 @@ export default function EventExpensesPanel({
                 </div>
               </li>
             ))}
+            <li className="flex flex-wrap justify-between gap-2 pt-3 font-semibold">
+              <span>Total spent</span>
+              <span className="min-w-0 break-words font-mono">
+                {formatFinanceAmount(
+                  data.total,
+                  data.currency,
+                )}
+              </span>
+            </li>
           </ul>
-
-          <div className="mt-3 flex justify-between border-t border-ink/10 pt-4 font-semibold">
-            <span>Total expenses</span>
-
-            <span className="font-mono">
-              {formatFinanceAmount(
-                data.total,
-                data.currency,
-              )}
-            </span>
-          </div>
 
           {canManage && (
             <form
-              className="mt-5 rounded-2xl border border-ink/10 p-4"
+              className="mt-4 flex flex-wrap items-end gap-2"
               onSubmit={submit => {
                 submit.preventDefault()
                 void saveExpense()
               }}
             >
-              <h3 className="mb-3 font-semibold">
-                {editing ? 'Edit expense' : 'Add expense'}
-              </h3>
+              <label className="min-w-40 max-w-full flex-1 text-sm">
+                <span className="sr-only">Expense description</span>
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="text-sm">
-                  Description
+                <input
+                  className={`${inputCls} mt-1 w-full`}
+                  value={label}
+                  maxLength={255}
+                  required
+                  disabled={busy}
+                  placeholder="What was it for?"
+                  onChange={e => setLabel(e.target.value)}
+                />
+              </label>
 
-                  <input
-                    className={`${inputCls} mt-1 w-full`}
-                    value={label}
-                    maxLength={255}
-                    required
-                    disabled={busy}
-                    placeholder="Printing, catering, equipment..."
-                    onChange={e => setLabel(e.target.value)}
-                  />
-                </label>
+              <label className="w-32 max-w-full text-sm">
+                <span className="sr-only">Amount (ILS)</span>
 
-                <label className="text-sm">
-                  Amount (ILS)
-
-                  <input
-                    className={`${inputCls} mt-1 w-full`}
-                    value={amount}
-                    inputMode="decimal"
-                    required
-                    disabled={busy}
-                    placeholder="0.00"
-                    onChange={e => setAmount(e.target.value)}
-                  />
-                </label>
-              </div>
-
-              <div className="mt-4 flex flex-wrap gap-2">
+                <input
+                  className={`${inputCls} mt-1 w-full font-mono`}
+                  value={amount}
+                  inputMode="decimal"
+                  required
+                  disabled={busy}
+                  placeholder="ILS 0.00"
+                  onChange={e => setAmount(e.target.value)}
+                />
+              </label>
+              <div className="flex flex-wrap gap-2">
                 <Btn
                   type="submit"
                   disabled={busy}
                 >
-                  <Plus size={15} />
-                  {editing ? 'Save changes' : 'Add expense'}
+                  <Plus size={16} />
+                  {editing ? 'Save changes' : 'Add'}
                 </Btn>
 
                 {(
@@ -555,9 +546,9 @@ export default function EventExpensesPanel({
           )}
 
           {canFile && (
-            <div className="mt-5 border-t border-ink/10 pt-4">
+            <div className="mt-4">
               <Btn
-                v="ink"
+                v="ghost"
                 disabled={
                   busy ||
                   editing !== null ||
@@ -567,7 +558,7 @@ export default function EventExpensesPanel({
                 onClick={() => void submitExpenses()}
               >
                 <Lock size={15} />
-                File expenses
+                {data.items.length ? 'File expenses' : 'File with no expenses'}
               </Btn>
 
               <p className="mt-2 text-xs text-ink-2">

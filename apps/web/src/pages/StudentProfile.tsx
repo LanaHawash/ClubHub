@@ -11,6 +11,8 @@ import { formatCardDate } from '../utils/formatCardDate'
 
 import { clubTone, getClubInitials } from '../utils/clubPresentation'
 import StudentProfilePhoto from '../components/StudentProfilePhoto'
+import StudentEventCalendar from '../components/StudentEventCalendar'
+import { SectionHead } from '../components/FigmaUI'
 import { Btn } from '../components/PaymentUI'
 
 import {
@@ -400,7 +402,7 @@ const profileClubs =
 
       {/* Original student details layout */}
 
-      <div className="mx-auto max-w-7xl px-5 py-20 sm:px-8">
+      <div className="mx-auto max-w-7xl space-y-20 px-5 py-20 sm:px-8">
 
         <section className="grid gap-10 lg:grid-cols-[1fr_1.4fr]">
 
@@ -621,6 +623,11 @@ const profileClubs =
 
           </div>
 
+        </section>
+
+        <section>
+          <SectionHead eyebrow="Activity history" title="My calendar" />
+          <StudentEventCalendar accessToken={accessToken} />
         </section>
 
       </div>

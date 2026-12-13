@@ -1,3 +1,4 @@
+import { ArrowDownLeft, ArrowUpRight, Wallet } from 'lucide-react'
 import {
   useEventFinancialSummary,
 } from '../hooks/useEventFinancialSummary'
@@ -83,74 +84,40 @@ export default function EventFinancialSummaryPanel({
               : 'Confirmed event transactions and current outstanding financial obligations.'}
           </p>
 
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              {
-                label: 'Gross revenue',
-                value: data.grossRevenue,
-                style: 'bg-mint/60',
-              },
-              {
-                label: 'Completed refunds',
-                value: data.completedRefunds,
-                style: 'bg-rose-soft/60',
-              },
-              {
-                label: 'Net revenue',
-                value: data.netRevenue,
-                style: 'bg-lilac/40',
-              },
-              {
-                label: 'Expenses',
-                value: data.expenses,
-                style: 'bg-butter/40',
-              },
-            ].map(item => (
-              <div
-                key={item.label}
-                className={`min-w-0 rounded-2xl p-4 ${item.style}`}
-              >
-                <p className="text-xs font-semibold uppercase tracking-wide">
-                  {item.label}
+              { label: 'Gross revenue', value: data.grossRevenue, tone: 'bg-lilac/40', Icon: ArrowDownLeft },
+              { label: 'Net revenue', value: data.netRevenue, tone: 'bg-mint/60', Icon: ArrowDownLeft },
+              { label: 'Expenses', value: data.expenses, tone: 'bg-rose-soft/70', Icon: ArrowUpRight },
+            ].map(({ label, value, tone, Icon }) => (
+              <div key={label} className={`min-w-0 rounded-3xl border border-ink/10 p-5 ${tone}`}>
+                <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-2">
+                  <Icon size={14} className="shrink-0" /> {label}
                 </p>
-
-                <p className="mt-2 break-words font-display text-3xl">
-                  {money(item.value)}
-                </p>
+                <p className="mt-2 break-words font-display text-5xl leading-none">{money(value)}</p>
               </div>
             ))}
+            <div className="min-w-0 rounded-3xl bg-plum p-5 text-white">
+              <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/70">
+                <Wallet size={14} className="shrink-0" /> Net contribution
+              </p>
+              <p className="mt-2 break-words font-display text-5xl leading-none">{money(data.netContribution)}</p>
+            </div>
           </div>
-
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">
-<div className="min-w-0 rounded-2xl bg-plum p-5 text-white">              <p className="text-sm text-white/80">
-                Net contribution
-              </p>
-
-              <p className="mt-2 break-words font-display text-3xl xl:text-4xl">
-                {money(data.netContribution)}
-              </p>
-
-              <p className="mt-2 text-xs text-white/70">
-                Revenue minus completed refunds and expenses.
-              </p>
-            </div>
-
-<div className="min-w-0 rounded-2xl bg-paper p-5">              <p className="text-sm text-ink-2">
-                Contribution after refund liabilities
-              </p>
-
-              <p className="mt-2 break-words font-display text-3xl xl:text-4xl">
-                {money(data.netContributionAfterLiabilities)}
-              </p>
-
-              <p className="mt-2 text-xs text-ink-2">
-                Net contribution minus outstanding refunds.
-              </p>
-            </div>
+          <p className="mt-3 text-sm text-ink-2">
+            Net contribution = gross revenue − completed refunds − expenses.
+          </p>
+          <div className="mt-6 min-w-0 rounded-3xl border border-dashed border-ink/10 bg-butter/30 p-5">
+            <p className="text-sm text-ink-2">Contribution after refund liabilities</p>
+            <p className="mt-2 break-words font-display text-3xl leading-none">
+              {money(data.netContributionAfterLiabilities)}
+            </p>
+            <p className="mt-2 text-xs text-ink-2">Net contribution minus outstanding refunds.</p>
           </div>
 
           <dl className="mt-5 divide-y divide-ink/10">
             {[
+              ['Completed refunds', data.completedRefunds],
               ['Gross cash receipts', data.cashRevenue],
               ['Gross online receipts', data.onlineRevenue],
               ['Outstanding refunds', data.refundDue],

@@ -6,6 +6,7 @@ import {
 
 import {
   getEventRevision,
+  getPendingEventRevisionDecisions,
   decideEventRevisionCollaboration,
   approveEventRevision,
   rejectEventRevision,
@@ -29,6 +30,7 @@ type Props = {
   revisionId: string
   accountId?: string
   clubId?: string
+  staffDetail?: boolean
   onChanged: () => void
   onClose: () => void
 }
@@ -58,12 +60,37 @@ function formatDate(value: string | null) {
   ).format(date)
 }
 
+// Staff club details have no account ID prop. Check the server's current
+// assignments instead of inferring authority from a supervisor role.
+async function assignedToStaff(
+  accessToken: string,
+  eventId: string,
+  revisionId: string,
+  round: number,
+  signal?: AbortSignal,
+) {
+  let pages = 1
+  for (let page = 1; page <= pages; page++) {
+    signal?.throwIfAborted()
+    const batch = await getPendingEventRevisionDecisions(
+      accessToken, { page, limit: 100 }, signal,
+    )
+    if (batch.items.some(item =>
+      item.kind === 'APPROVAL' && item.eventId === eventId &&
+      item.revisionId === revisionId && item.round === round
+    )) return true
+    if (page === 1) pages = Math.ceil(batch.total / 100)
+  }
+  return false
+}
+
 export default function EventRevisionDecisionPanel({
   accessToken,
   eventId,
   revisionId,
   accountId,
   clubId,
+  staffDetail = false,
   onChanged,
   onClose,
 }: Props) {
@@ -94,9 +121,17 @@ export default function EventRevisionDecisionPanel({
         )
       }
 
-      return result
+      if (staffDetail && (
+        result.revision.state === 'DRAFT' ||
+        (result.access !== 'SUPERVISOR' && result.access !== 'DEANSHIP')
+      )) throw new Error('This revision is unavailable for staff review.')
+
+      const assigned = staffDetail &&
+        result.revision.state === 'PENDING_APPROVAL' &&
+        await assignedToStaff(accessToken, eventId, revisionId, result.revision.round, signal)
+      return { ...result, assigned }
     },
-    [accessToken, eventId, revisionId],
+    [accessToken, eventId, revisionId, staffDetail],
   )
 
   const {
@@ -109,6 +144,7 @@ export default function EventRevisionDecisionPanel({
       accessToken,
       eventId,
       revisionId,
+      staffDetail,
     ]),
     load,
   )
@@ -136,6 +172,7 @@ export default function EventRevisionDecisionPanel({
 
   const canReview =
     current &&
+    (!staffDetail || data?.assigned) &&
     revision?.state === 'PENDING_APPROVAL' &&
     revision.approvals.some(
       item =>
@@ -149,8 +186,9 @@ export default function EventRevisionDecisionPanel({
           (
             data?.access === 'SUPERVISOR' &&
             item.reviewerType === 'SUPERVISOR' &&
-            !!accountId &&
-            item.reviewerAccountId === accountId
+            (staffDetail
+              ? data.assigned
+              : !!accountId && item.reviewerAccountId === accountId)
           )
         ),
     )
@@ -232,6 +270,12 @@ export default function EventRevisionDecisionPanel({
         throw new Error(
           'This proposal has changed. Review the latest details before deciding.',
         )
+      }
+
+      if (staffDetail && !await assignedToStaff(
+        accessToken, eventId, revisionId, latest.revision.round,
+      )) {
+        throw new Error('This decision is no longer assigned to you.')
       }
 
       if (collaboration && clubId) {

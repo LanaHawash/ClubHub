@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { ArrowDownLeft, ArrowUpRight, Wallet } from 'lucide-react'
 
 import type {
   ClubFinancesResponse,
@@ -57,7 +58,8 @@ export default function ClubEventFinanceReport({
   )
 
   return (
-<section className="mt-6 min-w-0 max-w-full rounded-3xl border border-ink/10 bg-card p-4 sm:p-6">      <h2 className="font-display text-2xl">
+    <section className="mt-6 min-w-0 max-w-full rounded-3xl border border-ink/10 bg-card p-4 sm:p-6">
+      <h2 className="font-display text-2xl">
         Event budget report
       </h2>
 
@@ -67,14 +69,36 @@ export default function ClubEventFinanceReport({
         contribute to its financial totals.
       </p>
 
-      <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[
-          ['Gross event revenue', report.grossRevenue],
+          { label: 'Membership in', amount: balance.membershipIncome, tone: 'bg-lilac/40', Icon: ArrowDownLeft },
+          { label: 'Gross event revenue', amount: report.grossRevenue, tone: 'bg-mint/60', Icon: ArrowDownLeft },
+          { label: 'Expenses out', amount: report.expenses, tone: 'bg-rose-soft/70', Icon: ArrowUpRight },
+        ].map(({ label, amount, tone, Icon }) => (
+          <div key={label} className={`min-w-0 rounded-3xl border border-ink/10 p-5 ${tone}`}>
+            <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-2">
+              <Icon size={14} className="shrink-0" /> {label}
+            </p>
+            <p className="mt-2 break-words font-display text-5xl leading-none">{money(amount)}</p>
+          </div>
+        ))}
+        <div className="min-w-0 rounded-3xl bg-plum p-5 text-white">
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/70">
+            <Wallet size={14} className="shrink-0" /> Reporting-year balance
+          </p>
+          <p className="mt-2 break-words font-display text-5xl leading-none">{money(balance.amount)}</p>
+        </div>
+      </div>
+      <p className="mt-3 text-sm text-ink-2">
+        Membership income + gross event revenue − completed event refunds − event expenses.
+      </p>
+
+      <dl className="mt-6 grid gap-x-6 text-sm sm:grid-cols-2 lg:grid-cols-3">
+        {[
           ['Gross cash receipts', report.cashRevenue],
           ['Gross online receipts', report.onlineRevenue],
           ['Completed refunds', report.completedRefunds],
           ['Net event revenue', report.netRevenue],
-          ['Event expenses', report.expenses],
           ['Net event contribution', report.netContribution],
           ['Current outstanding refunds', report.refundDue],
           ['Current pending quotes', report.pendingAmount],
@@ -84,20 +108,12 @@ export default function ClubEventFinanceReport({
             report.netContributionAfterLiabilities,
           ],
         ].map(([label, amount]) => (
-          <div
-            key={label}
-            className="min-w-0 rounded-2xl bg-paper p-4"
-          >
-            <p className="text-xs text-ink-2">
-              {label}
-            </p>
-
-            <p className="mt-2 break-words font-display text-3xl">
-              {money(amount)}
-            </p>
+          <div key={label} className="flex min-w-0 flex-wrap justify-between gap-2 border-b border-ink/10 py-3">
+            <dt className="text-ink-2">{label}</dt>
+            <dd className="min-w-0 max-w-full break-words font-mono">{money(amount)}</dd>
           </div>
         ))}
-      </div>
+      </dl>
 
       <p className="mt-4 rounded-xl bg-butter/30 p-3 text-xs text-ink-2">
         Receipts, completed refunds and expenses are reported
@@ -252,22 +268,10 @@ export default function ClubEventFinanceReport({
         </button>
       </div>
 
-      <div className="mt-6 rounded-2xl bg-plum p-5 text-white">
-        <p className="text-sm text-white/70">
-          Reporting-year balance
-        </p>
-
-        <p className="mt-2 break-words font-display text-4xl">
-          {money(balance.amount)}
-        </p>
-
-        <p className="mt-3 text-xs text-white/80">
-          Membership income + gross event revenue
-          − completed event refunds − event expenses.
-        </p>
-
-        <div className="mt-5 border-t border-white/20 pt-4">
-          <p className="text-sm text-white/70">
+      <div className="mt-6 min-w-0 rounded-3xl bg-plum p-5 text-white">
+        <div>
+          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/70">
+            <Wallet size={14} className="shrink-0" />
             Balance after current event refund liabilities
           </p>
 

@@ -1,3 +1,4 @@
+import EventApprovalTracking from './EventApprovalTracking'
 import {
   useEffect,
   useRef,
@@ -35,6 +36,7 @@ import {
 } from '../utils/eventDates'
 
 import { Btn, Chip, Empty, PageHead, Panel } from './EventAdminUI'
+import { Modal } from '../components/PaymentUI'
 import { inputCls, cx } from '../utils/uiStyles'
 
 type Props = {
@@ -207,6 +209,7 @@ function ReviewerIndicators({
   )
 
   return (
+    <>
     <div className="mt-3 flex flex-wrap gap-2">
       {others.map(approval => {
         const approved =
@@ -250,6 +253,8 @@ function ReviewerIndicators({
         )
       })}
     </div>
+    <EventApprovalTracking accessToken={accessToken} event={event} historyOnly />
+    </>
   )
 }
 
@@ -538,9 +543,6 @@ export default function StaffApprovals({
 
   const lock = useRef(false)
 
-  const rejectionDialog =
-    useRef<HTMLDialogElement>(null)
-
   const {
     pending,
     decisions,
@@ -585,17 +587,18 @@ useEffect(() => {
   tab,
 ])
 
+  // The shared modal uses a portal, so keep keyboard focus out of the page behind it.
+  const reasonField = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    const dialog = rejectionDialog.current
-
-    if (!dialog) return
-
-    if (rejecting && !dialog.open) {
-      dialog.showModal()
-    }
-
-    if (!rejecting && dialog.open) {
-      dialog.close()
+    if (!rejecting) return
+    const previous = document.activeElement
+    const root = document.getElementById('root')
+    const wasInert = root?.inert ?? false
+    if (root) root.inert = true
+    reasonField.current?.focus()
+    return () => {
+      if (root) root.inert = wasInert
+      if (previous instanceof HTMLElement) previous.focus()
     }
   }, [rejecting])
 
@@ -927,72 +930,51 @@ useEffect(() => {
         </ul>
       )}
 
-      {/* Original Figma rejection modal content */}
+      <Modal open={!!rejecting} onClose={closeRejection}>
+        <h2
+          id="reject-event-heading"
+          className="pr-8 font-display text-4xl leading-tight"
+        >
+          Reject {rejecting?.event.title}
+        </h2>
 
-      <dialog
-        ref={rejectionDialog}
-        aria-labelledby="reject-event-heading"
-        className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-3xl border border-ink/10 bg-card p-6 text-ink shadow-xl backdrop:bg-ink/50"
-        onCancel={event => {
-          event.preventDefault()
-          closeRejection()
-        }}
-      >
-        <div className="relative">
-          <button
-            type="button"
-            aria-label="Close rejection dialog"
-            disabled={busyId !== null}
-            onClick={closeRejection}
-            className="absolute right-0 top-0 grid size-9 place-items-center rounded-full hover:bg-ink/10"
-          >
-            <X size={20} />
-          </button>
+        <p className="mt-2 text-ink-2">
+          The club sees your note and can edit and resubmit.
+        </p>
 
-          <h2
-            id="reject-event-heading"
-            className="pr-8 font-display text-4xl leading-tight"
-          >
-            Reject {rejecting?.event.title}
-          </h2>
+        <textarea
+          ref={reasonField}
+          aria-label="Rejection reason"
+          className={inputCls + ' mt-4 min-h-24'}
+          placeholder="What should the club change?"
+          value={note}
+          maxLength={2000}
+          disabled={busyId !== null}
+          onChange={event =>
+            setNote(event.target.value)
+          }
+        />
 
-          <p className="mt-2 text-ink-2">
-            The club sees your note and can edit and resubmit.
-          </p>
-
-          <textarea
-            aria-label="Rejection reason"
-            className={inputCls + ' mt-4 min-h-24'}
-            placeholder="What should the club change?"
-            value={note}
-            maxLength={2000}
-            disabled={busyId !== null}
-            onChange={event =>
-              setNote(event.target.value)
+        <Btn
+          className="mt-4"
+          disabled={
+            !rejecting ||
+            !note.trim() ||
+            busyId !== null ||
+            refreshing ||
+            !!error
+          }
+          onClick={() => {
+            if (rejecting) {
+              void decide(rejecting, 'reject')
             }
-          />
-
-          <Btn
-            className="mt-4"
-            disabled={
-              !rejecting ||
-              !note.trim() ||
-              busyId !== null ||
-              refreshing ||
-              !!error
-            }
-            onClick={() => {
-              if (rejecting) {
-                void decide(rejecting, 'reject')
-              }
-            }}
-          >
-            {busyId
-              ? 'Sending…'
-              : 'Send back to club'}
-          </Btn>
-        </div>
-      </dialog>
+          }}
+        >
+          {busyId
+            ? 'Sending…'
+            : 'Send back to club'}
+        </Btn>
+      </Modal>
     </>
   )
 }

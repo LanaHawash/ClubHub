@@ -1,4 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { EventApiError, getPublicEvent } from '../api/events'
+import { useRequestState } from '../hooks/useRequestState'
+import { toFeedEvent } from '../utils/toFeedEvent'
 import type { EventFeedData } from './EventFeed'
 import {
   eventCategoryTone,
@@ -41,7 +44,7 @@ function prettyDate(value?: string | null) {
 }
 
 export default function EventModal({
-  event,
+  event: selected,
   isPast,
   isSignedIn,
   onSignIn,
@@ -52,6 +55,35 @@ onRegistrationChanged,
 }: Props) {
   const closeRef = useRef<HTMLButtonElement>(null)
 
+  const eventId = selected?.publicEvent?.id
+  const [retry, setRetry] = useState(0)
+  const { data, error, succeed, fail } = useRequestState<EventFeedData>(
+    JSON.stringify([eventId, retry]),
+  )
+
+  useEffect(() => {
+    if (!eventId) return
+    const controller = new AbortController()
+    const { signal } = controller
+
+    void getPublicEvent(eventId, signal).then(result => {
+      if (signal.aborted) return
+      if (result.id !== eventId) {
+        fail('This event is unavailable.')
+        return
+      }
+      succeed(toFeedEvent(result))
+    }).catch(cause => {
+      if (signal.aborted) return
+      fail(cause instanceof EventApiError && [403, 404, 410].includes(cause.status)
+        ? 'This event is no longer available.'
+        : 'Unable to load event details.')
+    })
+
+    return () => controller.abort()
+  }, [eventId, succeed, fail])
+
+  const event = data ?? selected
   const publicEvent = event?.publicEvent
 
 const {
@@ -90,7 +122,7 @@ function refreshAfterRegistration() {
 }
 
   useEffect(() => {
-    if (!event) return
+    if (!selected) return
     const previousOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     closeRef.current?.focus()
@@ -100,7 +132,7 @@ function refreshAfterRegistration() {
       document.body.style.overflow = previousOverflow
       window.removeEventListener('keydown', handleKey)
     }
-  }, [event, onClose])
+  }, [selected, onClose])
 
   if (!event) return null
 
@@ -187,6 +219,19 @@ const occupancy =
   <X size={16} />
 </button>
 
+      {eventId && !data ? (
+        <div className="py-6">
+          <h2 id="event-modal-title" className="font-display text-3xl">Event details</h2>
+          <p role={error ? 'alert' : 'status'} className="mt-3 text-sm text-ink-2">
+            {error || 'Loading event details…'}
+          </p>
+          {error && (
+            <button type="button" className="mt-4 rounded-full bg-ink px-4 py-2 text-sm font-semibold text-paper" onClick={() => setRetry(n => n + 1)}>
+              Retry
+            </button>
+          )}
+        </div>
+      ) : (<>
         {event.imageUrl ? <img src={event.imageUrl} alt="" className="-mx-6 -mt-6 mb-6 h-52 w-[calc(100%+3rem)] max-w-none rounded-t-3xl object-cover sm:-mx-8 sm:-mt-8 sm:w-[calc(100%+4rem)]" /> : <div aria-hidden="true" className="-mx-6 -mt-6 mb-6 grid h-52 place-items-center rounded-t-3xl bg-lilac font-display text-7xl italic sm:-mx-8 sm:-mt-8">CH</div>}
         <div className="flex flex-wrap gap-2"><span
   className={`rounded-full px-3 py-1 text-xs font-semibold ${eventCategoryTone(event.type)}`}
@@ -374,6 +419,7 @@ const occupancy =
   )}
 </div>
         {isPast && event.sourceUrl && <a href={event.sourceUrl} target="_blank" rel="noopener noreferrer" className="mt-4 inline-block text-sm font-semibold text-rose underline">Read official report ↗</a>}
+      </>)}
       </section>
     </div>
   )

@@ -1,10 +1,12 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
 
 import {
+  CalendarDays,
   Banknote,
   CreditCard,
   Check,
@@ -122,6 +124,17 @@ function EventPaymentContent({
     useState(false)
 
   const submittingRef = useRef(false)
+  const preflight = useRef<AbortController | null>(null)
+  const mounted = useRef(false)
+
+  // The content is keyed by access token, registration ID and generation.
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      preflight.current?.abort()
+    }
+  }, [])
 
   const lastRegistrationState =
     useRef<string | null>(null)
@@ -132,18 +145,24 @@ function EventPaymentContent({
   )
 
   const matchingGeneration =
+    registration?.id === registrationId &&
     registration?.generation === generation
 
-  const canSelectMethod =
+  const eligibleForPayment =
     matchingGeneration &&
     !loading &&
     !error &&
-    !submitting &&
     registration?.canPay === true &&
     (
       view === 'SELECT_METHOD' ||
       view === 'RETRY'
     )
+
+  const canSelectMethod = eligibleForPayment && !submitting
+
+  useLayoutEffect(() => {
+    if (!eligibleForPayment) preflight.current?.abort()
+  }, [eligibleForPayment])
 
   const price = registration
     ? formatEventFee(
@@ -178,6 +197,7 @@ function EventPaymentContent({
     selectedMethod: PaymentMethod,
   ) {
     if (
+      !mounted.current ||
       !canSelectMethod ||
       submittingRef.current
     ) {
@@ -185,6 +205,9 @@ function EventPaymentContent({
     }
 
     submittingRef.current = true
+    const controller = new AbortController()
+    preflight.current = controller
+    const { signal } = controller
 
     setSubmitting(true)
 
@@ -198,12 +221,15 @@ function EventPaymentContent({
         await getOwnEventRegistration(
           accessToken,
           registrationId,
+          signal,
         )
 
+      signal.throwIfAborted()
       const currentHistory =
         await getEventPaymentHistory(
           accessToken,
           registrationId,
+          signal,
         )
 
       const currentView =
@@ -226,6 +252,9 @@ function EventPaymentContent({
         )
       }
 
+      // Only the reads are cancellable. Never abort or replay a submitted payment.
+      if (!mounted.current || signal.aborted || preflight.current !== controller) return
+      preflight.current = null
       if (selectedMethod === 'IN_PERSON') {
         await selectEventCashPayment(
           accessToken,
@@ -238,8 +267,9 @@ function EventPaymentContent({
         )
       }
 
-      setOnlineCheckout(false)
+      if (mounted.current) setOnlineCheckout(false)
     } catch (cause) {
+      if (!mounted.current || signal.aborted) return
       setSubmissionError(
         cause instanceof Error
           ? cause.message
@@ -248,33 +278,29 @@ function EventPaymentContent({
 
       setOnlineCheckout(false)
     } finally {
-      // Never assume that a network failure means
-      // the backend did not create the payment.
-
-     if (!resource) {
-  refresh()
-}
-
-onRegistrationChanged()
-
-submittingRef.current = false
-
-      setSubmitting(false)
+      preflight.current = null
+      submittingRef.current = false
+      if (mounted.current) {
+        setSubmitting(false)
+        // A network error does not rule out an accepted payment.
+        if (!resource) refresh()
+        onRegistrationChanged()
+      }
     }
   }
 
   return (
     <section
       aria-label="Event payment"
-      className="rounded-2xl border border-ink/15 bg-card p-4 sm:p-6"
+      className="@container min-w-0 rounded-3xl border border-ink/10 bg-card p-4 sm:p-6"
     >
       <Eyebrow className="text-rose opacity-100">
         Event payment
       </Eyebrow>
 
-      <h3 className="mt-2 font-display text-3xl">
-        {eventTitle}
-      </h3>
+      {!(matchingGeneration && !loading && !error && (view === 'SELECT_METHOD' || view === 'RETRY')) && (
+        <h3 className="mt-2 break-words font-display text-3xl leading-tight">{eventTitle}</h3>
+      )}
 
       {loading && (
         <p
@@ -498,136 +524,112 @@ submittingRef.current = false
 
               {(view === 'SELECT_METHOD' ||
                 view === 'RETRY') && (
-                <>
-                  <div className="mt-4 flex items-center justify-between rounded-xl bg-paper p-4">
-                    <span className="text-sm text-ink-2">
-                      Amount due
-                    </span>
-
-                    <span className="font-display text-3xl">
-                      {price}
-                    </span>
-                  </div>
-
-                  {view === 'RETRY' && (
-                    <p
-                      role="status"
-                      className="mt-3 rounded-xl bg-rose-soft p-3 text-sm"
-                    >
-                      Your previous payment was
-                      unsuccessful. You may retry
-                      while payment remains available.
-                    </p>
-                  )}
-
-                  {!onlineCheckout ? (
-                    <>
-                      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-  {([
-    [
-      'ONLINE',
-      CreditCard,
-      'Pay online',
-      'Simulated test payment',
-    ],
-    [
-      'IN_PERSON',
-      Banknote,
-      'Pay in person',
-      'Seat confirmed when the organiser accepts',
-    ],
-  ] as const).map(([k, I, t, s]) => (
-    <button
-      key={k}
-      type="button"
-      disabled={!canSelectMethod}
-      onClick={() => setMethod(k)}
-      className={`rounded-2xl border-2 p-4 text-left transition ${
-        method === k
-          ? 'border-ink bg-paper'
-          : 'border-ink/15 hover:border-ink/40'
-      }`}
-      aria-pressed={method === k}
-    >
-      <I size={20} className="mb-2 text-rose" />
-      <p className="font-semibold">{t}</p>
-      <p className="text-xs text-ink-2">{s}</p>
-    </button>
-  ))}
-</div>
-
-                      <Btn
-                        type="button"
-                        size="lg"
-                        className="mt-4 w-full"
-                        disabled={!canSelectMethod}
-                        onClick={() => {
-                          if (method === 'ONLINE') {
-                            setOnlineCheckout(true)
-                          } else {
-                            void submitPayment(
-                              'IN_PERSON',
-                            )
-                          }
-                        }}
-                      >
-                        {submitting
-  ? 'Please wait…'
-  : method === 'ONLINE'
-    ? `Continue to test checkout · ${price}`
-    : `Pay ${price} in person`}
-                      </Btn>
-                    </>
-                  ) : (
-                    <div className="mt-4 space-y-4">
-                      <div className="rounded-2xl bg-plum p-5 text-white">
-                        <p className="text-xs uppercase tracking-widest text-white/70">
-                          Demo card
-                        </p>
-
-                        <p className="mt-6 font-mono text-xl">
-                          4242 •••• •••• 4242
-                        </p>
-
-                        <p className="mt-4 text-sm">
-                          ClubHub test payment
-                        </p>
-                      </div>
-
-                      <p className="rounded-xl bg-butter/40 p-3 text-sm">
-                        This is a simulated payment.
-                        No real card details are
-                        required and no real money
-                        will be transferred.
+                <div className="mt-2 grid gap-6 @[38rem]:grid-cols-[1.15fr_1fr] @[38rem]:gap-10">
+                  <div className="anim-rise min-w-0">
+                    <h3 className="font-display text-4xl leading-none @[32rem]:text-5xl">
+                      {onlineCheckout ? 'Test checkout' : 'Payment method'}
+                    </h3>
+                    {view === 'RETRY' && (
+                      <p role="status" className="mt-3 rounded-xl bg-rose-soft p-3 text-sm">
+                        Your previous payment was unsuccessful. You may retry while payment remains available.
                       </p>
+                    )}
 
-                      <Btn
-                        type="button"
-                        className="w-full"
-                        disabled={!canSelectMethod}
-                        onClick={() =>
-                          void submitPayment('ONLINE')
-                        }
-                      >
-                        {submitting
-                          ? 'Submitting payment…'
-                          : `Simulate payment · ${price}`}
-                      </Btn>
+                    {!onlineCheckout ? (
+                      <>
+                        <div className="mt-4 grid gap-3 @[28rem]:grid-cols-2 @[38rem]:grid-cols-1">
+                          {(
+                            [
+                              ['ONLINE', CreditCard, 'Pay online', 'Simulated test payment'],
+                              [
+                                'IN_PERSON',
+                                Banknote,
+                                'Pay in person',
+                                'Seat confirmed when the organiser accepts',
+                              ],
+                            ] as const
+                          ).map(([k, I, t, s]) => (
+                            <button
+                              key={k}
+                              type="button"
+                              disabled={!canSelectMethod}
+                              onClick={() => setMethod(k)}
+                              className={`rounded-2xl border-2 p-4 text-left transition ${
+                                method === k ? 'border-ink bg-paper' : 'border-ink/15 hover:border-ink/40'
+                              }`}
+                              aria-pressed={method === k}
+                            >
+                              <I size={20} className="mb-2 text-rose" />
+                              <p className="font-semibold">{t}</p>
+                              <p className="text-xs text-ink-2">{s}</p>
+                            </button>
+                          ))}
+                        </div>
 
-                      <Btn
-                        type="button"
-                        v="ghost"
-                        className="w-full"
-                        disabled={submitting}
-                        onClick={() =>
-                          setOnlineCheckout(false)
-                        }
-                      >
-                        Back to payment methods
-                      </Btn>
+                        <Btn
+                          type="button"
+                          size="lg"
+                          className="mt-4 w-full"
+                          disabled={!canSelectMethod}
+                          onClick={() => {
+                            if (method === 'ONLINE') {
+                              setOnlineCheckout(true)
+                            } else {
+                              void submitPayment('IN_PERSON')
+                            }
+                          }}
+                        >
+                          {submitting
+                            ? 'Please wait…'
+                            : method === 'ONLINE'
+                              ? `Continue to test checkout · ${price}`
+                              : `Pay ${price} in person`}
+                        </Btn>
+                      </>
+                    ) : (
+                      <div className="mt-4 space-y-4">
+                        <p className="rounded-xl bg-butter/40 p-3 text-sm">
+                          This is a simulated payment. No real card details are required and no real money will
+                          be transferred.
+                        </p>
+
+                        <Btn
+                          type="button"
+                          className="w-full"
+                          disabled={!canSelectMethod}
+                          onClick={() => void submitPayment('ONLINE')}
+                        >
+                          {submitting ? 'Submitting payment…' : `Simulate payment · ${price}`}
+                        </Btn>
+
+                        <Btn
+                          type="button"
+                          v="ghost"
+                          className="w-full"
+                          disabled={submitting}
+                          onClick={() => setOnlineCheckout(false)}
+                        >
+                          Back to payment methods
+                        </Btn>
+                      </div>
+                    )}
+                  </div>
+                  <aside className="min-w-0 self-start rounded-3xl border border-ink/10 bg-card p-6">
+                    <Eyebrow>Order summary</Eyebrow>
+                    <h4 className="mt-2 break-words font-display text-3xl leading-tight">{eventTitle}</h4>
+                    <p className="mt-1 flex items-center gap-2 text-sm text-ink-2">
+                      <CalendarDays size={15} className="shrink-0" />
+                      <span className="min-w-0 break-words">
+                        {registration.event.startsAt && `${formatDeadline(registration.event.startsAt)} · `}
+                        {clubName}
+                      </span>
+                    </p>
+                    <div className="mt-5 flex flex-wrap items-end justify-between gap-2 border-t border-ink/10 pt-4">
+                      <span className="text-sm text-ink-2">Amount due</span>
+                      <span className="min-w-0 break-words font-display text-5xl leading-none">{price}</span>
                     </div>
-                  )}
-                </>
+                  </aside>
+                </div>
               )}
 
               {registration.status ===

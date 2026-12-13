@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Headers,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -15,6 +16,10 @@ import {
 import {
   AccountRole,
 } from '../../generated/prisma/client';
+
+import {
+  validateExpenseSnapshot,
+} from '../../shared/events/event-expense-snapshot';
 
 import {
   JwtAuthGuard,
@@ -175,6 +180,9 @@ export class EventFinancesController {
 
     @Body()
     body: unknown,
+
+    @Headers('x-expense-snapshot')
+    snapshot: string | undefined,
   ) {
     const input =
       this.readExpenseBody(
@@ -195,6 +203,8 @@ export class EventFinancesController {
         amount:
           input.amount!,
       },
+
+      validateExpenseSnapshot(snapshot),
     );
   }
 
@@ -212,6 +222,9 @@ export class EventFinancesController {
 
     @Body()
     body: unknown,
+
+    @Headers('x-expense-snapshot')
+    snapshot: string | undefined,
   ) {
     const input =
       this.readExpenseBody(
@@ -228,6 +241,8 @@ export class EventFinancesController {
       request.user.id,
 
       input,
+
+      validateExpenseSnapshot(snapshot),
     );
   }
 
@@ -242,6 +257,9 @@ export class EventFinancesController {
 
     @Req()
     request: AuthenticatedRequest,
+
+    @Headers('x-expense-snapshot')
+    snapshot: string | undefined,
   ) {
     return this.finances.removeExpense(
       eventId,
@@ -249,6 +267,8 @@ export class EventFinancesController {
       expenseId,
 
       request.user.id,
+
+      validateExpenseSnapshot(snapshot),
     );
   }
 
@@ -263,6 +283,9 @@ export class EventFinancesController {
 
     @Body()
     body: unknown,
+
+    @Headers('x-expense-snapshot')
+    snapshot: string | undefined,
   ) {
     if (
       body === null ||
@@ -282,6 +305,8 @@ export class EventFinancesController {
       eventId,
 
       request.user.id,
+
+      validateExpenseSnapshot(snapshot),
     );
   }
 }

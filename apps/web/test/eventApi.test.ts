@@ -13,6 +13,7 @@ const REVISION = 'revision-123'
 const CLUB = 'club-123'
 const EXPENSE = 'expense-123'
 const NOTIFICATION = 'notification-123'
+const EXPENSE_SNAPSHOT = 'a'.repeat(64)
 
 type ExpectedRequest = {
   path: string
@@ -21,6 +22,7 @@ type ExpectedRequest = {
   body?: unknown
   signal?: AbortSignal
   csv?: boolean
+  expenseSnapshot?: string
 }
 
 async function verifyRequest(
@@ -57,6 +59,11 @@ async function verifyRequest(
       )
 
       assert.equal(init?.cache, 'no-store')
+
+      assert.equal(
+  headers.get('x-expense-snapshot'),
+  expected.expenseSnapshot ?? null,
+)
 
       if (expected.body !== undefined) {
         assert.equal(
@@ -846,15 +853,21 @@ describe('Sprint 9 event API transport', () => {
     )
   })
 
-  it('creates an expense using an exact decimal string', async () => {
+   it('creates an expense using an exact decimal string', async () => {
     await verifyRequest(
-      () => api.createEventExpense(TOKEN, EVENT, {
-        label: 'Printing',
-        amount: '25.50',
-      }),
+      () => api.createEventExpense(
+        TOKEN,
+        EVENT,
+        {
+          label: 'Printing',
+          amount: '25.50',
+        },
+        EXPENSE_SNAPSHOT,
+      ),
       {
         path: `/events/${EVENT}/expenses`,
         method: 'POST',
+        expenseSnapshot: EXPENSE_SNAPSHOT,
         body: {
           label: 'Printing',
           amount: '25.50',
@@ -872,11 +885,13 @@ describe('Sprint 9 event API transport', () => {
         {
           amount: '30.75',
         },
+        EXPENSE_SNAPSHOT,
       ),
       {
         path:
           `/events/${EVENT}/expenses/${EXPENSE}`,
         method: 'PATCH',
+        expenseSnapshot: EXPENSE_SNAPSHOT,
         body: {
           amount: '30.75',
         },
@@ -890,25 +905,33 @@ describe('Sprint 9 event API transport', () => {
         TOKEN,
         EVENT,
         EXPENSE,
+        EXPENSE_SNAPSHOT,
       ),
       {
         path:
           `/events/${EVENT}/expenses/${EXPENSE}`,
         method: 'DELETE',
+        expenseSnapshot: EXPENSE_SNAPSHOT,
       },
     )
   })
 
   it('files expenses with an empty body', async () => {
     await verifyRequest(
-      () => api.fileEventExpenses(TOKEN, EVENT),
+      () => api.fileEventExpenses(
+        TOKEN,
+        EVENT,
+        EXPENSE_SNAPSHOT,
+      ),
       {
         path: `/events/${EVENT}/expenses/file`,
         method: 'POST',
+        expenseSnapshot: EXPENSE_SNAPSHOT,
         body: {},
       },
     )
   })
+
 
   // PARTICIPANT INVITATIONS
 

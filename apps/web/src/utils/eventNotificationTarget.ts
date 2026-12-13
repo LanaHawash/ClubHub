@@ -16,10 +16,22 @@ const allowedKinds =
 const uuidPattern =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
+export function isNotificationUuid(
+  value: unknown,
+): value is string {
+  return (
+    typeof value === 'string' &&
+    uuidPattern.test(value)
+  )
+}
+
 export function parseEventNotificationTarget(
-  reference: string | null,
+  reference: unknown,
 ): EventNotificationTarget | null {
-  if (!reference) {
+  if (
+    typeof reference !== 'string' ||
+    !reference
+  ) {
     return null
   }
 
@@ -36,7 +48,7 @@ export function parseEventNotificationTarget(
 
   if (
     !allowedKinds.has(kind) ||
-    !uuidPattern.test(id)
+    !isNotificationUuid(id)
   ) {
     return null
   }

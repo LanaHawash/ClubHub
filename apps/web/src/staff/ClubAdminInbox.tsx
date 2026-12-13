@@ -8,9 +8,16 @@ import {
   EventApiError,
 } from '../api/events'
 
+import EventRevisionInbox from './EventRevisionInbox'
+
 import type {
   EventInvitation,
 } from '../api/events.types'
+import DashboardNotifications from '../components/DashboardNotifications'
+
+import {
+  useEventNotifications,
+} from '../hooks/useEventNotifications'
 
 import {
   formatEventDate,
@@ -42,6 +49,9 @@ export default function ClubAdminInbox({
   accessToken,
   clubId,
 }: Props) {
+
+  const notifications =
+  useEventNotifications(accessToken)
   const [invitations, setInvitations] =
     useState<EventInvitation[]>([])
 
@@ -261,19 +271,25 @@ export default function ClubAdminInbox({
         }
       />
 
-      {/* Original Figma administrative notices section.
-          Notification delivery is not connected yet. */}
+      <div className="mb-6">
+  <EventRevisionInbox
+    key={JSON.stringify([accessToken, clubId])}
+    accessToken={accessToken}
+    clubId={clubId}
+  />
+</div>
 
-      <section className="mb-8">
-        <h2 className="mb-3 font-display text-2xl">
-          From the Deanship and your supervisor
-        </h2>
-
-        <Empty
-          title="Administrative notices"
-          body="Administrative message delivery is not connected yet. Event approval decisions are available in Events."
-        />
-      </section>
+     <section className="mb-8">
+  <DashboardNotifications
+  key={`admin-notifications:${clubId}`}
+  accessToken={accessToken}
+  notifications={notifications}
+  context={{
+    mode: 'club-admin',
+    clubId,
+  }}
+/>
+</section>
 
       {loading && (
         <p role="status" className="mb-8 text-sm text-ink-2">

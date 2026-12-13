@@ -1,3 +1,28 @@
+import type {
+  EventFinancialTotals,
+} from './eventFinances.types'
+
+export type ClubEventFinancialItem =
+  EventFinancialTotals & {
+    eventId: string
+    title: string
+    status: 'PUBLISHED' | 'CANCELLED'
+    startsAt: string | null
+    endsAt: string | null
+    expensesFiledAt: string | null
+    financialOwnership: 'PRIMARY'
+  }
+
+export type ClubEventFinancialReport =
+  EventFinancialTotals & {
+    realizedAmountsBasis: 'SELECTED_REPORTING_YEAR'
+    outstandingAmountsBasis: 'CURRENT_STATE'
+    outstandingAmountsCheckedAt: string
+    eventCount: number
+    items: ClubEventFinancialItem[]
+    financialOwnership: 'PRIMARY_ONLY'
+  }
+
 export type FinanceAmountCount = {
   amount: string
   count: number
@@ -61,6 +86,10 @@ export type ClubFinancesResponse = {
 
   income: {
     membership: string
+    eventGross: string
+eventCompletedRefunds: string
+eventNet: string
+totalRecognized: string
     confirmedPayments: number
 
     firstTime: string
@@ -91,6 +120,35 @@ export type ClubFinancesResponse = {
       boardNomination: FinanceAmountCount
     }
   }
+
+  events: ClubEventFinancialReport
+
+balance: {
+  membershipIncome: string
+  eventGrossRevenue: string
+  completedEventRefunds: string
+  eventExpenses: string
+  amount: string
+  outstandingEventRefunds: string
+  amountAfterEventLiabilities: string
+
+  amountAfterEventLiabilitiesBasis:
+    'REPORTING_YEAR_BALANCE_MINUS_CURRENT_EVENT_LIABILITIES'
+
+  currency: string
+}
+
+reportingYear: number
+
+realizedAmountsBasis:
+  'SELECTED_REPORTING_YEAR'
+
+outstandingLiabilitiesBasis:
+  'CURRENT_STATE'
+
+liabilitiesCheckedAt: string
+
+isHistoricalYearEndSnapshot: false
 
   future: {
     eventIncome: string | null

@@ -16,6 +16,13 @@ import SupervisorClubsPage from './SupervisorClubsPage'
 import StaffApprovals from './StaffApprovals'
 import DeanshipOverview from './DeanshipOverview'
 import SupervisorOverview from './SupervisorOverview'
+import EventRevisionInbox from './EventRevisionInbox'
+import DashboardNotifications from '../components/DashboardNotifications'
+
+import {
+  useEventNotifications,
+} from '../hooks/useEventNotifications'
+
 
 import {
   useStaffEventApprovals,
@@ -33,7 +40,7 @@ type Section =
 type Props = {
   role: StaffRole
   name?: string
-  
+  accountId: string
   accessToken: string
   onStudentSite: () => void
   onSignOut: () => void
@@ -41,8 +48,8 @@ type Props = {
 
 export default function StaffApp({
   role,
+  accountId,
   name,
-  
   accessToken,
   onStudentSite,
   onSignOut,
@@ -50,6 +57,8 @@ export default function StaffApp({
   const [section, setSection] = useState<Section>('overview')
   const eventApprovals =
   useStaffEventApprovals(accessToken)
+  const notifications =
+  useEventNotifications(accessToken)
   const [selectedApprovalId, setSelectedApprovalId] =
   useState<string | null>(null)
 
@@ -178,6 +187,17 @@ onClick={() => {
 
 <span>{label}</span>
 
+{key === 'notifications' &&
+  notifications.unreadCount !== null &&
+  notifications.unreadCount > 0 && (
+    <span
+      aria-label={`${notifications.unreadCount} unread event notifications`}
+      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white"
+    >
+      {notifications.unreadCount}
+    </span>
+  )}
+
 {key === 'approvals' &&
   !eventApprovals.loading &&
   !eventApprovals.error &&
@@ -292,6 +312,18 @@ onClick={() => {
     </div>
 
   </div>
+) : section === 'notifications' ? (
+  <div className="mx-auto max-w-5xl anim-rise">
+    <DashboardNotifications
+  key={`staff-notifications:${accountId}`}
+  accessToken={accessToken}
+  notifications={notifications}
+  context={{
+    mode: 'staff',
+    accountId,
+  }}
+/>
+  </div>
 ) : section === 'approvals' ? (
   <div className="mx-auto max-w-5xl anim-rise">
 <StaffApprovals
@@ -300,6 +332,14 @@ onClick={() => {
   approvals={eventApprovals}
   selectedApprovalId={selectedApprovalId}
 />
+
+<div className="mt-6">
+  <EventRevisionInbox
+    key={JSON.stringify([accountId, accessToken])}
+    accessToken={accessToken}
+    accountId={accountId}
+  />
+</div>
 
     <div className="mt-10 flex gap-4 text-sm font-semibold text-ink-2 lg:hidden">
       <button

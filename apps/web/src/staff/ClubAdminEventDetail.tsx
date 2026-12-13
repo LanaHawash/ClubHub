@@ -12,15 +12,26 @@ import {
   XCircle,
 } from 'lucide-react'
 
+import EventFinancialSummaryPanel from './EventFinancialSummaryPanel'
 import {
   useEventRegistrationStats,
 } from '../hooks/useEventRegistrationStats'
+
+import {
+  useEventFinancialSummary,
+} from '../hooks/useEventFinancialSummary'
+
+import {
+  formatFinanceAmount,
+} from '../utils/financeFormatting'
 
 import {
   getManagedEvent,
   updateEventMeetingLink,
   EventApiError,
 } from '../api/events'
+
+
 
 import type {
   ManagementEvent,
@@ -30,9 +41,10 @@ import EventRosterPanel from './EventRosterPanel'
 import EventCashPaymentsPanel from './EventCashPaymentsPanel'
 import EventWithdrawalsPanel from './EventWithdrawalsPanel'
 import EventRefundsPanel from './EventRefundsPanel'
+import EventCancellationPanel from './EventCancellationPanel'
 
 import { useRequestState } from '../hooks/useRequestState'
-
+import EventMinorEditPanel from './EventMinorEditPanel'
 import {
   formatEventDate,
   formatEventTime,
@@ -47,6 +59,8 @@ import ExpensesPanel from './EventExpensesPanel'
 import EventCollaborations from './EventCollaborations'
 import EventApprovalTracking from './EventApprovalTracking'
 import EventSubmissionBlockers from './EventSubmissionBlockers'
+import EventMaterialRevisionPanel from './EventMaterialRevisionPanel'
+
 
 type Props = {
   accessToken: string
@@ -103,6 +117,15 @@ const {
  const [registrationRefresh, setRegistrationRefresh] =
   useState(0)
 
+
+  const [eventRefreshVersion, setEventRefreshVersion] =
+  useState(0)
+
+function refreshPublishedEvent() {
+  setEventRefreshVersion(n => n + 1)
+  setRegistrationRefresh(n => n + 1)
+}
+
 function refreshRegistrations() {
   setRegistrationRefresh(n => n + 1)
 }
@@ -118,6 +141,28 @@ const {
     event?.status === 'CANCELLED',
   registrationRefresh,
 )
+
+const financialAccess =
+  !!event &&
+  (
+    event.status === 'PUBLISHED' ||
+    event.status === 'CANCELLED'
+  ) &&
+  (
+    event.managementRole === 'ORGANIZER' ||
+    (
+      event.managementRole === 'COLLABORATOR' &&
+      event.invitationStatus === 'ACCEPTED'
+    )
+  )
+
+const financialResource =
+  useEventFinancialSummary(
+    accessToken,
+    eventId,
+    financialAccess,
+    registrationRefresh,
+  )
 
 
 
@@ -202,6 +247,7 @@ const [linkVersion, setLinkVersion] =
   accessToken,
   eventId,
   retry,
+  eventRefreshVersion,
   setEvent,
   setEventFailure,
 ])
@@ -458,6 +504,51 @@ async function saveLink(
         action={
           <div className="flex flex-wrap items-center gap-2">
             <StatusChip status={st} />
+
+            {live &&
+  !started &&
+  !e.legacyHistorical &&
+  e.managementRole === 'ORGANIZER' && (
+    <Btn
+      size="sm"
+      v="ghost"
+      onClick={() => {
+        document
+          .getElementById('event-material-revisions')
+          ?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          })
+      }}
+    >
+      <Pencil size={14} />
+
+      Material revisions
+    </Btn>
+  )}
+
+            {live &&
+  !started &&
+  !e.legacyHistorical &&
+  !e.registrationFrozenAt &&
+  e.managementRole === 'ORGANIZER' && (
+    <Btn
+      size="sm"
+      v="ghost"
+      onClick={() => {
+        document
+          .getElementById('event-minor-edit')
+          ?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          })
+      }}
+    >
+      <Pencil size={14} />
+
+      Edit details
+    </Btn>
+  )}
             {e.managementRole === 'ORGANIZER' &&
   e.permissions.canEdit && (
     <Btn
@@ -493,20 +584,35 @@ async function saveLink(
               </Btn>
             )}
 
-            {live &&
-              !started &&
-              e.managementRole === 'ORGANIZER' && (
-                <Btn
-                  size="sm"
-                  v="ghost"
-                  disabled
-                  title="Event cancellation is planned for Sprint 9"
-                >
-                  <XCircle size={14} />
+           {live &&
+  !started &&
+  !e.legacyHistorical &&
+  (
+    e.managementRole === 'ORGANIZER' ||
+    (
+      e.managementRole === 'COLLABORATOR' &&
+      e.invitationStatus === 'ACCEPTED'
+    )
+  ) && (
+    <Btn
+      size="sm"
+      v="ghost"
+      onClick={() => {
+        document
+          .getElementById('event-cancellation')
+          ?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          })
+      }}
+    >
+      <XCircle size={14} />
 
-                  Cancel event
-                </Btn>
-              )}
+      {e.managementRole === 'ORGANIZER'
+        ? 'Request cancellation'
+        : 'Recommend cancellation'}
+    </Btn>
+  )}
           </div>
         }
       />
@@ -568,13 +674,82 @@ async function saveLink(
         </Panel>
       )}
 
-      {st === 'CANCELLED' && (
-        <Panel className="mb-6 bg-ink/5">
-          <p className="font-semibold">
-            Cancelled
-          </p>
-        </Panel>
-      )}
+     {st === 'CANCELLED' && (
+  <Panel className="mb-6 bg-rose-soft/50">
+    <p className="font-semibold">
+      This event has been cancelled
+    </p>
+
+    {e.cancellationReason && (
+      <p className="mt-2 whitespace-pre-wrap break-words text-sm">
+        {e.cancellationReason}
+      </p>
+    )}
+
+    <p className="mt-2 text-sm text-ink-2">
+      Registration is closed. Applicable
+      refunds must be processed through
+      the event refunds section.
+    </p>
+  </Panel>
+)}
+
+{st === 'PUBLISHED' &&
+  e.managementRole === 'ORGANIZER' &&
+  !e.legacyHistorical &&
+  !started && (
+    <div
+      id="event-minor-edit"
+      className="mb-6 scroll-mt-6"
+    >
+      <EventMinorEditPanel
+        key={`minor:${e.id}`}
+        accessToken={accessToken}
+        event={e}
+        onChanged={updated => setEvent(updated)}
+      />
+    </div>
+  )}
+
+  {st === 'PUBLISHED' &&
+  e.registrationFrozenAt && (
+    <Panel className="mb-6 bg-butter/40">
+      <p className="font-semibold">
+        Registration temporarily frozen
+      </p>
+
+      <p className="mt-2 text-sm">
+        Proposed material changes are being
+        reviewed. The approved event details
+        remain in effect until the revision
+        is resolved.
+      </p>
+    </Panel>
+  )}
+
+{(st === 'PUBLISHED' || st === 'CANCELLED') &&
+  (
+    e.managementRole === 'ORGANIZER' ||
+    (
+      e.managementRole === 'COLLABORATOR' &&
+      e.invitationStatus === 'ACCEPTED'
+    )
+  ) && (
+    <div
+      id="event-material-revisions"
+      className="mb-6 scroll-mt-6"
+    >
+      <EventMaterialRevisionPanel
+        key={JSON.stringify([
+          accessToken,
+          e.id,
+        ])}
+        accessToken={accessToken}
+        event={e}
+        onChanged={refreshPublishedEvent}
+      />
+    </div>
+  )}
 
       {/* Original Figma statistics layout. */}
 
@@ -628,33 +803,40 @@ async function saveLink(
                 )}
             </>
           }
-          hint={
-            !e.registrationOpen
-              ? 'No registration required'
-              : unlimited
-                ? 'Unlimited seats'
-                : left === null
-                  ? 'Registration count unavailable'
-                  : left <= 0
-                    ? 'Sold out'
-                    : `${left} seats left`
-          }
+         hint={
+  st === 'CANCELLED'
+    ? 'Registration closed — event cancelled'
+    : !e.registrationOpen
+      ? 'No registration required'
+      : unlimited
+        ? 'Unlimited seats'
+        : left === null
+          ? 'Registration count unavailable'
+          : left <= 0
+            ? 'Sold out'
+            : `${left} seats left`
+}
           tone="bg-lilac/40"
         />
 
         <Stat
           label="Money collected"
           value={
-            e.isFree
-              ? 'Free'
-              : s.revenue === null
-                ? '—'
-                : `${s.revenue} ILS`
+            financialResource.data
+              ? formatFinanceAmount(
+                  financialResource.data.grossRevenue,
+                  financialResource.data.currency,
+                )
+              : '—'
           }
           hint={
-            e.isFree
-              ? 'No fee'
-              : 'Payment statistics unavailable'
+            financialResource.error
+              ? 'Unable to load financial statistics'
+              : financialResource.loading
+                ? 'Checking confirmed payments'
+                : financialResource.data
+                  ? 'Gross revenue before refunds'
+                  : 'Financial statistics unavailable'
           }
           tone="bg-mint/60"
         />
@@ -666,41 +848,55 @@ async function saveLink(
               ? 0
               : s.pendingCount ?? '—'
           }
-         hint={
-  e.isFree
-    ? 'Nothing to collect'
-    : s.pendingCount === null
-      ? 'Registration statistics unavailable'
-      : s.pendingCount === 0
-        ? 'No pending registrations'
-        : 'Attendees awaiting payment'
+       hint={
+  st === 'CANCELLED'
+    ? 'Payment collection closed'
+    : e.isFree
+      ? 'Nothing to collect'
+      : s.pendingCount === null
+        ? 'Registration statistics unavailable'
+        : s.pendingCount === 0
+          ? 'No pending registrations'
+          : 'Attendees awaiting payment'
 }
           tone="bg-butter/60"
         />
 
-        <Stat
-          label={started ? 'Attended' : 'Deadline'}
-          value={
-            started
-              ? s.marked ?? '—'
-              : formatShortEventDeadline(
-                  e.registrationDeadlineAt,
-                )
-          }
-          hint={
-            started
-              ? `of ${s.shownConfirmed ?? '—'} listed`
-              : 'Registration closes'
-          }
-        />
+       <Stat
+  label={
+    st === 'CANCELLED'
+      ? 'Registration'
+      : started
+        ? 'Attended'
+        : 'Deadline'
+  }
+  value={
+    st === 'CANCELLED'
+      ? 'Closed'
+      : started
+        ? s.marked ?? '—'
+        : formatShortEventDeadline(
+            e.registrationDeadlineAt,
+          )
+  }
+  hint={
+    st === 'CANCELLED'
+      ? 'Event cancelled'
+      : started
+        ? `of ${s.shownConfirmed ?? '—'} listed`
+        : 'Registration closes'
+  }
+/>
       </div>
 
-      <div className="mt-4">
-        <Bar
-          value={s.taken}
-          max={e.capacity}
-        />
-      </div>
+     {st !== 'CANCELLED' && e.registrationOpen && (
+  <div className="mt-4">
+    <Bar
+      value={s.taken}
+      max={e.capacity}
+    />
+  </div>
+)}
 
       {/* Original Figma Constraints and Location. */}
 
@@ -927,9 +1123,9 @@ onChange={ev => {
             title="QR check-in"
           >
             <p className="text-sm text-ink-2">
-              Each invite works once. Scan it with a
-              handheld scanner or type the code printed
-              under the student's QR.
+            QR check-in and attendance verification will
+be available in Sprint 10. Participant invitations
+already contain their individual check-in codes.
             </p>
 
             <div className="mt-4 flex flex-wrap gap-2">
@@ -938,7 +1134,7 @@ onChange={ev => {
                   inputCls +
                   ' min-w-48 flex-1 font-mono uppercase'
                 }
-                placeholder="CH-XXXXXX"
+               placeholder="XXXXXXXX"
                 aria-label="Invite code"
                 disabled
               />
@@ -968,6 +1164,28 @@ onChange={ev => {
 {(e.status === 'PUBLISHED' ||
   e.status === 'CANCELLED') && (
     <>
+      {(e.managementRole === 'ORGANIZER' ||
+        (
+          e.managementRole === 'COLLABORATOR' &&
+          e.invitationStatus === 'ACCEPTED'
+        )
+      ) && (
+        <div
+          id="event-cancellation"
+          className="scroll-mt-6"
+        >
+        <EventCancellationPanel
+  key={JSON.stringify([
+    accessToken,
+    e.id,
+  ])}
+  accessToken={accessToken}
+  eventId={e.id}
+  onChanged={refreshPublishedEvent}
+/>
+        </div>
+      )}
+
       <EventRosterPanel
         key={`roster:${e.id}`}
         accessToken={accessToken}
@@ -1019,7 +1237,31 @@ onChange={ev => {
     </>
   )}
 
-      <ExpensesPanel event={e} />
+     {(st === 'PUBLISHED' || st === 'CANCELLED') &&
+  (
+    e.managementRole === 'ORGANIZER' ||
+    (
+      e.managementRole === 'COLLABORATOR' &&
+      e.invitationStatus === 'ACCEPTED'
+    )
+  ) && (
+    <>
+      <EventFinancialSummaryPanel
+        key={`finances:${e.id}`}
+        accessToken={accessToken}
+        eventId={e.id}
+        refreshVersion={registrationRefresh}
+        resource={financialResource}
+      />
+
+      <ExpensesPanel
+        key={`${accessToken}:${e.id}`}
+        accessToken={accessToken}
+        event={e}
+        onChanged={refreshPublishedEvent}
+      />
+    </>
+  )}
     </>
   )
 }

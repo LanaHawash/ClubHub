@@ -50,6 +50,9 @@ import { EventInvitationsController } from './event-invitations.controller';
 import { EventNotificationsService } from './event-notifications.service';
 import { EventNotificationsController } from './event-notifications.controller';
 
+import { EventRevisionDecisionsService } from './event-revision-decisions.service';
+import { EventRevisionDecisionsController } from './event-revision-decisions.controller';
+
 @Module({
   imports: [
     AuthModule,
@@ -68,6 +71,7 @@ import { EventNotificationsController } from './event-notifications.controller';
     EventApprovalReadController,
     EventEligibilityController,
     EventRegistrationsController,
+    EventRevisionDecisionsController,
     EventRosterController,
     EventWithdrawalsController,
     EventCancellationController,
@@ -89,6 +93,7 @@ import { EventNotificationsController } from './event-notifications.controller';
     EventCancellationService,
     EventCancellationSettlementService,
     EventRevisionsService,
+    EventRevisionDecisionsService,
     EventFinanceAccessService,
     EventFinancesService,
     EventInvitationsService,

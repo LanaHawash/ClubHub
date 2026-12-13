@@ -28,6 +28,10 @@ export type EventFinancialTotals = {
 
   grossRevenue: string
 
+  cashRevenue: string
+
+  onlineRevenue: string
+
   completedRefunds: string
 
   refundDue: string
@@ -95,6 +99,8 @@ export type EventExpense = {
 
 export type EventExpenseList = {
   eventId: string
+
+  snapshot: string
 
   access: EventManagementAccess
 

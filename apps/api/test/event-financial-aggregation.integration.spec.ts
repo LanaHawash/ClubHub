@@ -509,19 +509,35 @@ describe('financial aggregation against PostgreSQL', () => {
     },
   );
 
-  it.each(receiptCases)(
-    'recognizes receipts for $name',
-    async ({ name, expected }) => {
-      const eventId = receiptIds.get(name)!;
-      const totals = await aggregateEventFinancialTotals(
-        prisma,
-        eventId,
-        now,
-        period,
-      );
-      expect(totals.grossRevenue.toFixed(2)).toBe(expected);
-    },
-  );
+ it.each(receiptCases)(
+  'recognizes receipts for $name',
+  async ({ name, expected, online }) => {
+    const eventId = receiptIds.get(name)!;
+
+    const totals = await aggregateEventFinancialTotals(
+      prisma,
+      eventId,
+      now,
+      period,
+    );
+
+    expect(totals.grossRevenue.toFixed(2)).toBe(expected);
+
+    expect(totals.cashRevenue.toFixed(2)).toBe(
+      online ? '0.00' : expected,
+    );
+
+    expect(totals.onlineRevenue.toFixed(2)).toBe(
+      online ? expected : '0.00',
+    );
+
+    expect(
+      totals.cashRevenue
+        .plus(totals.onlineRevenue)
+        .toFixed(2),
+    ).toBe(expected);
+  },
+);
 
   it('excludes future provider occurrences even without a reporting period', async () => {
     const id = receiptIds.get(
@@ -568,11 +584,23 @@ describe('financial aggregation against PostgreSQL', () => {
               window,
             );
             expect(batch.get(id)).toEqual(original);
+
+            const actual = batch.get(id)!;
+
+expect(
+  actual.cashRevenue
+    .plus(actual.onlineRevenue)
+    .toFixed(2),
+).toBe(
+  actual.grossRevenue.toFixed(2),
+);
             expect(
               await aggregateEventFinancialTotals(tx, id, now, window),
             ).toEqual(original);
           }
           const primary = batch.get(primaryId)!;
+          expect(primary.cashRevenue.toFixed(2)).toBe('16.65');
+          expect(primary.onlineRevenue.toFixed(2)).toBe('0.00');
           expect(primary.grossRevenue.toFixed(2)).toBe('16.65');
           expect(primary.completedRefunds.toFixed(2)).toBe(refunds);
           expect(primary.refundDue.toFixed(2)).toBe('7.07');
@@ -591,6 +619,17 @@ describe('financial aggregation against PostgreSQL', () => {
             await referenceClubEventFinances(tx, clubId, now, window),
           );
           expect(club.eventCount).toBe(3);
+          expect(club.totals.cashRevenue.toFixed(2)).toBe('19.00');
+
+expect(club.totals.onlineRevenue.toFixed(2)).toBe('0.00');
+
+expect(
+  club.totals.cashRevenue
+    .plus(club.totals.onlineRevenue)
+    .toFixed(2),
+).toBe(
+  club.totals.grossRevenue.toFixed(2),
+);
           expect(club.items.map((item) => item.eventId)).toEqual(
             [primaryId, emptyId].sort().concat(cancelledId),
           );
@@ -613,8 +652,10 @@ describe('financial aggregation against PostgreSQL', () => {
                   value.toFixed(2),
                 ]),
               ),
-            ).toEqual({
+           ).toEqual({
               grossRevenue: '19.00',
+              cashRevenue: '19.00',
+              onlineRevenue: '0.00',
               completedRefunds: '0.10',
               refundDue: '7.07',
               expiredRefundAmount: '8.08',
@@ -635,8 +676,10 @@ describe('financial aggregation against PostgreSQL', () => {
               endsAt: null,
               expensesFiledAt: now,
               financialOwnership: 'PRIMARY',
-              currency: 'ILS',
+             currency: 'ILS',
               grossRevenue: '16.65',
+              cashRevenue: '16.65',
+              onlineRevenue: '0.00',
               completedRefunds: '0.10',
               refundDue: '7.07',
               expiredRefundAmount: '8.08',

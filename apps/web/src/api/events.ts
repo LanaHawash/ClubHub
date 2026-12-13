@@ -53,6 +53,7 @@ import type {
   EventRevisionDecisionResponse,
   WithdrawEventRevisionResponse,
   UpdatePublishedEventMinorInput,
+  PendingEventRevisionDecisionList,
 } from './eventRevisions.types.ts'
 
 import type {
@@ -163,13 +164,14 @@ type RequestOptions = {
   accessToken?: string
   body?: unknown
   signal?: AbortSignal
+  headers?: Record<string, string>
 }
 
-async function eventRequest<T>(
+export async function eventRequest<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const headers = new Headers()
+  const headers = new Headers(options.headers)
 
   if (options.accessToken) {
     headers.set(
@@ -608,16 +610,34 @@ export function markEventNotificationRead(
 
 // EVENT EXPENSES
 
+function expenseSnapshotHeaders(
+  snapshot: string,
+): Record<string, string> {
+  if (!/^[a-f0-9]{64}$/.test(snapshot)) {
+    throw new Error(
+      'A valid expense snapshot is required. Refresh the expense list.',
+    )
+  }
+
+  return {
+    'x-expense-snapshot': snapshot,
+  }
+}
+
 export function createEventExpense(
   accessToken: string,
   eventId: string,
   input: CreateEventExpenseInput,
+  expectedSnapshot: string,
 ) {
   return eventRequest<EventExpense>(
     `/events/${id(eventId)}/expenses`,
     {
       method: 'POST',
       accessToken,
+      headers: expenseSnapshotHeaders(
+        expectedSnapshot,
+      ),
       body: input,
     },
   )
@@ -628,12 +648,16 @@ export function updateEventExpense(
   eventId: string,
   expenseId: string,
   input: UpdateEventExpenseInput,
+  expectedSnapshot: string,
 ) {
   return eventRequest<EventExpense>(
     `/events/${id(eventId)}/expenses/${id(expenseId)}`,
     {
       method: 'PATCH',
       accessToken,
+      headers: expenseSnapshotHeaders(
+        expectedSnapshot,
+      ),
       body: input,
     },
   )
@@ -643,12 +667,16 @@ export function removeEventExpense(
   accessToken: string,
   eventId: string,
   expenseId: string,
+  expectedSnapshot: string,
 ) {
   return eventRequest<EventExpense>(
     `/events/${id(eventId)}/expenses/${id(expenseId)}`,
     {
       method: 'DELETE',
       accessToken,
+      headers: expenseSnapshotHeaders(
+        expectedSnapshot,
+      ),
     },
   )
 }
@@ -908,6 +936,20 @@ export function withdrawEventRevision(
 
 // MATERIAL REVISION DECISIONS
 
+export function getPendingEventRevisionDecisions(
+  accessToken: string,
+  query: EventRevisionQuery = {},
+  signal?: AbortSignal,
+) {
+  return eventRequest<PendingEventRevisionDecisionList>(
+    `/event-revisions/me/pending-decisions${queryString(query)}`,
+    {
+      accessToken,
+      signal,
+    },
+  )
+}
+
 export function decideEventRevisionCollaboration(
   accessToken: string,
   eventId: string,
@@ -1009,12 +1051,16 @@ export function getEventExpenses(
 export function fileEventExpenses(
   accessToken: string,
   eventId: string,
+  expectedSnapshot: string,
 ) {
   return eventRequest<EventFinancialSummary>(
     `/events/${id(eventId)}/expenses/file`,
     {
       method: 'POST',
       accessToken,
+      headers: expenseSnapshotHeaders(
+        expectedSnapshot,
+      ),
       body: {},
     },
   )

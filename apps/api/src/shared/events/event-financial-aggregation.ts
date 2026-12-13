@@ -215,6 +215,20 @@ export async function aggregateMultipleEventFinancialTotals(
       totals.grossRevenue.plus(
         payment.amount,
       );
+
+    if (payment.method === 'IN_PERSON') {
+      totals.cashRevenue =
+        totals.cashRevenue.plus(
+          payment.amount,
+        );
+    }
+
+    if (payment.method === 'ONLINE') {
+      totals.onlineRevenue =
+        totals.onlineRevenue.plus(
+          payment.amount,
+        );
+    }
   }
 
   /*

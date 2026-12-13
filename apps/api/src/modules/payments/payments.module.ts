@@ -21,6 +21,7 @@ import {
   EventPaymentExpirationScheduler,
 } from './event-payment-expiration.scheduler';
 
+import { AutomaticRefundSimulationService } from './automatic-refund-simulation.service';
 
 import {
   PaymentsController,
@@ -163,6 +164,7 @@ import { EventWithdrawalRecoveryScheduler } from './event-withdrawal-recovery.sc
   EventPaymentProviderEventsService,
   SimulatedPaymentTimeoutService,
   AutomaticPaymentSimulationService,
+  AutomaticRefundSimulationService,
   BoardPaymentsService,
   BoardPaymentConfirmationService,
   EventPaymentConfirmationService,

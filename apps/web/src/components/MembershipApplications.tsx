@@ -10,7 +10,7 @@ import {
   CreditCard,
 } from 'lucide-react'
 
-import { Btn } from './PaymentUI'
+import { Btn, Chip } from './FigmaUI'
 
 import type {
   StudentMembershipApplication,
@@ -509,11 +509,9 @@ export default function MembershipApplications({
 
                 </div>
 
-                <span
-                  className={`inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold ${presentation.color}`}
-                >
-                  {presentation.label}
-                </span>
+               <Chip className={presentation.color}>
+  {presentation.label}
+</Chip>
 
                 <Btn
                   type="button"

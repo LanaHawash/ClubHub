@@ -4,8 +4,11 @@ import {
   useRef,
   useState,
 } from 'react'
+import { createPortal } from 'react-dom'
+import AnimatedTestCard from './AnimatedTestCard'
 
 import {
+  ArrowLeft,
   CalendarDays,
   Banknote,
   CreditCard,
@@ -71,6 +74,82 @@ function formatDeadline(value: string) {
       timeStyle: 'short',
     },
   ).format(new Date(value))
+}
+
+function TestCardCheckout({
+  eventTitle, clubName, startsAt, deadline, price, busy, onBack, onPay,
+}: {
+  eventTitle: string
+  clubName: string
+  startsAt: string | null
+  deadline: string | null
+  price: string
+  busy: boolean
+  onBack: () => void
+  onPay: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+
+  // The payment panel may itself be inside an event or calendar modal.
+  useLayoutEffect(() => {
+    const screen = dialog.current!
+    const overflow = document.body.style.overflow
+    screen.showModal()
+    document.body.style.overflow = 'hidden'
+    return () => {
+      screen.close()
+      document.body.style.overflow = overflow
+    }
+  }, [])
+
+  return createPortal(
+    <dialog
+      ref={dialog}
+      aria-label="Event test checkout"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto overscroll-contain bg-paper text-ink backdrop:bg-ink/60"
+      onKeyDown={e => {
+        if (e.key === 'Escape') e.stopPropagation()
+      }}
+      onCancel={e => {
+        e.preventDefault()
+        if (!busy) onBack()
+      }}
+    >
+      <div className="mx-auto max-w-6xl px-5 pb-16 pt-6 sm:px-8 sm:pt-10">
+        <button type="button" disabled={busy} onClick={onBack}
+          className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-ink-2 hover:text-ink disabled:opacity-40 sm:mb-8">
+          <ArrowLeft size={16} /> Cancel and go back
+        </button>
+        <AnimatedTestCard
+          busy={busy}
+          price={price}
+          onConfirm={onPay}
+          heading={
+            <div>
+              <Eyebrow className="mb-3 text-rose opacity-100">Event checkout · Test only</Eyebrow>
+              <h1 className="font-display text-5xl leading-none sm:text-6xl">Card details.</h1>
+              <p className="mt-3 text-ink-2">
+                Simulated payment of {price}. Use fictional test details only. Never enter real card information.
+              </p>
+            </div>
+          }
+        >
+          <Eyebrow>Order summary</Eyebrow>
+          <h2 className="mt-2 break-words font-display text-3xl leading-tight">{eventTitle}</h2>
+          <p className="mt-1 flex items-center gap-2 text-sm text-ink-2">
+            <CalendarDays size={15} className="shrink-0" />
+            <span className="min-w-0 break-words">{startsAt && `${formatDeadline(startsAt)} · `}{clubName}</span>
+          </p>
+          <div className="mt-5 flex flex-wrap items-end justify-between gap-2 border-t border-ink/10 pt-4">
+            <span className="text-sm text-ink-2">Total due today</span>
+            <span className="break-words font-display text-5xl leading-none">{price}</span>
+          </div>
+          {deadline && <p className="mt-3 text-sm text-ink-2">Payment deadline · {formatDeadline(deadline)}</p>}
+        </AnimatedTestCard>
+      </div>
+    </dialog>,
+    document.body,
+  )
 }
 
 export default function EventPaymentPanel(
@@ -527,7 +606,7 @@ function EventPaymentContent({
                 <div className="mt-2 grid gap-6 @[38rem]:grid-cols-[1.15fr_1fr] @[38rem]:gap-10">
                   <div className="anim-rise min-w-0">
                     <h3 className="font-display text-4xl leading-none @[32rem]:text-5xl">
-                      {onlineCheckout ? 'Test checkout' : 'Payment method'}
+                      Payment method
                     </h3>
                     {view === 'RETRY' && (
                       <p role="status" className="mt-3 rounded-xl bg-rose-soft p-3 text-sm">
@@ -535,8 +614,18 @@ function EventPaymentContent({
                       </p>
                     )}
 
-                    {!onlineCheckout ? (
-                      <>
+                    {onlineCheckout && eligibleForPayment && (
+                      <TestCardCheckout
+                        eventTitle={eventTitle}
+                        clubName={clubName}
+                        startsAt={registration.event.startsAt}
+                        deadline={registration.paymentDeadlineAt}
+                        price={price}
+                        busy={submitting}
+                        onBack={() => setOnlineCheckout(false)}
+                        onPay={() => void submitPayment('ONLINE')}
+                      />
+                    )}
                         <div className="mt-4 grid gap-3 @[28rem]:grid-cols-2 @[38rem]:grid-cols-1">
                           {(
                             [
@@ -582,37 +671,9 @@ function EventPaymentContent({
                           {submitting
                             ? 'Please wait…'
                             : method === 'ONLINE'
-                              ? `Continue to test checkout · ${price}`
+                              ? `Continue to checkout · ${price}`
                               : `Pay ${price} in person`}
                         </Btn>
-                      </>
-                    ) : (
-                      <div className="mt-4 space-y-4">
-                        <p className="rounded-xl bg-butter/40 p-3 text-sm">
-                          This is a simulated payment. No real card details are required and no real money will
-                          be transferred.
-                        </p>
-
-                        <Btn
-                          type="button"
-                          className="w-full"
-                          disabled={!canSelectMethod}
-                          onClick={() => void submitPayment('ONLINE')}
-                        >
-                          {submitting ? 'Submitting payment…' : `Simulate payment · ${price}`}
-                        </Btn>
-
-                        <Btn
-                          type="button"
-                          v="ghost"
-                          className="w-full"
-                          disabled={submitting}
-                          onClick={() => setOnlineCheckout(false)}
-                        >
-                          Back to payment methods
-                        </Btn>
-                      </div>
-                    )}
                   </div>
                   <aside className="min-w-0 self-start rounded-3xl border border-ink/10 bg-card p-6">
                     <Eyebrow>Order summary</Eyebrow>

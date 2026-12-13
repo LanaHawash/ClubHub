@@ -26,6 +26,7 @@ import {
   useEventAdminResource,
 } from '../hooks/useEventAdminResource'
 
+import EventRevisionDecisionPanel from './EventRevisionDecisionPanel'
 import EventMaterialRevisionEditor from './EventMaterialRevisionEditor'
 
 import {
@@ -333,6 +334,13 @@ useEffect(() => {
   return () => window.clearInterval(timer)
 }, [])
 
+  const staff = event.managementRole === 'SUPERVISOR' ||
+    event.managementRole === 'DEANSHIP'
+  // Only Deanship receives drafts that the staff view must hide.
+  const localHistory = event.managementRole === 'DEANSHIP'
+  const serverPage = localHistory ? 1 : page
+  // Staff review loads its own details. Selecting a row should not reload the list.
+  const detailSelection = staff ? null : selectedId
   const load = useCallback(
     async (signal: AbortSignal) => {
       const active = await getActiveEventRevision(
@@ -341,18 +349,41 @@ useEffect(() => {
         signal,
       )
 
-      const history = await getEventRevisions(
+      let history = await getEventRevisions(
         accessToken,
         event.id,
         {
-          page,
-          limit: 20,
+          page: serverPage,
+          limit: localHistory ? 100 : 20,
         },
         signal,
       )
 
+      if (localHistory) {
+        const pages = Math.ceil(history.total / history.limit)
+        if (!Number.isSafeInteger(pages)) throw new Error('Invalid revision count.')
+        const revisions = new Map(history.items.map(item => [item.id, item]))
+        for (let index = 2; index <= pages; index++) {
+          signal.throwIfAborted()
+          const batch = await getEventRevisions(
+            accessToken, event.id, { page: index, limit: history.limit }, signal,
+          )
+          if (batch.eventId !== event.id || batch.total !== history.total || batch.page !== index) {
+            throw new Error('Revision history changed. Refresh revisions to try again.')
+          }
+          for (const item of batch.items) revisions.set(item.id, item)
+        }
+        if (revisions.size !== history.total) {
+          throw new Error('Revision history changed. Refresh revisions to try again.')
+        }
+        const items = [...revisions.values()].filter(item => item.state !== 'DRAFT')
+        history = { ...history, items, total: items.length }
+      } else if (staff && history.items.some(item => item.state === 'DRAFT')) {
+        throw new Error('Revision history is unavailable for this role.')
+      }
+
       const detailId =
-        selectedId ?? active.activeRevision?.id
+        staff ? null : detailSelection ?? active.activeRevision?.id
 
       const details = detailId
         ? await getEventRevision(
@@ -377,12 +408,14 @@ useEffect(() => {
       }
 
       return {
-        active,
+        active: staff && active.activeRevision?.state === 'DRAFT'
+          ? { ...active, activeRevision: null }
+          : active,
         history,
         details,
       }
     },
-    [accessToken, event.id, page, selectedId],
+    [accessToken, event.id, serverPage, detailSelection, staff, localHistory],
   )
 
   const {
@@ -394,8 +427,9 @@ useEffect(() => {
     JSON.stringify([
       accessToken,
       event.id,
-      page,
-      selectedId,
+      serverPage,
+      detailSelection,
+      event.managementRole,
     ]),
     load,
   )
@@ -547,6 +581,11 @@ useEffect(() => {
     1,
     Math.ceil((data?.history.total ?? 0) / 20),
   )
+  if (localHistory && data && page > maxPage) setPage(maxPage)
+  const historyItems = data?.history.items ?? []
+  const visibleHistory = localHistory
+    ? historyItems.slice((page - 1) * 20, page * 20)
+    : historyItems
 
   return (
     <Panel
@@ -608,6 +647,10 @@ useEffect(() => {
         </p>
       )}
 
+      {staff && data && !active && (
+        <p className="mt-3 text-sm text-ink-2">No active revision available.</p>
+      )}
+
       {active && (
         <div className="mt-4 rounded-xl border border-ink/10 p-4">
           <p className="font-semibold">
@@ -638,6 +681,21 @@ useEffect(() => {
             View active revision
           </Btn>
         </div>
+      )}
+
+      {staff && selectedId && (
+        <EventRevisionDecisionPanel
+          key={selectedId}
+          accessToken={accessToken}
+          eventId={event.id}
+          revisionId={selectedId}
+          staffDetail
+          onClose={() => setSelectedId(null)}
+          onChanged={() => {
+            setSelectedId(null)
+            onChanged()
+          }}
+        />
       )}
 
       {editor && (
@@ -717,14 +775,14 @@ useEffect(() => {
             Revision history
           </h3>
 
-          {data.history.items.length === 0 && (
+          {visibleHistory.length === 0 && (
             <p className="text-sm text-ink-2">
               No material revisions recorded.
             </p>
           )}
 
           <div className="space-y-2">
-            {data.history.items.map(item => (
+            {visibleHistory.map(item => (
               <div
                 key={item.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-ink/10 p-3"

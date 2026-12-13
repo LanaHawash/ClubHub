@@ -22,6 +22,10 @@ import {
   formatEventFee,
 } from '../utils/eventPresentation'
 
+import { ArrowUpRight, CheckCircle2 } from 'lucide-react'
+import { Btn } from './PaymentUI'
+
+
 import {
   eventEligibilityReasonLabel,
   eventRegistrationStateLabel,
@@ -241,76 +245,42 @@ const canViewPayment =
   }
 
   return (
-    <div className="mt-6 space-y-4 border-t border-ink/10 pt-6">
+    <div className="mt-6 space-y-3 border-t border-ink/10 pt-6">
       {registration && (
-        <div
-          role="status"
-          className={`rounded-2xl p-4 ${
-            registration.status === 'CONFIRMED'
-              ? 'bg-mint/40'
+        <div role="status">
+          <p className="flex flex-wrap items-center gap-2 font-semibold">
+            {registration.status === 'CONFIRMED' && (
+              <CheckCircle2 className="shrink-0 text-[#2c8a63]" />
+            )}
+            {registration.status === 'CONFIRMED' && registration.participationType === 'ATTENDEE'
+              ? "You're going. Seat confirmed."
               : registration.status === 'PENDING_PAYMENT'
-                ? 'bg-butter/40'
-                : 'bg-paper-2'
-          }`}
-        >
-          <p className="font-semibold">
-            {ownRegistrationLabel(registration)}
+                ? `Payment pending · ${formatEventFee(registration.amountDue)}`
+                : ownRegistrationLabel(registration)}
           </p>
-
-          {registration.participationType ===
-            'ORGANIZER' &&
-            registration.status ===
-              'CONFIRMED' && (
+          {registration.participationType === 'ORGANIZER' &&
+            registration.status === 'CONFIRMED' && (
               <p className="mt-1 text-sm text-ink-2">
-                You are participating as an organizer.
-                No payment is required.
+                You are participating as an organizer. No payment is required.
               </p>
             )}
-
-          {registration.status ===
-            'CONFIRMED' &&
-            registration.participationType ===
-              'ATTENDEE' && (
+          {registration.status === 'PENDING_PAYMENT' && (
+            <>
               <p className="mt-1 text-sm text-ink-2">
-                Your attendee registration is confirmed.
+                Your attendee seat is not yet guaranteed. Payment confirmation is required.
               </p>
-            )}
-
-          {registration.status ===
-            'PENDING_PAYMENT' && (
-              <>
+              {registration.paymentDeadlineAt && (
                 <p className="mt-1 text-sm text-ink-2">
-                  Amount due:{' '}
-                  <strong>
-                    {formatEventFee(
-                      registration.amountDue,
-                    )}
-                  </strong>
+                  Payment deadline: {formatDeadline(registration.paymentDeadlineAt)}
                 </p>
-
-                <p className="mt-1 text-sm text-ink-2">
-                  Your attendee seat is not yet guaranteed.
-                  Payment confirmation is required.
-                </p>
-
-                {registration.paymentDeadlineAt && (
-                  <p className="mt-1 text-sm text-ink-2">
-                    Payment deadline:{' '}
-                    {formatDeadline(
-                      registration.paymentDeadlineAt,
-                    )}
-                  </p>
-                )}
-              </>
-            )}
+              )}
+            </>
+          )}
         </div>
       )}
 
       {result && !registration && (
-        <div
-          role="status"
-          className="rounded-2xl bg-paper-2 p-4"
-        >
+        <div role="status" className="rounded-2xl bg-paper p-4">
           <p className="font-semibold">
             {result.status === 'CONFIRMED'
               ? 'Registration confirmed'
@@ -321,196 +291,143 @@ const canViewPayment =
 
           {result.status === 'PENDING_PAYMENT' && (
             <p className="mt-1 text-sm text-ink-2">
-              Your registration is pending payment.
-              A seat has not been guaranteed.
+              Your registration is pending payment. A seat has not been guaranteed.
             </p>
           )}
         </div>
       )}
 
       {isPast ? (
-        <p className="text-sm text-ink-2">
-          Registration is closed for this event.
-        </p>
+        <p className="text-sm text-ink-2">Registration is closed for this event.</p>
       ) : !event.registrationOpen ? (
-        <p className="text-sm text-ink-2">
-          No registration required.
-        </p>
+        <p className="text-sm text-ink-2">No registration required.</p>
       ) : (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="font-display text-3xl">
-                {price}
-              </p>
+            <div className="min-w-0">
+              {registration?.status !== 'PENDING_PAYMENT' && (
+                <p className="font-display text-3xl">{price}</p>
+              )}
 
               <p className="mt-1 text-sm text-ink-2">
                 {availabilityLoading
                   ? 'Checking availability…'
                   : availabilityError
                     ? 'Availability unavailable'
-                    : eventRegistrationStateLabel(
-                        registrationState,
-                      )}
+                    : eventRegistrationStateLabel(registrationState)}
               </p>
 
               {quoteLoading && (
-                <p
-                  role="status"
-                  className="mt-1 text-sm text-ink-2"
-                >
+                <p role="status" className="mt-1 text-sm text-ink-2">
                   Checking your eligibility…
                 </p>
               )}
 
               {!isSignedIn && (
                 <p className="mt-1 text-sm text-ink-2">
-                  Sign in to check your eligibility
-                  and personalized fee.
+                  Sign in to check your eligibility and personalized fee.
                 </p>
               )}
             </div>
 
-            {!activeRegistration &&
-              !result &&
-              !isSignedIn &&
-              registrationState === 'OPEN' && (
-                <button
-                  type="button"
-                  onClick={onSignIn}
-                  className="rounded-full bg-ink px-6 py-3 font-semibold text-paper hover:bg-plum-2"
-                >
-                  Sign in to register
-                </button>
-              )}
-
-            {!activeRegistration &&
-              !result &&
-              isSignedIn && (
-                <button
-                  type="button"
-                  disabled={!canRegister}
-                  onClick={() =>
-                    void handleRegistration()
-                  }
-                  className="rounded-full bg-ink px-6 py-3 font-semibold text-paper hover:bg-plum-2 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {submitting
-                    ? 'Registering…'
-                    : !accessToken
-                      ? 'Student account required'
-                      : quoteLoading ||
-                          availabilityLoading
-                        ? 'Checking registration…'
-                        : quoteError ||
-                            availabilityError
-                          ? 'Registration unavailable'
-                          : !quote?.eligible
-                            ? 'Not eligible'
-                            : registrationState !== 'OPEN'
-                              ? eventRegistrationStateLabel(
-                                  registrationState,
-                                )
-                              : !quote.canRegister
-                                ? 'Registration unavailable'
-                                : 'Reserve my seat'}
-                </button>
-              )}
-          </div>
-
-          {!activeRegistration &&
-            reasons.length > 0 && (
-              <div className="space-y-2 rounded-xl bg-rose-soft/50 p-3">
-                {reasons.map(reason => (
-                  <p
-                    key={reason}
-                    className="text-sm text-ink-2"
-                  >
-                    {reason}
-                  </p>
-                ))}
-              </div>
+            {!activeRegistration && !result && !isSignedIn && registrationState === 'OPEN' && (
+              <Btn type="button" onClick={onSignIn}>
+                Sign in to register
+              </Btn>
             )}
 
+            {!activeRegistration && !result && isSignedIn && (
+              <Btn
+                type="button"
+                size="lg"
+                disabled={!canRegister}
+                onClick={() => void handleRegistration()}
+              >
+                {submitting
+                  ? 'Registering…'
+                  : !accessToken
+                    ? 'Student account required'
+                    : quoteLoading || availabilityLoading
+                      ? 'Checking registration…'
+                      : quoteError || availabilityError
+                        ? 'Registration unavailable'
+                        : !quote?.eligible
+                          ? 'Not eligible'
+                          : registrationState !== 'OPEN'
+                            ? eventRegistrationStateLabel(registrationState)
+                            : !quote.canRegister
+                              ? 'Registration unavailable'
+                              : 'Reserve my seat'}
+
+                {canRegister && <ArrowUpRight size={18} />}
+              </Btn>
+            )}
+          </div>
+
+          {!activeRegistration && reasons.length > 0 && (
+            <div className="rounded-2xl bg-paper p-4">
+              {quote && !quote.eligible && <p className="font-semibold">Not open to you</p>}
+              {reasons.map(reason => (
+                <p key={reason} className="mt-1 text-sm text-ink-2">
+                  {reason}
+                </p>
+              ))}
+            </div>
+          )}
+
           {quoteError && (
-            <p
-              role="alert"
-              className="text-sm text-rose"
-            >
-              Unable to verify your eligibility.
-              Please refresh your registration status.
+            <p role="alert" className="text-sm text-rose">
+              Unable to verify your eligibility. Please refresh your registration status.
             </p>
           )}
 
           {availabilityError && (
-            <p
-              role="alert"
-              className="text-sm text-rose"
-            >
-              Unable to verify live seat availability.
-              Please try again.
+            <p role="alert" className="text-sm text-rose">
+              Unable to verify live seat availability. Please try again.
             </p>
           )}
 
           {submissionError && (
-            <div
-              role="alert"
-              className="rounded-xl bg-rose-soft p-3 text-sm"
-            >
+            <div role="alert" className="rounded-xl bg-rose-soft p-3 text-sm">
               {submissionError}
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={handleRefresh}
-            className="rounded-full border border-ink/20 px-4 py-2 text-sm font-semibold hover:border-ink disabled:opacity-50"
-          >
+          <Btn type="button" v="ghost" size="sm" disabled={submitting} onClick={handleRefresh}>
             Refresh registration status
-          </button>
-               </>
+          </Btn>
+        </>
       )}
 
-      {canViewPayment &&
-        accessToken &&
-        paymentRegistration && (
-          <div className="space-y-4">
-            <button
-              type="button"
-              disabled={submitting}
-              aria-expanded={paymentOpen}
-              onClick={() =>
-                setPaymentOpen(
-                  current => !current,
-                )
-              }
-              className="w-full rounded-full bg-ink px-6 py-3 font-semibold text-paper hover:bg-plum-2 disabled:opacity-50"
-            >
-              {paymentOpen
-                ? 'Hide payment details'
-                : paymentRegistration.status ===
-                    'PENDING_PAYMENT'
-                  ? 'Continue payment'
-                  : 'View payment history'}
-            </button>
+      {canViewPayment && accessToken && paymentRegistration && (
+        <div className="space-y-4">
+          <Btn
+            type="button"
+            size="sm"
+            v={paymentRegistration.status === 'PENDING_PAYMENT' ? 'butter' : 'ghost'}
+            disabled={submitting}
+            aria-expanded={paymentOpen}
+            onClick={() => setPaymentOpen(current => !current)}
+          >
+            {paymentOpen
+              ? 'Hide payment details'
+              : paymentRegistration.status === 'PENDING_PAYMENT'
+                ? 'Continue payment'
+                : 'View payment history'}
+          </Btn>
 
-            {paymentOpen && (
-              <EventPaymentPanel
-                accessToken={accessToken}
-                registrationId={
-                  paymentRegistration.id
-                }
-                generation={
-                  paymentRegistration.generation
-                }
-                eventTitle={event.title}
-                clubName={event.club.name}
-                onRegistrationChanged={onRefresh}
-              />
-            )}
-          </div>
-        )}
+          {paymentOpen && (
+            <EventPaymentPanel
+              accessToken={accessToken}
+              registrationId={paymentRegistration.id}
+              generation={paymentRegistration.generation}
+              eventTitle={event.title}
+              clubName={event.club.name}
+              onRegistrationChanged={onRefresh}
+            />
+          )}
+        </div>
+      )}
     </div>
   )
 }

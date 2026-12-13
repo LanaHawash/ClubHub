@@ -22,9 +22,16 @@ import type {
 import StudentEventRegistrationDetails
   from './StudentEventRegistrationDetails'
 
-import {
-  Btn,
-} from './PaymentUI'
+import { Btn, Chip, Eyebrow } from './FigmaUI'
+import { EVENT_TIME_ZONE } from '../utils/eventDates'
+import { cx } from '../utils/uiStyles'
+
+const dayFormat = new Intl.DateTimeFormat('en-GB', {
+  timeZone: EVENT_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short',
+})
+const timeFormat = new Intl.DateTimeFormat('en-GB', {
+  timeZone: EVENT_TIME_ZONE, hour: '2-digit', minute: '2-digit',
+})
 
 type Props = {
   accessToken: string
@@ -90,7 +97,7 @@ export default function StudentEventRegistrations({
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
 
         <h2 className="font-display text-4xl">
-          My events
+          {filter === 'UPCOMING' ? 'My upcoming events' : 'My events'}
         </h2>
 
         <Btn
@@ -190,121 +197,65 @@ export default function StudentEventRegistrations({
           </div>
         )}
 
-      <div className="space-y-4">
-
+      <ol className="relative ml-3 space-y-8 border-l-2 border-ink/15 pl-8">
         {events.map(registration => {
-          const event = registration.event
-
-          const expanded =
-            selectedId === registration.id
+          const { event, status, id } = registration
+          const expanded = selectedId === id
+          const toggle = () => setSelectedId(expanded ? null : id)
+          const confirmed = status === 'CONFIRMED'
+          const pending = status === 'PENDING_PAYMENT'
+          const start = new Date(event.startsAt ?? '')
 
           return (
-            <article
-              key={registration.id}
-              className="space-y-4 rounded-3xl border border-ink/10 bg-card p-5 shadow-sm"
-            >
-
-              <div className="flex items-start gap-4">
-
-                {event.imageUrl ? (
-                  <img
-                    src={event.imageUrl}
-                    alt=""
-                    loading="lazy"
-                    className="size-20 rounded-xl object-cover"
-                  />
-                ) : (
-                  <div className="grid size-20 shrink-0 place-items-center rounded-xl bg-lilac">
-
-                    <CalendarDays size={27} />
-
-                  </div>
-                )}
-
-                <div className="min-w-0 flex-1">
-
-                  <span
-                    className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${studentEventStatusTone(registration)}`}
-                  >
-                    {studentEventStatusLabel(
-                      registration,
-                    )}
-                  </span>
-
-                  <h3 className="mt-2 font-display text-2xl">
-                    {event.title}
-                  </h3>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onClub(event.club.id)
-                    }
-                    className="text-sm text-ink-2 hover:underline"
-                  >
-                    {event.club.name}
-                  </button>
-
-                  <p className="mt-1 text-sm text-ink-2">
-                    {formatStudentEventDate(
-                      event.startsAt,
-                    )}
-                  </p>
-
-                </div>
-
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-
-                <span className="rounded-full bg-paper-2 px-3 py-1 text-xs font-semibold">
-                  {registration.participationType ===
-                    'ORGANIZER'
-                    ? 'Organizer'
-                    : 'Attendee'}
+            <li key={id} className="relative">
+              <span className={cx(
+                'absolute -left-[2.6rem] top-1 size-4 rounded-full border-4 border-paper',
+                confirmed ? 'bg-rose' : pending ? 'bg-butter' : 'bg-ink/30',
+              )} />
+              <Eyebrow>
+                {Number.isFinite(start.getTime())
+                  ? `${dayFormat.format(start)} · ${timeFormat.format(start)}`
+                  : formatStudentEventDate(event.startsAt)}
+              </Eyebrow>
+              <button
+                type="button"
+                className="group mt-1 block w-full text-left"
+                aria-expanded={expanded}
+                onClick={toggle}
+              >
+                <span className="block break-words font-display text-3xl leading-tight group-hover:underline group-hover:decoration-rose group-hover:underline-offset-4">
+                  {event.title}
                 </span>
-
-                <Btn
-                  type="button"
-                  size="sm"
-                  v="ghost"
-                  aria-expanded={expanded}
-                  onClick={() =>
-                    setSelectedId(
-                      expanded
-                        ? null
-                        : registration.id,
-                    )
-                  }
-                >
-                  {expanded
-                    ? 'Hide details'
-                    : registration.status ===
-                        'PENDING_PAYMENT'
-                      ? 'Manage payment'
-                      : 'View registration'}
-                </Btn>
-
+              </button>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2">
+                <button type="button" className="hover:underline" onClick={() => onClub(event.club.id)}>
+                  {event.club.name}
+                </button>
+                <Chip className={confirmed ? 'bg-mint text-[#16342a]' : studentEventStatusTone(registration)}>
+                  {confirmed ? 'Confirmed' : pending ? 'Payment pending' : studentEventStatusLabel(registration)}
+                </Chip>
+                <Chip className="bg-paper-2 text-ink">
+                  {registration.participationType === 'ORGANIZER' ? 'Organizer' : 'Attendee'}
+                </Chip>
+                <button type="button" className="font-semibold hover:underline" aria-expanded={expanded} onClick={toggle}>
+                  {expanded ? 'Hide details' : pending ? 'Manage payment' : 'View registration'}
+                </button>
               </div>
 
               {expanded && (
-                <StudentEventRegistrationDetails
-                  key={JSON.stringify([
-                    accessToken,
-                    registration.id,
-                    registration.generation,
-                  ])}
-                  accessToken={accessToken}
-                  registrationId={registration.id}
-                  onChanged={onRefresh}
-                />
+                <div className="mt-4">
+                  <StudentEventRegistrationDetails
+                    key={JSON.stringify([accessToken, id, registration.generation])}
+                    accessToken={accessToken}
+                    registrationId={id}
+                    onChanged={onRefresh}
+                  />
+                </div>
               )}
-
-            </article>
+            </li>
           )
         })}
-
-      </div>
+      </ol>
 
     </section>
   )

@@ -5,9 +5,14 @@ import {
 
 import {
   Bell,
+  CalendarCheck,
   CheckCheck,
+  Trash2,
+  Wallet,
 } from 'lucide-react'
 
+import { Btn, Chip } from './FigmaUI'
+import { cx } from '../utils/uiStyles'
 import EventNotificationDestination
   from './EventNotificationDestination'
 
@@ -60,6 +65,58 @@ const filters: {
   { value: 'READ', label: 'Read' },
 ]
 
+// Read receipts don't establish whether a request was resolved.
+const staffOutcomes = new Set([
+  'CANCELLATION_RECOMMENDATION_DECLINED',
+  'CANCELLATION_REQUEST_APPROVED',
+  'CANCELLATION_REQUEST_DECLINED',
+  'EVENT_CANCELLED',
+  'MATERIAL_REVISION_REJECTED',
+  'MATERIAL_REVISION_WITHDRAWN',
+  'MATERIAL_REVISION_APPLIED',
+])
+
+function NoticeRow({ notice, busy, updating, onRead, onOpen }: {
+  notice: EventNotification
+  busy: boolean
+  updating: boolean
+  onRead: () => void
+  onOpen?: () => void
+}) {
+  const Icon = /PAYMENT|REFUND/.test(notice.kind) ? Wallet : CalendarCheck
+  return (
+    <li className={cx('group relative flex gap-3 rounded-2xl p-4 transition',
+      notice.isRead ? 'bg-paper/60' : 'bg-paper ring-1 ring-rose/40')}>
+      <div className="flex min-w-0 flex-1 gap-3 text-left">
+        <button type="button" onClick={onRead} disabled={busy || notice.isRead}
+          aria-label={notice.isRead ? 'Read' : `Mark "${notice.title}" as read`}
+          title={notice.isRead ? 'Read' : updating ? 'Updating…' : 'Mark as read'}
+          className={cx('mt-0.5 grid size-9 shrink-0 place-items-center rounded-full',
+          notice.isRead ? 'bg-paper-2' : 'bg-rose text-ink')}>
+          <Icon size={16} />
+        </button>
+        <button type="button" className="min-w-0 flex-1 break-words text-left"
+          disabled={!onOpen || busy} onClick={onOpen}
+          title={onOpen ? 'Open details' : undefined}>
+          <span className={cx('block text-sm leading-snug', notice.isRead ? 'font-medium' : 'font-bold')}>
+            {notice.title}
+          </span>
+          <span className="mt-0.5 block text-sm text-ink-2">{notice.body}</span>
+          <time dateTime={notice.createdAt} className="mt-1 block font-mono text-[10px] uppercase tracking-wider text-ink-2/70">
+            {formatEventDeadline(notice.createdAt)}
+          </time>
+        </button>
+      </div>
+      <button type="button" disabled aria-label="Delete notification unavailable"
+        title="Deleting notifications is unavailable"
+        className="h-fit cursor-not-allowed rounded-full p-1.5 text-ink-2 opacity-60">
+        <Trash2 size={14} />
+      </button>
+    </li>
+  )
+}
+
+
 export default function DashboardNotifications({
   accessToken,
   notifications,
@@ -106,7 +163,8 @@ export default function DashboardNotifications({
         notificationId,
       )
 
-      refreshAfterAction()
+      if (context.mode === 'student' && state === 'ALL') refresh()
+      else refreshAfterAction()
     } catch (cause) {
       setActionError(
         cause instanceof Error
@@ -140,24 +198,82 @@ if (selectedNotification) {
   )
 }
 
+  const staff = context.mode === 'staff'
+  const items = data?.items ?? []
+  const current = staff ? items.filter(item => !staffOutcomes.has(item.kind)) : items
+  const earlier = staff ? items.filter(item => staffOutcomes.has(item.kind)) : []
+
+  function renderNotice(notification: EventNotification) {
+    const target = parseEventNotificationTarget(notification.targetReference)
+    const canOpen = isNotificationUuid(notification.eventId) && target !== null
+    const open = () => {
+      if (onOpenDetails) onOpenDetails(notification)
+      else setSelectedNotification(notification)
+    }
+    const busy = busyId !== null
+    const updating = busyId === notification.id
+    const read = () => void markRead(notification.id)
+
+    if (!staff) {
+      return (
+        <NoticeRow key={notification.id} notice={notification}
+          busy={busy} updating={updating} onRead={read} onOpen={canOpen ? open : undefined} />
+      )
+    }
+
+    const outcome = staffOutcomes.has(notification.kind)
+    const review = notification.kind === 'MATERIAL_REVISION_APPROVAL_REQUESTED' &&
+      target?.kind === 'event-revision'
+    return (
+      <li key={notification.id} className={cx(
+        'flex flex-wrap items-center gap-4 rounded-3xl border p-5',
+        notification.isRead ? 'border-ink/10 bg-paper' : 'border-rose bg-card',
+      )}>
+        <span className={cx('grid size-11 shrink-0 place-items-center rounded-full',
+          outcome ? 'bg-ink/10' : 'bg-butter')}>
+          <Bell size={18} />
+        </span>
+        <div className="min-w-0 flex-1 break-words">
+          <p className="font-semibold">{notification.title}</p>
+          <p className="whitespace-pre-wrap text-sm text-ink-2">{notification.body}</p>
+          <p className="mt-1 text-xs text-ink-2">{formatEventDeadline(notification.createdAt)}</p>
+        </div>
+        {!notification.isRead && <Chip className="bg-rose text-ink">New</Chip>}
+        {outcome && <Chip className="bg-ink/10">Done</Chip>}
+        <div className="flex flex-wrap items-center gap-2">
+          {canOpen && (
+            <Btn size="sm" disabled={busy} onClick={open}>{review ? 'Review' : 'Open details'}</Btn>
+          )}
+          {!notification.isRead && (
+            <Btn v="ghost" size="sm" disabled={busy} onClick={read}>
+              <CheckCheck size={16} /> {updating ? 'Updating…' : 'Mark as read'}
+            </Btn>
+          )}
+        </div>
+      </li>
+    )
+  }
+
   return (
-    <section className="min-w-0 rounded-3xl border border-ink/10 bg-card p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 font-display text-3xl">
-          <Bell
-            size={20}
-            className="text-rose"
-          />
+    <section className={staff ? 'min-w-0' : 'min-w-0 rounded-3xl border border-ink/10 bg-card p-5'}>
+      {!staff && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 font-display text-3xl">
+            <Bell
+              size={20}
+              className="text-rose"
+            />
 
-          Notifications
-        </h2>
+            Notifications
+          </h2>
 
-        {unreadCount !== null && (
-          <span className="rounded-full bg-rose-soft px-3 py-1 text-xs font-semibold">
-            {unreadCount} unread
-          </span>
-        )}
-      </div>
+          {unreadCount !== null && (
+            <span className="rounded-full bg-rose-soft px-3 py-1 text-xs font-semibold">
+              {unreadCount} unread
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="mb-4 flex flex-wrap gap-2">
         {filters.map(filter => (
@@ -177,6 +293,7 @@ if (selectedNotification) {
             }`}
           >
             {filter.label}
+            {staff && filter.value === 'UNREAD' && unreadCount !== null && ` (${unreadCount})`}
           </button>
         ))}
 
@@ -233,7 +350,7 @@ if (selectedNotification) {
           </div>
         )}
 
-      {!error && data && (
+      {!error && data && context.mode === 'club-admin' && (
         <ul className="space-y-3">
           {data.items.map(notification => (
             <li
@@ -303,6 +420,20 @@ if (selectedNotification) {
             </li>
           ))}
         </ul>
+      )}
+
+      {!error && data && context.mode !== 'club-admin' && (
+        <>
+          <ul className={staff ? 'space-y-3' : 'max-h-[min(45dvh,24rem)] space-y-2 overflow-y-auto overscroll-contain p-0.5'}>
+            {current.map(renderNotice)}
+          </ul>
+          {earlier.length > 0 && (
+            <>
+              <h2 className="mb-3 mt-10 font-display text-2xl">Earlier</h2>
+              <ul className="space-y-3">{earlier.map(renderNotice)}</ul>
+            </>
+          )}
+        </>
       )}
 
       <div className="mt-5 flex flex-wrap items-center justify-between gap-2">

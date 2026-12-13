@@ -1,4 +1,8 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+import { CheckCircle2 } from 'lucide-react'
+import { getMyEventRegistrations } from '../api/events'
+import { useEventAdminResource } from '../hooks/useEventAdminResource'
+import { Chip } from './FigmaUI'
 import {
   eventCategoryTone,
   eventFeeLabel,
@@ -90,6 +94,25 @@ export default function EventFeed({
   filterable = true,
 }: EventFeedProps) {
   const [type, setType] = useState<EventType | 'All'>('All')
+  const loadRegistrations = useCallback(
+    (signal: AbortSignal) => accessToken
+      ? getMyEventRegistrations(accessToken, { period: 'all' }, signal)
+      : Promise.resolve([]),
+    [accessToken],
+  )
+  const registrations = useEventAdminResource(
+    JSON.stringify([accessToken, refreshVersion, 'feed-registrations']),
+    loadRegistrations,
+    { enabled: !!accessToken && !isPast && events.length > 0, pollIntervalMs: 30_000 },
+  )
+  const statuses = new Map(
+    registrations.error || registrations.loading ? [] :
+      registrations.data?.filter(r =>
+        r.event.status !== 'CANCELLED' &&
+        (r.status === 'CONFIRMED' || r.status === 'PENDING_PAYMENT'),
+      ).map(r => [r.eventId, r.status] as const),
+  )
+
   const availableTypes = types.filter((item) => item === 'All' || events.some((event) => event.type === item))
 
   const filteredEvents = events
@@ -163,6 +186,10 @@ export default function EventFeed({
   event.capacity != null &&
   event.capacity > 0
 
+          const status = !isPast && event.publicEvent ? statuses.get(event.id) : undefined
+          const availability = !isPast && event.registrationOpen
+            ? event.publicEvent?.registrationState
+            : undefined
 const hasPrice =
   event.publicEvent !== undefined ||
   event.isFree != null ||
@@ -234,7 +261,16 @@ const percentage =
 
               <div className="min-w-0">
                 <div className="mb-2 flex flex-wrap items-center gap-2">
-                  <span className={`rounded-full px-3 py-1 text-xs font-semibold ${eventCategoryTone(event.type)}`}>{event.type}</span>
+                  <Chip className={eventCategoryTone(event.type)}>{event.type}</Chip>
+                  {status === 'CONFIRMED' && (
+                    <Chip className="bg-mint text-[#16342a]"><CheckCircle2 size={12} /> Going</Chip>
+                  )}
+                  {status === 'PENDING_PAYMENT' && <Chip className="bg-butter">Payment pending</Chip>}
+                  {!status && availability === 'FULL' && <Chip className="bg-ink/10">Full</Chip>}
+                  {availability === 'OPEN' && hasCapacity && event.seatsLeft != null &&
+                    event.seatsLeft > 0 && event.seatsLeft <= 10 && (
+                      <Chip className="bg-rose-soft text-[#8a1f47]">{event.seatsLeft} seats left</Chip>
+                    )}
                 </div>
                 <h3 className="font-display text-3xl leading-tight group-hover:underline group-hover:decoration-rose group-hover:underline-offset-4">
                   {event.title}

@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEventAdminResource } from '../hooks/useEventAdminResource'
 import { Plus, Trash2, Users, X } from 'lucide-react'
 
 import {
+  getEventClubs,
   inviteEventClub,
   removeEventClub,
   EventApiError,
@@ -88,7 +90,22 @@ export default function EventCollaborations({
 
   const lock = useRef(false)
 
+  const loadProjection = useCallback(
+    (signal: AbortSignal) => getEventClubs(accessToken, event.id, signal),
+    [accessToken, event.id],
+  )
+  const projection = useEventAdminResource(
+    JSON.stringify([accessToken, event.id, event.revision, event.updatedAt]),
+    loadProjection,
+    { pollIntervalMs: false },
+  )
+  const clubsView = projection.data
+  const current = clubsView?.revision === event.revision &&
+    clubsView.organizer.id === event.clubId
+  const collaborators = current ? clubsView.collaborators : []
+
   const canManage =
+    current &&
     event.managementRole === 'ORGANIZER' &&
     event.permissions.canEdit
 
@@ -191,7 +208,7 @@ useEffect(() => {
   const availableClubs = clubs
     .filter(club =>
       club.id !== event.clubId &&
-      !event.collaborators.some(
+      !collaborators.some(
         item => item.clubId === club.id,
       ),
     )
@@ -226,6 +243,7 @@ useEffect(() => {
             )
 
       onChanged(updated)
+      projection.refresh()
       setSelectedClubId('')
       onClose()
     } catch (cause) {
@@ -263,11 +281,22 @@ useEffect(() => {
     }
   }
 
-  if (
-    event.collaborators.length === 0 &&
-    !(inviting && canManage)
-  ) {
-    return null
+  if (!current) {
+    return (
+      <Panel className="mt-6" title="Collaborating clubs">
+        {projection.loading ? (
+          <p role="status" className="text-sm">Loading clubs…</p>
+        ) : (
+          <div role="alert" className="text-sm">
+            {projection.error || 'The event has changed. Refresh before continuing.'}
+            <Btn size="sm" v="ghost" className="ml-2"
+              onClick={projection.error ? projection.refresh : onRefresh}>
+              Refresh
+            </Btn>
+          </div>
+        )}
+      </Panel>
+    )
   }
 
   return (
@@ -275,9 +304,12 @@ useEffect(() => {
       className="mt-6"
       title="Collaborating clubs"
     >
-      {event.collaborators.length > 0 && (
+      <p className="mb-3 text-sm text-ink-2">
+        Organized by {clubsView.organizer.name}
+      </p>
+      {collaborators.length > 0 && (
         <div className="divide-y divide-ink/10">
-          {event.collaborators.map(item => (
+          {collaborators.map(item => (
             <div
               key={item.id}
               className="flex flex-wrap items-center justify-between gap-3 py-3"

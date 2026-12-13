@@ -9,17 +9,19 @@
   --color-paper: #f6f1e9;
   --color-paper-2: #ece5d9;
   --color-card: #fffdf9;
-  --color-ink: #121a2e;
-  --color-ink-2: #4f5871;
-  --color-plum: #1b2a4a;
-  --color-plum-2: #263a63;
-  --color-rose: #8a1c3b;
-  --color-rose-soft: #f2dde2;
-  --color-rose-light: #b04a66;
-  --color-lilac: #c9d4ea;
+  --color-ink: #1a1028;
+  --color-ink-2: #5d5470;
+  --color-plum: #241539;
+  --color-plum-2: #35204f;
+  --color-rose: #ef6c9c;
+  --color-rose-soft: #f9d3e1;
+  --color-lilac: #cdbcff;
   --color-butter: #f5d968;
   --color-mint: #a8e6cf;
-  --color-line: #121a2e20;
+  --color-line: #1a102820;
+  --color-trace: #2a3190;
+
+  --color-rose-light: #f482ad;
 }
 
 html {
@@ -178,7 +180,7 @@ html {
 
 .payment-history-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #5b6a8c #e3e8f2;
+  scrollbar-color: var(--color-plum-2) var(--color-paper-2);
 }
 
 .payment-history-scroll::-webkit-scrollbar {
@@ -197,13 +199,13 @@ html {
 }
 
 .payment-history-scroll::-webkit-scrollbar-thumb:hover {
-  background: #34446b;
+  background: var(--color-plum);
 }
 /* Registration periods — ClubHub themed scrollbar */
 
 .registration-period-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #c9d4ea transparent;
+  scrollbar-color: #cdbcff transparent;
   scrollbar-gutter: stable;
 }
 
@@ -217,16 +219,16 @@ html {
 }
 
 .registration-period-scroll::-webkit-scrollbar-thumb {
-  background: #c9d4ea;
+  background: #cdbcff;
   border-radius: 999px;
 }
 
 .registration-period-scroll::-webkit-scrollbar-thumb:hover {
-  background: #8a1c3b;
+  background: #ef6c9c;
 }
 
 .registration-period-scroll:focus-visible {
-  outline: 2px solid #c9d4ea;
+  outline: 2px solid #cdbcff;
   outline-offset: 4px;
   border-radius: 12px;
 }
@@ -286,7 +288,7 @@ html {
   box-sizing: border-box;
   border-radius: 10px;
   background: var(--color-card);
-  border: 1px solid rgb(18 26 46 / 0.15);
+  border: 1px solid rgb(26 16 40 / 0.15);
   padding-top: 8px;
   text-align: center;
   font-family: var(--font-display);
@@ -312,7 +314,7 @@ html {
   box-sizing: border-box;
   border-radius: 16px;
   background: var(--color-card);
-  border: 1px solid rgb(18 26 46 / 0.14);
+  border: 1px solid rgb(26 16 40 / 0.14);
   transform-origin: 50% 100%;
   transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1);
   padding: 16px 20px;
@@ -331,7 +333,7 @@ html {
 .club-tile:hover,
 .club-tile:focus-visible {
   transform: translateY(-5px);
-  box-shadow: 0 18px 34px -18px rgb(27 42 74 / 0.55);
+  box-shadow: 0 18px 34px -18px rgb(36 21 57 / 0.55);
   outline: none;
 }
 .club-tile:focus-visible {

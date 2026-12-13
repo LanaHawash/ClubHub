@@ -28,6 +28,7 @@ import { useRequestState } from '../hooks/useRequestState'
 type Props = {
   accessToken: string
   event: ManagementEvent
+  historyOnly?: boolean
 }
 
 const approvalStyles = {
@@ -91,6 +92,7 @@ function ApprovalChip({
 export default function EventApprovalTracking({
   accessToken,
   event,
+  historyOnly = false,
 }: Props) {
   const [showHistory, setShowHistory] =
     useState(false)
@@ -100,12 +102,14 @@ export default function EventApprovalTracking({
 
   const canViewHistory =
     event.managementRole === 'ORGANIZER' ||
+    event.managementRole === 'COLLABORATOR' ||
     event.managementRole === 'SUPERVISOR' ||
     event.managementRole === 'DEANSHIP'
 
     const requestKey = JSON.stringify([
   accessToken,
   event.id,
+  event.managementRole,
   event.revision,
   event.approvalRound,
   event.updatedAt,
@@ -166,7 +170,7 @@ const {
 ])
 
   const waiting =
-    event.status === 'PENDING_APPROVAL'
+    !historyOnly && event.status === 'PENDING_APPROVAL'
 
   const rejected =
     event.status === 'REJECTED'
@@ -290,7 +294,9 @@ const {
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-semibold">
-                    {reviewerName(approval)}
+                    {event.managementRole === 'COLLABORATOR'
+                      ? approval.reviewerType === 'DEANSHIP' ? 'Deanship' : 'Supervisor'
+                      : reviewerName(approval)}
                   </span>
 
                   <ApprovalChip approval={approval} />
@@ -313,7 +319,7 @@ const {
                   </p>
                 )}
 
-                {approval.note && (
+                {event.managementRole !== 'COLLABORATOR' && approval.note && (
                   <p className="mt-2 text-sm">
                     {approval.note}
                   </p>

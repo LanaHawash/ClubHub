@@ -1,97 +1,17 @@
 ﻿import { cx } from '../utils/uiStyles'
 import { EVENT_STATUS } from '../utils/eventStatus'
-import type {
-  ButtonHTMLAttributes,
-  ReactNode,
-} from 'react'
+import type { ReactNode } from 'react'
 
 import type {
   EventStatus,
 } from '../api/events.types'
 
+import { Chip, Eyebrow } from '../components/FigmaUI'
+
+export { Chip, Eyebrow }
+export { Btn } from '../components/FigmaUI'
 
 
-
-
-type BtnProps =
-  ButtonHTMLAttributes<HTMLButtonElement> & {
-    v?: 'ink' | 'primary' | 'rose' | 'ghost' | 'light' | 'butter'
-    size?: 'sm' | 'md' | 'lg'
-  }
-
-export function Btn({
-  v = 'ink',
-  size = 'md',
-  className,
-  type = 'button',
-  ...p
-}: BtnProps) {
-  const vs = {
-    ink: 'bg-ink text-paper hover:bg-plum-2',
-    primary: 'bg-ink text-paper hover:bg-plum-2',
-    rose: 'bg-rose text-white hover:bg-[#a33a55]',
-    butter: 'bg-butter text-ink hover:bg-[#f8e283]',
-    ghost: 'border border-ink/25 text-ink hover:bg-ink hover:text-paper',
-    light: 'border border-white/30 text-white hover:bg-white hover:text-ink',
-  }[v]
-
-  const ss = {
-    sm: 'px-3.5 py-1.5 text-sm',
-    md: 'px-5 py-2.5 text-sm',
-    lg: 'px-7 py-3.5 text-base',
-  }[size]
-
-  return (
-    <button
-      type={type}
-      {...p}
-      className={cx(
-        'inline-flex items-center justify-center gap-2 rounded-full font-semibold transition-colors duration-200 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose',
-        vs,
-        ss,
-        className,
-      )}
-    />
-  )
-}
-
-export function Chip({
-  children,
-  className,
-}: {
-  children: ReactNode
-  className?: string
-}) {
-  return (
-    <span
-      className={cx(
-        'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold',
-        className,
-      )}
-    >
-      {children}
-    </span>
-  )
-}
-
-export function Eyebrow({
-  children,
-  className,
-}: {
-  children: ReactNode
-  className?: string
-}) {
-  return (
-    <p
-      className={cx(
-        'font-mono text-[11px] uppercase tracking-[0.18em] opacity-70',
-        className,
-      )}
-    >
-      {children}
-    </p>
-  )
-}
 
 export function StatusChip({
   status,
@@ -107,42 +27,17 @@ export function StatusChip({
   )
 }
 
-export function PageHead({
-  eyebrow,
-  title,
-  sub,
-  action,
-}: {
-  eyebrow: string
-  title: ReactNode
-  sub?: string
-  action?: ReactNode
-}) {
+export function PageHead({ eyebrow, title, action, sub }: { eyebrow: string; title: ReactNode; sub?: string; action?: ReactNode }) {
   return (
-    <div className="mb-8 flex items-end justify-between gap-4">
-  <div className="min-w-0 flex-1">
-        <Eyebrow className="mb-2 text-rose opacity-100">
-          {eyebrow}
-        </Eyebrow>
-
-        <h1 className="font-display text-5xl leading-none sm:text-6xl">
-          {title}
-        </h1>
-
-        {sub && (
-          <p className="mt-3 max-w-xl text-ink-2">
-            {sub}
-          </p>
-        )}
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <Eyebrow className="mb-2 text-rose opacity-100">{eyebrow}</Eyebrow>
+        <h1 className="font-display text-5xl leading-none sm:text-6xl">{title}</h1>
+        {sub && <p className="mt-3 max-w-xl text-ink-2">{sub}</p>}
       </div>
-
-      {action && (
-  <div className="shrink-0">
-    {action}
-  </div>
-)}
+      {action}
     </div>
-  )
+  );
 }
 
 export function Panel({
@@ -267,41 +162,15 @@ export function Bar({
   )
 }
 
-export function Field({
-  label,
-  hint,
-  err,
-  children,
-}: {
-  label: string
-  hint?: string
-  err?: string
-  children: ReactNode
-}) {
+export function Field({ label, hint, err, children }: { label: string; hint?: string; err?: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-sm font-semibold">
-        {label}
-      </span>
-
+      <span className="mb-1.5 block text-sm font-semibold">{label}</span>
       {children}
-
-      {hint && !err && (
-        <span className="mt-1.5 block text-xs text-ink-2">
-          {hint}
-        </span>
-      )}
-
-      {err && (
-        <span
-          role="alert"
-          className="mt-1.5 block text-sm font-medium text-[#6e1630]"
-        >
-          {err}
-        </span>
-      )}
+      {hint && !err && <span className="mt-1.5 block text-xs text-ink-2">{hint}</span>}
+      {err && <span role="alert" className="mt-1.5 block text-sm font-medium text-[#8a1f47]">{err}</span>}
     </label>
-  )
+  );
 }
 
 export function Empty({

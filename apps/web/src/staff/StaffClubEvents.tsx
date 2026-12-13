@@ -24,6 +24,8 @@ import {
   StatusChip,
 } from './EventAdminUI'
 
+import EventApprovalTracking from './EventApprovalTracking'
+import EventMaterialRevisionPanel from './EventMaterialRevisionPanel'
 import EventCancellationPanel from './EventCancellationPanel'
 import EventRosterPanel from './EventRosterPanel'
 
@@ -193,6 +195,15 @@ export function StaffEventDetail({
               </div>
             </dl>
           </Panel>
+
+          <EventApprovalTracking accessToken={accessToken} event={event} />
+
+          <EventMaterialRevisionPanel
+            key={event.id}
+            accessToken={accessToken}
+            event={event}
+            onChanged={onChanged}
+          />
 
          <EventCancellationPanel
   key={`cancellation:${event.id}`}

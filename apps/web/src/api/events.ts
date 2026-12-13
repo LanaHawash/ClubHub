@@ -159,6 +159,21 @@ async function readEventApiError(
   )
 }
 
+export function getEventClubs(
+  accessToken: string,
+  eventId: string,
+  signal?: AbortSignal,
+) {
+  return eventRequest<{
+    organizer: ManagementEvent['club']
+    collaborators: ManagementEvent['collaborators']
+    revision: ManagementEvent['revision']
+  }>(
+    `/events/${id(eventId)}/clubs`,
+    { accessToken, signal },
+  )
+}
+
 type RequestOptions = {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   accessToken?: string

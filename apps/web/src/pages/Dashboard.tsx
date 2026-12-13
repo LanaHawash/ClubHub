@@ -6,7 +6,7 @@ import type { SignedInAccount } from './SignIn'
 
 import PinnedStats from '../components/PinnedStats'
 
-import { Btn } from '../components/PaymentUI'
+import { Btn, Chip, Eyebrow } from '../components/FigmaUI'
 
 import MembershipCard from './MembershipCard'
 
@@ -188,47 +188,44 @@ export default function Dashboard({
 
       {/* Student greeting */}
 
-      <header className="flex flex-wrap items-center gap-6">
+    <header className="flex flex-wrap items-center gap-6">
+  {student?.profilePhotoUrl ? (
+    <img
+      src={student.profilePhotoUrl}
+      alt=""
+      className="size-20 rounded-full border-4 border-card object-cover shadow-md"
+    />
+  ) : (
+    <span className="grid size-20 place-items-center rounded-full border-4 border-card bg-lilac shadow-md">
+      <UserRound size={30} />
+    </span>
+  )}
 
-        {student?.profilePhotoUrl ? (
-          <img
-            src={student.profilePhotoUrl}
-            alt=""
-            className="size-20 rounded-full border-4 border-card object-cover shadow-md"
-          />
-        ) : (
-          <span className="grid size-20 place-items-center rounded-full border-4 border-card bg-lilac shadow-md">
-            <UserRound size={30} />
-          </span>
-        )}
+  <div className="flex-1">
+    <Eyebrow>
+      {new Date().toLocaleDateString("en-GB", {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        timeZone: "Asia/Hebron",
+      })}
+    </Eyebrow>
 
-        <div className="min-w-0 flex-1">
+    <h1 className="font-display text-5xl leading-none sm:text-7xl">
+      Hi, {
+        (
+          student?.fullName ??
+          account.universityStudent?.fullName ??
+          "Student"
+        ).split(" ")[0]
+      }.
+    </h1>
+  </div>
 
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-rose">
-            Student dashboard
-          </p>
-
-          <h1 className="mt-2 font-display text-5xl leading-none sm:text-7xl">
-            Hi, {
-              (
-                student?.fullName ??
-                account.universityStudent?.fullName ??
-                'Student'
-              ).split(' ')[0]
-            }.
-          </h1>
-
-        </div>
-
-        <button
-          type="button"
-          onClick={onProfile}
-          className="rounded-full border border-ink/20 px-5 py-2.5 text-sm font-semibold text-ink transition hover:bg-paper-2"
-        >
-          View profile
-        </button>
-
-      </header>
+  <Btn v="ghost" onClick={onProfile}>
+    View profile
+  </Btn>
+</header>
 
       <PinnedStats stats={stats} />
 
@@ -241,135 +238,101 @@ export default function Dashboard({
 
       {/* Original Figma two-column dashboard layout */}
 
-      <div className="mt-6 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
-        {/* Left column */}
+<div className="mt-6 grid gap-10 lg:grid-cols-[1fr_400px]">        {/* Left column */}
 
         <div className="min-w-0 space-y-14">
 
-          <section>
+         <section>
+  <h2 className="mb-5 font-display text-4xl">
+    My memberships
+  </h2>
 
-            <h2 className="mb-5 font-display text-4xl">
-              My memberships
-            </h2>
+  {loading && (
+    <p
+      role="status"
+      className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2"
+    >
+      Loading memberships...
+    </p>
+  )}
 
-            {loading && (
-              <p
-                role="status"
-                className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2"
+  {error && (
+    <div className="rounded-3xl border border-ink/10 bg-card p-6">
+      <p role="alert" className="text-sm text-ink-2">
+        {error}
+      </p>
+      <Btn className="mt-4" onClick={refresh}>
+        Try again
+      </Btn>
+    </div>
+  )}
+
+  {!loading && !error && student && (
+    sorted.length === 0 ? (
+      <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
+        No memberships yet.{" "}
+        <button
+          type="button"
+          className="font-semibold underline"
+          onClick={onClubs}
+        >
+          Find a club
+        </button>
+      </p>
+    ) : (
+      <div className="grid gap-5 sm:grid-cols-2">
+        {sorted.map((m) => {
+          const c = m.club;
+
+          return (
+            <div key={m.id}>
+              <button
+                type="button"
+                onClick={() => openCard(m)}
+                className="block w-full text-left transition hover:-translate-y-1"
+                aria-label={`Open ${c.name} card`}
               >
-                Loading memberships...
-              </p>
-            )}
+                <MembershipCard m={m} student={student} />
+              </button>
 
-            {error && (
-              <div className="rounded-3xl border border-ink/10 bg-card p-6">
-
-                <p
-                  role="alert"
-                  className="text-sm text-ink-2"
+              <div className="mt-2 flex items-center justify-between px-1 text-sm">
+                <button
+                  type="button"
+                  onClick={() => onClub(c.id)}
+                  className="font-semibold hover:underline"
                 >
-                  {error}
-                </p>
+                  {c.name}
+                </button>
 
-                <Btn
-                  className="mt-4"
-                  onClick={refresh}
-                >
-                  Try again
-                </Btn>
-
-              </div>
-            )}
-
-            {!loading &&
-              !error &&
-              student &&
-              (
-                sorted.length === 0 ? (
-                  <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
-                    No memberships yet.{' '}
-
-                    <button
-                      type="button"
-                      className="font-semibold underline"
-                      onClick={onClubs}
-                    >
-                      Find a club
-                    </button>
-                  </p>
+                {m.status === "ACTIVE" ? (
+                  <Chip className="bg-mint text-[#16342a]">
+                    Active
+                  </Chip>
+                ) : m.status === "UPCOMING" ? (
+                  <Chip className="bg-butter">
+                    Upcoming
+                  </Chip>
+                ) : c.status === "ACTIVE" ? (
+                  <Btn
+                    size="sm"
+                    v="rose"
+                    onClick={() => onClub(c.id)}
+                  >
+                    Renew
+                  </Btn>
                 ) : (
-                  <div className="grid gap-5 sm:grid-cols-2">
-
-                    {sorted.map(m => (
-                      <div
-                        key={m.id}
-                        className="min-w-0"
-                      >
-
-                        <button
-                          type="button"
-                          onClick={() => openCard(m)}
-                          className="block w-full text-left transition hover:-translate-y-1"
-                          aria-label={`Open ${m.club.name} card`}
-                        >
-
-                          <MembershipCard
-                            m={m}
-                            student={student}
-                          />
-
-                        </button>
-
-                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-sm">
-
-                          <button
-                            type="button"
-                            onClick={() => onClub(m.clubId)}
-                            className="font-semibold hover:underline"
-                          >
-                            {m.club.name}
-                          </button>
-
-                          {m.status === 'ACTIVE' && (
-                            <span className="inline-flex items-center rounded-full bg-mint px-2.5 py-1 text-xs font-semibold text-[#16342a]">
-                              Active
-                            </span>
-                          )}
-
-                          {m.status === 'UPCOMING' && (
-                            <span className="inline-flex items-center rounded-full bg-butter px-2.5 py-1 text-xs font-semibold">
-                              Upcoming
-                            </span>
-                          )}
-
-                          {m.status === 'EXPIRED' &&
-                            m.club.status === 'ACTIVE' && (
-                              <Btn
-                                size="sm"
-                                v="rose"
-                                onClick={() => onClub(m.clubId)}
-                              >
-                                Renew
-                              </Btn>
-                            )}
-
-                          {m.status === 'EXPIRED' &&
-                            m.club.status === 'ARCHIVED' && (
-                              <span className="inline-flex items-center rounded-full bg-ink/10 px-2.5 py-1 text-xs font-semibold">
-                                Expired
-                              </span>
-                            )}
-
-                        </div>
-
-                      </div>
-                    ))}
-
-                  </div>
-                )
-              )}
-
-          </section>
+                  <Chip className="bg-ink/10">
+                    Expired
+                  </Chip>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    )
+  )}
+</section>
 
          <StudentEventInvitations
   key={`invitations:${account.id}`}

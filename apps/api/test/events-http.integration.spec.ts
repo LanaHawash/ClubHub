@@ -1005,4 +1005,203 @@ it('rejects a previously issued access token after the student account is disabl
         .expect(401);
     });
   });
+
+  describe('Sprint 9J - Staff management and revision discovery', () => {
+  const pendingPath =
+    '/event-revisions/me/pending-decisions';
+
+  it('requires authentication for pending material revision decisions', async () => {
+    await request(app.getHttpServer())
+      .get(pendingPath)
+      .expect(401);
+  });
+
+  it('returns an empty revision queue for an unrelated student', async () => {
+    const account =
+      await getUnrelatedStudentAccount();
+
+    const token =
+      await createAccessToken(
+        account.id,
+        'STUDENT',
+      );
+
+    const response =
+      await request(app.getHttpServer())
+        .get(pendingPath)
+        .set(
+          'Authorization',
+          `Bearer ${token}`,
+        )
+        .expect(200);
+
+    expect(response.body).toEqual({
+      items: [],
+      total: 0,
+      page: 1,
+      limit: 20,
+    });
+  });
+
+  it('allows Deanship to access the pending revision queue', async () => {
+    const account =
+      await getActiveDeanshipAccount();
+
+    const token =
+      await createAccessToken(
+        account.id,
+        'DEANSHIP',
+      );
+
+    const response =
+      await request(app.getHttpServer())
+        .get(pendingPath)
+        .set(
+          'Authorization',
+          `Bearer ${token}`,
+        )
+        .expect(200);
+
+    expect(
+      Array.isArray(response.body.items),
+    ).toBe(true);
+
+    expect(response.body.total)
+      .toBeGreaterThanOrEqual(0);
+  });
+
+  it.each([
+    { page: 0 },
+    { limit: 101 },
+    { page: -1 },
+    { limit: 0 },
+    { page: 'invalid' },
+    { accountId: unknownId },
+  ])(
+    'rejects invalid revision queue query %j',
+
+    async query => {
+      const account =
+        await getActiveDeanshipAccount();
+
+      const token =
+        await createAccessToken(
+          account.id,
+          'DEANSHIP',
+        );
+
+      await request(app.getHttpServer())
+        .get(pendingPath)
+        .query(query)
+        .set(
+          'Authorization',
+          `Bearer ${token}`,
+        )
+        .expect(400);
+    },
+  );
+
+  it('allows Deanship to discover published club events without exposing drafts', async () => {
+    const account =
+      await getActiveDeanshipAccount();
+
+    const event =
+      await prisma.event.findUniqueOrThrow({
+        where: {
+          id: eventId,
+        },
+      });
+
+    const token =
+      await createAccessToken(
+        account.id,
+        'DEANSHIP',
+      );
+
+    const response =
+      await request(app.getHttpServer())
+        .get(
+          `/clubs/${event.clubId}/events/manage`,
+        )
+        .set(
+          'Authorization',
+          `Bearer ${token}`,
+        )
+        .expect(200);
+
+    expect(response.body.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: eventId,
+          managementRole: 'DEANSHIP',
+        }),
+      ]),
+    );
+
+    expect(response.body.items).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: draftId,
+        }),
+      ]),
+    );
+  });
+
+  it('does not grant unrelated students club event management access', async () => {
+    const account =
+      await getUnrelatedStudentAccount();
+
+    const event =
+      await prisma.event.findUniqueOrThrow({
+        where: {
+          id: eventId,
+        },
+      });
+
+    const token =
+      await createAccessToken(
+        account.id,
+        'STUDENT',
+      );
+
+    await request(app.getHttpServer())
+      .get(
+        `/clubs/${event.clubId}/events/manage`,
+      )
+      .set(
+        'Authorization',
+        `Bearer ${token}`,
+      )
+      .expect(403);
+  });
+
+  it('does not grant Deanship access to student administrator invitation routes', async () => {
+    const account =
+      await getActiveDeanshipAccount();
+
+    const event =
+      await prisma.event.findUniqueOrThrow({
+        where: {
+          id: eventId,
+        },
+      });
+
+    const token =
+      await createAccessToken(
+        account.id,
+        'DEANSHIP',
+      );
+
+    await request(app.getHttpServer())
+      .get(
+        `/clubs/${event.clubId}/event-invitations`,
+      )
+      .set(
+        'Authorization',
+        `Bearer ${token}`,
+      )
+      .expect(403);
+  });
+});
+
 });

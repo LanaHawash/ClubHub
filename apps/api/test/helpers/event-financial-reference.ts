@@ -1,4 +1,6 @@
-// Test-only reference from 72a50eb. Retains the original per-event queries.
+// Test-only reference based on 72a50eb.
+// Retains the original per-event queries.
+// Extended in Sprint 9J.12 to verify cash and online revenue breakdowns.
 import { Prisma } from '../../src/generated/prisma/client';
 import {
   createEmptyEventFinancialTotals,
@@ -120,7 +122,19 @@ export async function referenceEventFinancialTotals(
     ) {
       continue;
     }
-    totals.grossRevenue = totals.grossRevenue.plus(payment.amount);
+totals.grossRevenue = totals.grossRevenue.plus(payment.amount);
+
+if (payment.method === 'IN_PERSON') {
+  totals.cashRevenue = totals.cashRevenue.plus(
+    payment.amount,
+  );
+}
+
+if (payment.method === 'ONLINE') {
+  totals.onlineRevenue = totals.onlineRevenue.plus(
+    payment.amount,
+  );
+}
   }
   /*
    * Completed refunds reduce recognized receipts.
@@ -323,7 +337,7 @@ export async function referenceEventFinancialTotals(
       amount: true,
     },
   });
-  totals.expenses = expenses._sum.amount ?? new Prisma.Decimal(0);
+totals.expenses = expenses._sum.amount ?? totals.expenses;
   return finalizeEventFinancialTotals(totals);
 }
 export async function referenceClubEventFinances(
@@ -369,7 +383,17 @@ export async function referenceClubEventFinances(
       now,
       period,
     );
-    combined.grossRevenue = combined.grossRevenue.plus(totals.grossRevenue);
+combined.grossRevenue = combined.grossRevenue.plus(
+  totals.grossRevenue,
+);
+
+combined.cashRevenue = combined.cashRevenue.plus(
+  totals.cashRevenue,
+);
+
+combined.onlineRevenue = combined.onlineRevenue.plus(
+  totals.onlineRevenue,
+);
     combined.completedRefunds = combined.completedRefunds.plus(
       totals.completedRefunds,
     );

@@ -69,9 +69,13 @@ export class EventRefundProviderEventsService {
       OnlineRefundProvider,
   ) {}
 
-  async processSignedEvent(
-    signedEvent: SignedProviderPaymentEvent,
-  ) {
+ async processSignedEvent(
+  signedEvent: SignedProviderPaymentEvent,
+
+  options?: {
+    automaticSimulation?: boolean;
+  },
+) {
     const environment =
       this.config.get<string>('NODE_ENV');
 
@@ -214,6 +218,40 @@ export class EventRefundProviderEventsService {
 
           const payment =
             refund.payment;
+
+            if (options?.automaticSimulation) {
+  if (
+    this.config.get<string>('NODE_ENV') !==
+      'development' ||
+
+    this.config.get<string>(
+      'ENABLE_AUTOMATIC_REFUND_SIMULATION',
+    ) !== 'true' ||
+
+    event.outcome !== 'SUCCEEDED' ||
+
+    refund.status !== 'PROCESSING' ||
+
+    refund.currentOperationId !==
+      event.operationId ||
+
+    refund.lastErrorSafe !== null
+  ) {
+    return {
+      refundId: refund.id,
+
+      duplicate: false,
+
+      eventStatus: 'IGNORED' as const,
+
+      refundStatus: refund.status,
+
+      paymentStatus: payment.status,
+
+      registrationStatus: registration.status,
+    };
+  }
+}
 
           if (
             registration.eventId !== eventId ||

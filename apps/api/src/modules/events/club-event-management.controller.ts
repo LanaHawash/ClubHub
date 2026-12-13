@@ -49,6 +49,11 @@ export class ClubEventManagementController {
   ) {}
 
 @Get('events/manage')
+@Roles(
+  AccountRole.STUDENT,
+  AccountRole.SUPERVISOR,
+  AccountRole.DEANSHIP,
+)
 findManagedEvents(
     @Param('clubId', ParseUUIDPipe)
     clubId: string,

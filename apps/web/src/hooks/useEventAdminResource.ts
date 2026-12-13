@@ -6,10 +6,21 @@ import {
 
 import { useRequestState } from './useRequestState'
 
+type ResourceOptions = {
+  enabled?: boolean
+  pollIntervalMs?: number | false
+}
+
 export function useEventAdminResource<T>(
   requestKey: string,
   loadResource: (signal: AbortSignal) => Promise<T>,
+  options: ResourceOptions = {},
 ) {
+  const {
+    enabled = true,
+    pollIntervalMs = 15_000,
+  } = options
+
   const [version, setVersion] = useState(0)
 
   const {
@@ -19,7 +30,11 @@ export function useEventAdminResource<T>(
     succeed,
     fail,
   } = useRequestState<T>(
-    JSON.stringify([requestKey, version]),
+    JSON.stringify([
+      requestKey,
+      version,
+      enabled,
+    ]),
   )
 
   const refresh = useCallback(() => {
@@ -27,12 +42,19 @@ export function useEventAdminResource<T>(
   }, [])
 
   useEffect(() => {
+    if (!enabled) return
+
     const controller = new AbortController()
 
     let inProgress = false
 
     async function load() {
-      if (inProgress || controller.signal.aborted) return
+      if (
+        inProgress ||
+        controller.signal.aborted
+      ) {
+        return
+      }
 
       inProgress = true
 
@@ -59,26 +81,61 @@ export function useEventAdminResource<T>(
 
     void load()
 
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
+    function refreshVisible() {
+      if (
+        document.visibilityState === 'visible'
+      ) {
         void load()
       }
-    }, 15000)
+    }
+
+    const interval =
+      pollIntervalMs === false
+        ? null
+        : window.setInterval(
+            refreshVisible,
+            pollIntervalMs,
+          )
+
+    window.addEventListener(
+      'focus',
+      refreshVisible,
+    )
+
+    document.addEventListener(
+      'visibilitychange',
+      refreshVisible,
+    )
 
     return () => {
       controller.abort()
-      window.clearInterval(interval)
+
+      if (interval !== null) {
+        window.clearInterval(interval)
+      }
+
+      window.removeEventListener(
+        'focus',
+        refreshVisible,
+      )
+
+      document.removeEventListener(
+        'visibilitychange',
+        refreshVisible,
+      )
     }
   }, [
+    enabled,
+    pollIntervalMs,
     loadResource,
     succeed,
     fail,
   ])
 
   return {
-    data,
-    loading,
-    error,
+    data: enabled ? data : null,
+    loading: enabled && loading,
+    error: enabled ? error : null,
     refresh,
   }
 }

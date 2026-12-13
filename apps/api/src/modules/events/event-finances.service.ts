@@ -48,6 +48,11 @@ import {
 } from '../../shared/events/event-financial-totals';
 
 import {
+  getEventExpenseSnapshot,
+  assertEventExpenseSnapshot,
+} from '../../shared/events/event-expense-snapshot';
+
+import {
   EventFinanceAccessService,
 } from './event-finance-access.service';
 
@@ -398,6 +403,13 @@ export class EventFinancesService {
 
               access,
 
+              snapshot:
+                await getEventExpenseSnapshot(
+                  tx,
+
+                  eventId,
+                ),
+
               currency: 'ILS',
 
               total:
@@ -445,6 +457,8 @@ export class EventFinancesService {
     accountId: string,
 
     input: CreateEventExpenseDto,
+
+    expectedSnapshot: string,
   ) {
     const label =
       normalizeEventExpenseLabel(
@@ -494,6 +508,14 @@ export class EventFinancesService {
               window,
             );
 
+            await assertEventExpenseSnapshot(
+              tx,
+
+              eventId,
+
+              expectedSnapshot,
+            );
+
             const expense =
               await tx.eventExpense.create({
                 data: {
@@ -540,6 +562,8 @@ export class EventFinancesService {
     accountId: string,
 
     input: UpdateEventExpenseDto,
+
+    expectedSnapshot: string,
   ) {
     if (
       input.label === undefined &&
@@ -609,6 +633,14 @@ export class EventFinancesService {
               window,
             );
 
+            await assertEventExpenseSnapshot(
+              tx,
+
+              eventId,
+
+              expectedSnapshot,
+            );
+
             const existing =
               await tx.eventExpense.findFirst({
                 where: {
@@ -665,6 +697,8 @@ export class EventFinancesService {
     expenseId: string,
 
     accountId: string,
+
+    expectedSnapshot: string,
   ) {
     return withEventTransactionRetry(
       () =>
@@ -731,6 +765,14 @@ export class EventFinancesService {
               );
             }
 
+            await assertEventExpenseSnapshot(
+              tx,
+
+              eventId,
+
+              expectedSnapshot,
+            );
+
             const removed =
               await tx.eventExpense.update({
                 where: {
@@ -769,6 +811,8 @@ export class EventFinancesService {
     eventId: string,
 
     accountId: string,
+
+    expectedSnapshot: string,
   ) {
     return withEventTransactionRetry(
       () =>
@@ -823,6 +867,14 @@ export class EventFinancesService {
 
             assertEventExpenseWindowOpen(
               window,
+            );
+
+            await assertEventExpenseSnapshot(
+              tx,
+
+              eventId,
+
+              expectedSnapshot,
             );
 
             const filed =

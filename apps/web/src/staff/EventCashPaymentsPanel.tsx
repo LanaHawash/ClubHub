@@ -78,36 +78,17 @@ export default function EventCashPaymentsPanel({
     setActionError('')
     setMessage('')
 
-    try {
-      const latest =
-        await getPendingEventCashPayments(
-          accessToken,
-          eventId,
-        )
+   try {
+  // Record the original cash receipt.
+  // The backend determines whether it confirms
+  // participation or requires a refund.
 
-      const payment = latest.payments.find(
-        item =>
-          item.paymentId === selected.paymentId &&
-          item.generation === selected.generation,
-      )
-
-      if (
-        !payment ||
-        !payment.collectable ||
-        payment.amount !== selected.amount ||
-        payment.currency !== selected.currency
-      ) {
-        throw new Error(
-          'This payment is no longer collectable. If cash has already been received, reconcile it with the student before continuing.',
-        )
-      }
-
-      const result = await confirmEventCashPayment(
-        accessToken,
-        eventId,
-        payment.paymentId,
-        true,
-      )
+  const result = await confirmEventCashPayment(
+    accessToken,
+    eventId,
+    selected.paymentId,
+    true,
+  )
 
       if (result.refundRequired) {
         setMessage(
@@ -238,7 +219,10 @@ export default function EventCashPaymentsPanel({
               }
             />
 
-            I confirm that the cash has actually been received.
+I confirm that the cash has actually been received.
+If the registration is no longer eligible, the
+payment may require a refund instead of confirming
+an attendee seat.
           </label>
 
           <div className="flex gap-2">

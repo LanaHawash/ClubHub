@@ -31,6 +31,7 @@ const POLL_INTERVAL_MS = 5_000
 export function useEventPaymentStatus(
   accessToken: string,
   registrationId: string,
+  enabled = true,
 ) {
   const [
     refreshVersion,
@@ -40,7 +41,6 @@ export function useEventPaymentStatus(
   const requestKey = JSON.stringify([
     accessToken,
     registrationId,
-    refreshVersion,
   ])
 
   const {
@@ -59,9 +59,11 @@ export function useEventPaymentStatus(
     )
   }, [])
 
-  useEffect(() => {
-    const controller =
-      new AbortController()
+ useEffect(() => {
+  if (!enabled) return
+
+  const controller =
+    new AbortController()
 
     let inProgress = false
 
@@ -171,12 +173,14 @@ export function useEventPaymentStatus(
         refreshVisible,
       )
     }
-  }, [
-    accessToken,
-    registrationId,
-    succeed,
-    fail,
-  ])
+ }, [
+  accessToken,
+  registrationId,
+  enabled,
+  refreshVersion,
+  succeed,
+  fail,
+])
 
   return {
     registration:

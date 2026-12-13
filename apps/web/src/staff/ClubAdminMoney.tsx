@@ -10,7 +10,7 @@ import {
 } from 'lucide-react'
 
 import { Btn } from '../components/PaymentUI'
-
+import ClubEventFinanceReport from './ClubEventFinanceReport'
 import {
   useClubFinances,
 } from '../hooks/useClubFinances'
@@ -80,7 +80,8 @@ export default function ClubAdminMoney({
 
   const pending = data?.current.pendingCash
 
-  const future = data?.future
+ const eventFinances = data?.events
+const balance = data?.balance
 
   function money(
     amount: string | null | undefined,
@@ -209,7 +210,7 @@ export default function ClubAdminMoney({
 
           </p>
 
-          <p className="mt-2 break-words font-display text-5xl leading-none">
+          <p className="mt-2 break-words font-display text-3xl leading-tight xl:text-4xl">
             {money(income?.membership)}
           </p>
 
@@ -221,12 +222,12 @@ export default function ClubAdminMoney({
 
             <ArrowDownLeft size={14} />
 
-            Events in
+           Net event income
 
           </p>
 
-          <p className="mt-2 font-display text-5xl leading-none">
-            {money(future?.eventIncome)}
+          <p className="mt-2 break-words font-display text-3xl leading-tight xl:text-4xl">
+            {money(eventFinances?.netRevenue)}
           </p>
 
         </div>
@@ -241,8 +242,8 @@ export default function ClubAdminMoney({
 
           </p>
 
-          <p className="mt-2 font-display text-5xl leading-none">
-            {money(future?.expenses)}
+          <p className="mt-2 break-words font-display text-3xl leading-tight xl:text-4xl">
+            {money(eventFinances?.expenses)}
           </p>
 
         </div>
@@ -257,8 +258,8 @@ export default function ClubAdminMoney({
 
           </p>
 
-          <p className="mt-2 font-display text-5xl leading-none">
-            {money(future?.budgetRemaining)}
+          <p className="mt-2 break-words font-display text-3xl leading-tight xl:text-4xl">
+            {money(balance?.amount)}
           </p>
 
         </div>
@@ -267,9 +268,9 @@ export default function ClubAdminMoney({
 
       {/* Original budget formula */}
 
-      <p className="mt-3 text-sm text-ink-2">
-        Budget = membership in + events in − expenses out.
-      </p>
+     <p className="mt-3 text-sm text-ink-2">
+  Balance = membership income + net event revenue − event expenses.
+</p>
 
       {loading && (
         <p
@@ -292,19 +293,20 @@ export default function ClubAdminMoney({
 
               <Clock size={16} />
 
-              Pending, not counted yet
+              Pending membership cash
 
             </p>
 
             <p className="text-sm text-ink-2">
-              Current in-person payments awaiting confirmation.
+Current membership cash payments awaiting confirmation
+and outstanding event registration quotes.
             </p>
 
           </div>
 
-          <p className="font-display text-4xl leading-none">
-            {money(pending?.amount)}
-          </p>
+         <p className="min-w-0 max-w-full break-words font-display text-3xl leading-tight sm:text-4xl">
+  {money(pending?.amount)}
+</p>
 
         </div>
 
@@ -329,8 +331,7 @@ export default function ClubAdminMoney({
 
           <span className="inline-flex rounded-full bg-card px-3 py-1 text-xs font-semibold">
 
-            Events {money(null)}
-
+Event registration quotes {money(eventFinances?.pendingAmount)}
           </span>
 
           {pending &&
@@ -373,13 +374,13 @@ export default function ClubAdminMoney({
 
         <dl className="grid gap-3 text-sm sm:grid-cols-3">
 
-          <div className="rounded-2xl bg-paper p-4">
+          <div className="min-w-0 rounded-2xl bg-paper p-4">
 
             <dt className="text-ink-2">
               Active members
             </dt>
 
-            <dd className="mt-1 font-display text-3xl">
+            <dd className="mt-1 break-words font-display text-2xl xl:text-3xl">
               {data?.current.activeMembers ?? '—'}
             </dd>
 
@@ -391,7 +392,7 @@ export default function ClubAdminMoney({
               Collected this period
             </dt>
 
-            <dd className="mt-1 font-display text-3xl">
+            <dd className="mt-1 break-words font-display text-2xl xl:text-3xl">
               {money(income?.membership)}
             </dd>
 
@@ -403,7 +404,7 @@ export default function ClubAdminMoney({
               Confirmed today
             </dt>
 
-            <dd className="mt-1 font-display text-3xl">
+            <dd className="mt-1 break-words font-display text-2xl xl:text-3xl">
 
               {reportingYear === currentYear
                 ? money(
@@ -500,16 +501,14 @@ export default function ClubAdminMoney({
               ].map(([label, amount]) => (
                 <div
                   key={label}
-                  className="flex items-center justify-between gap-3 border-b border-ink/10 pb-2"
-                >
+className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-ink/10 pb-2">
 
                   <span className="text-ink-2">
                     {label}
                   </span>
-
-                  <span className="shrink-0 font-semibold">
-                    {money(amount)}
-                  </span>
+<span className="min-w-0 max-w-full break-words font-semibold">
+  {money(amount)}
+</span>
 
                 </div>
               ))}
@@ -542,60 +541,20 @@ export default function ClubAdminMoney({
       {/* Sprint 6 confirmed payment history */}
 
       {data && !error && (
-        <ClubFinanceHistory
-          key={`${clubId}:${data.reportingPeriod.year}`}
+       <ClubFinanceHistory
+  key={`membership:${clubId}:${data.reportingPeriod.year}`}
           payments={data.history}
           clubName={clubName}
           year={data.reportingPeriod.year}
         />
       )}
 
-      {/* Original Figma event budget report */}
-
-      <section className="mt-6 rounded-3xl border border-ink/10 bg-card p-5 sm:p-6">
-
-        <h2 className="mb-4 font-display text-2xl leading-none">
-          Event budget report
-        </h2>
-
-        <p className="text-ink-2">
-          Event financial reporting will be available
-          when event management is implemented.
-        </p>
-
-        {/* Original dark plum budget footer */}
-
-        <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-plum p-5 text-white">
-
-          <p className="text-sm text-white/80">
-
-            Membership {money(income?.membership)}
-
-            {' + events '}
-
-            {money(future?.eventIncome)}
-
-            {' − expenses '}
-
-            {money(future?.expenses)}
-
-          </p>
-
-          <p className="font-display text-4xl leading-none">
-
-            {money(future?.budgetRemaining)}
-
-            {' '}
-
-            <span className="text-base text-white/60">
-              remaining
-            </span>
-
-          </p>
-
-        </div>
-
-      </section>
+     {data && !error && (
+ <ClubEventFinanceReport
+  key={`events:${clubId}:${data.reportingPeriod.year}`}
+    data={data}
+  />
+)}
 
     </>
   )

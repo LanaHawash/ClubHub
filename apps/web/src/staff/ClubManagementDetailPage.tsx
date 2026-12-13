@@ -16,6 +16,7 @@ import {
   membershipUtcToInclusiveClosingDate,
   formatMembershipDateTime,
 } from "../utils/membershipDates";
+import StaffClubEvents from "./StaffClubEvents";
 import BoardNominationPaymentsPanel from "./BoardNominationPaymentsPanel";
 import BoardNominationsPanel from "./BoardNominationsPanel";
 import RegistrationPeriodMonth from "../components/RegistrationPeriodMonth";
@@ -2364,8 +2365,20 @@ if (previousConfigKey !== membershipConfigKey) {
   </div>
 )}
 
-{(activeTab === "events" ||
-  activeTab === "finance") && (
+{activeTab === "events" && (
+  <div className="mt-10">
+    <StaffClubEvents
+      key={JSON.stringify([
+        accessToken,
+        club.id,
+      ])}
+      accessToken={accessToken}
+      clubId={club.id}
+    />
+  </div>
+)}
+
+{activeTab === "finance" && (
   <div className="mt-10 rounded-3xl border border-ink/10 bg-card p-8">
 
     <h2 className="font-display text-3xl capitalize">

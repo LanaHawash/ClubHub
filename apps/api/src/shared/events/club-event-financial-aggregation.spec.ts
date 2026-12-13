@@ -69,7 +69,7 @@ describe('club financial aggregation logical Prisma operations', () => {
       if (count === 0) {
         expect(
           Object.values(result.totals).map((total) => total.toString()),
-        ).toEqual(Array(10).fill('0'));
+        ).toEqual(Array(12).fill('0'));
         return;
       }
 

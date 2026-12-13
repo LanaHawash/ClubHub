@@ -17,6 +17,10 @@ import {
   EventWithdrawalExpirationService,
 } from './event-withdrawal-expiration.service';
 
+import {
+  AutomaticRefundSimulationService,
+} from './automatic-refund-simulation.service';
+
 @Injectable()
 export class EventWithdrawalRecoveryScheduler
   implements
@@ -48,16 +52,19 @@ export class EventWithdrawalRecoveryScheduler
 
     private readonly config:
       ConfigService,
+
+    private readonly automaticRefundSimulation:
+      AutomaticRefundSimulationService,
   ) {}
 
   onApplicationBootstrap(): void {
     /*
-     * Tests explicitly invoke recovery and expiration
-     * to avoid nondeterministic background activity.
+     * Integration tests invoke services directly.
+     * Disable nondeterministic background activity.
      */
     if (
       this.config.get<string>('NODE_ENV') ===
-      'test'
+        'test'
     ) {
       return;
     }
@@ -99,6 +106,30 @@ export class EventWithdrawalRecoveryScheduler
     } catch (error) {
       this.logger.error(
         'Online refund recovery failed.',
+
+        error instanceof Error
+          ? error.stack
+          : undefined,
+      );
+    }
+
+    if (this.stopping) {
+      return;
+    }
+
+    try {
+      const completed =
+        await this.automaticRefundSimulation
+          .completeProcessingRefunds(100);
+
+      if (completed > 0) {
+        this.logger.log(
+          `Automatically completed ${completed} simulated online refund(s).`,
+        );
+      }
+    } catch (error) {
+      this.logger.error(
+        'Automatic online refund simulation failed.',
 
         error instanceof Error
           ? error.stack

@@ -77,6 +77,6 @@ describe('batched event financial totals', () => {
     });
     expect(
       Object.values(totals.get('empty')!).map((total) => total.toString()),
-    ).toEqual(Array(10).fill('0'));
+    ).toEqual(Array(12).fill('0'));
   });
 });

@@ -8,6 +8,8 @@ import {
   Users,
 } from 'lucide-react'
 
+import StaffClubEvents from './StaffClubEvents'
+
 import {
   Btn,
   Eyebrow,
@@ -579,8 +581,18 @@ const [selectedClubId, setSelectedClubId] =
           />
         )}
 
-        {(tab === 'events' ||
-          tab === 'finance') && (
+       {tab === 'events' && (
+  <StaffClubEvents
+    key={JSON.stringify([
+      accessToken,
+      selectedClub.id,
+    ])}
+    accessToken={accessToken}
+    clubId={selectedClub.id}
+  />
+)}
+
+{tab === 'finance' && (
 
           <div className="rounded-3xl border border-ink/10 bg-card p-8">
 

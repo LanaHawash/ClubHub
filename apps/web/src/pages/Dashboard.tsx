@@ -20,6 +20,19 @@ import StudentEventRegistrations from '../components/StudentEventRegistrations'
 
 import DashboardNotifications from '../components/DashboardNotifications'
 
+import StudentEventInvitations from '../components/StudentEventInvitations'
+
+import {
+  useEventNotifications,
+} from '../hooks/useEventNotifications'
+
+import EventNotificationDestination
+  from '../components/EventNotificationDestination'
+
+import type {
+  EventNotification,
+} from '../api/eventParticipation.types'
+
 import {
   useStudentMemberships,
 } from '../hooks/useStudentMemberships'
@@ -77,6 +90,9 @@ export default function Dashboard({
     refresh: refreshEvents,
   } = useStudentEventRegistrations(accessToken)
 
+  const notifications =
+  useEventNotifications(accessToken)
+
   const eventStats =
     eventRegistrations !== null
       ? getStudentEventStats(eventRegistrations)
@@ -84,6 +100,12 @@ export default function Dashboard({
 
   const [cardId, setCardId] =
     useState<string | null>(null)
+
+    const [selectedNotification, setSelectedNotification] =
+  useState<{
+    accountId: string
+    notification: EventNotification
+  } | null>(null)
 
   const student = data?.student
 
@@ -122,10 +144,10 @@ export default function Dashboard({
       bg: 'bg-rose-soft',
     },
     {
-      k: 'Unread alerts',
-      v: '—',
-      bg: 'bg-mint',
-    },
+  k: 'Unread event alerts',
+  v: notifications.unreadCount ?? '—',
+  bg: 'bg-mint',
+},
   ]
 
   function openCard(
@@ -133,6 +155,33 @@ export default function Dashboard({
   ) {
     setCardId(membership.id)
   }
+
+  if (
+  selectedNotification &&
+  selectedNotification.accountId === account.id
+) {
+  return (
+    <main className="mx-auto w-full min-w-0 max-w-7xl px-4 pb-24 pt-8 sm:px-8">
+      <EventNotificationDestination
+        key={JSON.stringify([
+          account.id,
+          accessToken,
+          selectedNotification.notification.id,
+        ])}
+        accessToken={accessToken}
+        notification={selectedNotification.notification}
+        context={{ mode: 'student' }}
+        onClose={() =>
+          setSelectedNotification(null)
+        }
+        onChanged={() => {
+          notifications.refresh()
+          refreshEvents()
+        }}
+      />
+    </main>
+  )
+}
 
   return (
     <main className="mx-auto max-w-7xl px-5 pb-24 pt-12 sm:px-8">
@@ -192,8 +241,7 @@ export default function Dashboard({
 
       {/* Original Figma two-column dashboard layout */}
 
-      <div className="mt-6 grid gap-10 lg:grid-cols-[1fr_400px]">
-
+      <div className="mt-6 grid gap-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
         {/* Left column */}
 
         <div className="min-w-0 space-y-14">
@@ -323,20 +371,10 @@ export default function Dashboard({
 
           </section>
 
-          {/* Invitations: reserved for future integration */}
-
-          <section>
-
-            <h2 className="mb-5 font-display text-4xl">
-              Invitations
-            </h2>
-
-            <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
-              Your invitations will appear here when the
-              invitations feature becomes available.
-            </p>
-
-          </section>
+         <StudentEventInvitations
+  key={`invitations:${account.id}`}
+  accessToken={accessToken}
+/>
 
           {/* Real monthly application and payment history */}
 
@@ -361,7 +399,26 @@ export default function Dashboard({
 
         {/* Right column: original Notifications sidebar */}
 
-        <DashboardNotifications />
+   <aside className="min-w-0 lg:sticky lg:top-24 lg:self-start">
+  <DashboardNotifications
+    key={`notifications:${account.id}`}
+    accessToken={accessToken}
+    notifications={notifications}
+    context={{ mode: 'student' }}
+    onTargetChanged={refreshEvents}
+    onOpenDetails={notification => {
+      setSelectedNotification({
+        accountId: account.id,
+        notification,
+      })
+
+      window.scrollTo({
+        top: 0,
+        behavior: 'instant',
+      })
+    }}
+  />
+</aside>
 
       </div>
 

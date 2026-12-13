@@ -5,6 +5,10 @@ import {
 export interface EventFinancialTotals {
   grossRevenue: Prisma.Decimal;
 
+  cashRevenue: Prisma.Decimal;
+
+  onlineRevenue: Prisma.Decimal;
+
   completedRefunds: Prisma.Decimal;
 
   refundDue: Prisma.Decimal;
@@ -22,40 +26,34 @@ export interface EventFinancialTotals {
   netRevenueAfterLiabilities: Prisma.Decimal;
 
   netContributionAfterLiabilities: Prisma.Decimal;
-
 }
 
 export function createEmptyEventFinancialTotals():
   EventFinancialTotals {
   return {
-    grossRevenue:
-      new Prisma.Decimal(0),
+    grossRevenue: new Prisma.Decimal(0),
 
-    completedRefunds:
-      new Prisma.Decimal(0),
+    cashRevenue: new Prisma.Decimal(0),
 
-    refundDue:
-      new Prisma.Decimal(0),
+    onlineRevenue: new Prisma.Decimal(0),
 
-    expiredRefundAmount:
-      new Prisma.Decimal(0),
+    completedRefunds: new Prisma.Decimal(0),
 
-    pendingAmount:
-      new Prisma.Decimal(0),
+    refundDue: new Prisma.Decimal(0),
 
-    expenses:
-      new Prisma.Decimal(0),
+    expiredRefundAmount: new Prisma.Decimal(0),
 
-    netRevenue:
-      new Prisma.Decimal(0),
+    pendingAmount: new Prisma.Decimal(0),
 
-    netContribution:
-      new Prisma.Decimal(0),
-      netRevenueAfterLiabilities:
-      new Prisma.Decimal(0),
+    expenses: new Prisma.Decimal(0),
 
-    netContributionAfterLiabilities:
-    new Prisma.Decimal(0),
+    netRevenue: new Prisma.Decimal(0),
+
+    netContribution: new Prisma.Decimal(0),
+
+    netRevenueAfterLiabilities: new Prisma.Decimal(0),
+
+    netContributionAfterLiabilities: new Prisma.Decimal(0),
   };
 }
 
@@ -72,16 +70,6 @@ export function finalizeEventFinancialTotals(
       totals.expenses,
     );
 
-  const netRevenueAfterLiabilities =
-    netRevenue.minus(
-      totals.refundDue,
-    );
-
-  const netContributionAfterLiabilities =
-    netContribution.minus(
-      totals.refundDue,
-    );
-
   return {
     ...totals,
 
@@ -89,9 +77,15 @@ export function finalizeEventFinancialTotals(
 
     netContribution,
 
-    netRevenueAfterLiabilities,
+    netRevenueAfterLiabilities:
+      netRevenue.minus(
+        totals.refundDue,
+      ),
 
-    netContributionAfterLiabilities,
+    netContributionAfterLiabilities:
+      netContribution.minus(
+        totals.refundDue,
+      ),
   };
 }
 
@@ -105,6 +99,16 @@ export function combineEventFinancialTotals(
     combined.grossRevenue =
       combined.grossRevenue.plus(
         value.grossRevenue,
+      );
+
+    combined.cashRevenue =
+      combined.cashRevenue.plus(
+        value.cashRevenue,
+      );
+
+    combined.onlineRevenue =
+      combined.onlineRevenue.plus(
+        value.onlineRevenue,
       );
 
     combined.completedRefunds =
@@ -147,6 +151,12 @@ export function serializeEventFinancialTotals(
     grossRevenue:
       totals.grossRevenue.toFixed(2),
 
+    cashRevenue:
+      totals.cashRevenue.toFixed(2),
+
+    onlineRevenue:
+      totals.onlineRevenue.toFixed(2),
+
     completedRefunds:
       totals.completedRefunds.toFixed(2),
 
@@ -159,11 +169,11 @@ export function serializeEventFinancialTotals(
     pendingAmount:
       totals.pendingAmount.toFixed(2),
 
-     pendingAmountBasis:
-        'OUTSTANDING_REGISTRATION_QUOTES' as const,
+    pendingAmountBasis:
+      'OUTSTANDING_REGISTRATION_QUOTES' as const,
 
-        pendingAmountIsImmediatelyCollectible:
-        false,
+    pendingAmountIsImmediatelyCollectible:
+      false as const,
 
     expenses:
       totals.expenses.toFixed(2),
@@ -173,10 +183,11 @@ export function serializeEventFinancialTotals(
 
     netContribution:
       totals.netContribution.toFixed(2),
-      netRevenueAfterLiabilities:
-  totals.netRevenueAfterLiabilities.toFixed(2),
 
-netContributionAfterLiabilities:
-  totals.netContributionAfterLiabilities.toFixed(2),
+    netRevenueAfterLiabilities:
+      totals.netRevenueAfterLiabilities.toFixed(2),
+
+    netContributionAfterLiabilities:
+      totals.netContributionAfterLiabilities.toFixed(2),
   };
 }

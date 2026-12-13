@@ -1,22 +1,65 @@
-import { useEffect, useRef, useState } from 'react'
-import SignIn, { type SignedInAccount } from './pages/SignIn'
-import SignUp from './pages/SignUp'
-import CreatePassword from './pages/CreatePassword'
-import AuthLayout from './components/AuthLayout'
-import ForgotPassword from './pages/ForgotPassword'
-import ResetPassword from './pages/ResetPassword'
-import VerifyEmail from './pages/VerifyEmail'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
+
+import type {
+  SignedInAccount,
+} from './pages/SignIn'
+
 import Home from './pages/Home'
-import Events from './pages/Events'
 import Navbar from './components/Navbar'
-import Clubs from './pages/Clubs'
-import Dashboard from './pages/Dashboard'
-import ClubPage from './pages/ClubPage'
 import Footer from './components/Footer'
-import StaffApp from './staff/StaffApp'
-import ChangePassword from './pages/ChangePassword'
-import StudentProfile from './pages/StudentProfile'
-import ClubAdminDashboard from './staff/ClubAdminDashboard'
+import AuthLayout from './components/AuthLayout'
+
+const SignIn = lazy(() => import('./pages/SignIn'))
+const SignUp = lazy(() => import('./pages/SignUp'))
+
+const CreatePassword = lazy(
+  () => import('./pages/CreatePassword'),
+)
+
+const ForgotPassword = lazy(
+  () => import('./pages/ForgotPassword'),
+)
+
+const ResetPassword = lazy(
+  () => import('./pages/ResetPassword'),
+)
+
+const VerifyEmail = lazy(
+  () => import('./pages/VerifyEmail'),
+)
+
+const Events = lazy(() => import('./pages/Events'))
+const Clubs = lazy(() => import('./pages/Clubs'))
+
+const Dashboard = lazy(
+  () => import('./pages/Dashboard'),
+)
+
+const ClubPage = lazy(
+  () => import('./pages/ClubPage'),
+)
+
+const StaffApp = lazy(
+  () => import('./staff/StaffApp'),
+)
+
+const ChangePassword = lazy(
+  () => import('./pages/ChangePassword'),
+)
+
+const StudentProfile = lazy(
+  () => import('./pages/StudentProfile'),
+)
+
+const ClubAdminDashboard = lazy(
+  () => import('./staff/ClubAdminDashboard'),
+)
 
 type Page =
   | 'home'
@@ -353,12 +396,10 @@ setPage(
 async function handleSignOut() {
   sessionVersionRef.current += 1
 
-  setClubAdminResult(null)
-  setManagedClubId(null)
-
   setSession(null)
   setClubAdminResult(null)
   setManagedClubId(null)
+  setSelectedClubId(null)
   setPage('home')
 
   try {
@@ -418,7 +459,8 @@ if (page === 'admin' || page === 'staff') {
 
   return (
     <StaffApp
-      role={session.account.role}
+  role={session.account.role}
+  accountId={session.account.id}
       
       name={session.account.supervisorProfile?.fullName}
       accessToken={session.accessToken}
@@ -696,4 +738,35 @@ else if (page === 'verify') {
   return <AuthLayout isSignUp={isSignUp} pageKey={page}>{content}</AuthLayout>
 }
 
-export default App
+function AppLoading() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="grid min-h-screen place-items-center bg-paper text-ink"
+    >
+      <div className="space-y-4 text-center">
+        <div
+          aria-hidden="true"
+          className="mx-auto size-10 animate-spin rounded-full border-4 border-ink/10 border-t-ink"
+        />
+
+        <p className="font-display text-3xl">
+          ClubHub
+        </p>
+
+        <p className="text-sm text-ink-2">
+          Loading page...
+        </p>
+      </div>
+    </div>
+  )
+}
+
+export default function AppRoot() {
+  return (
+    <Suspense fallback={<AppLoading />}>
+      <App />
+    </Suspense>
+  )
+}

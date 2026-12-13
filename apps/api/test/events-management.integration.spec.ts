@@ -14,6 +14,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import type { AutomaticRefundSimulationService } from '../src/modules/payments/automatic-refund-simulation.service';
+
 
 
 
@@ -16663,8 +16665,23 @@ it('supersedes a pending attendee withdrawal request when the student becomes an
       const expire = jest.spyOn(expiration, 'expireDueWithdrawals').mockResolvedValue(0)
         .mockImplementationOnce(() => new Promise<number>(resolve => { release = resolve; }));
       const recover = jest.spyOn(onlineRefunds, 'recoverApprovedRefunds').mockResolvedValue(0);
-      const disabled = new EventWithdrawalRecoveryScheduler(expiration, onlineRefunds, new ConfigService({ NODE_ENV: 'test' }));
-      const enabled = new EventWithdrawalRecoveryScheduler(expiration, onlineRefunds, new ConfigService({ NODE_ENV: 'development' }));
+     const automaticRefundSimulation = {
+  completeProcessingRefunds: jest.fn().mockResolvedValue(0),
+} as unknown as AutomaticRefundSimulationService;
+
+const disabled = new EventWithdrawalRecoveryScheduler(
+  expiration,
+  onlineRefunds,
+  new ConfigService({ NODE_ENV: 'test' }),
+  automaticRefundSimulation,
+);
+
+const enabled = new EventWithdrawalRecoveryScheduler(
+  expiration,
+  onlineRefunds,
+  new ConfigService({ NODE_ENV: 'development' }),
+  automaticRefundSimulation,
+);
       try {
         disabled.onApplicationBootstrap();
         await jest.advanceTimersByTimeAsync(20_000);
@@ -19060,8 +19077,36 @@ await eligibility.getStudentEligibility(
       return endsAt;
     }
 
-    async function createExpense(f: Fixture, amount = '2.35') {
-      return finances.createExpense(f.event.id, f.admin.account.id, { label: 'Room hire', amount });
+    async function expenseSnapshot(
+      eventId: string,
+      accountId: string,
+    ): Promise<string> {
+      const list = await finances.listExpenses(
+        eventId,
+        accountId,
+      );
+
+      return list.snapshot;
+    }
+
+    async function createExpense(
+      f: Fixture,
+      amount = '2.35',
+    ) {
+      const snapshot = await expenseSnapshot(
+        f.event.id,
+        f.admin.account.id,
+      );
+
+      return finances.createExpense(
+        f.event.id,
+        f.admin.account.id,
+        {
+          label: 'Room hire',
+          amount,
+        },
+        snapshot,
+      );
     }
 
     async function paidCash(f: Fixture) {
@@ -19197,25 +19242,29 @@ await eligibility.getStudentEligibility(
       await setEventEnd(f, -DAY_MS);
       const token = await auth(f.admin.account.id);
       const path = `/events/${f.event.id}/expenses`;
+      const initialSnapshot = await expenseSnapshot(f.event.id, f.admin.account.id);
       for (const body of [
         { label: 'Room', amount: 1 }, { label: 'Room', amount: null }, { label: null, amount: '1.00' },
         { label: 'Room', amount: '1.00', currency: 'USD' }, { label: 'Room', amount: '1.00', eventId: f.event.id },
         { label: 'Room', amount: '1.00', createdById: f.admin.account.id },
-      ]) await http().post(path).set('Authorization', token).send(body).expect(400);
-      const created = await http().post(path).set('Authorization', token).send({ label: '   Room   ', amount: '1.29' }).expect(201);
+      ]) await http().post(path).set('Authorization', token).set('x-expense-snapshot', initialSnapshot).send(body).expect(400);
+      const created = await http().post(path).set('Authorization', token).set('x-expense-snapshot', initialSnapshot).send({ label: '   Room   ', amount: '1.29' }).expect(201);
       expect(created.body).toMatchObject({ label: 'Room', amount: '1.29', currency: 'ILS', createdById: f.admin.account.id, removedAt: null });
       const item = `${path}/${created.body.id}`;
-      await http().patch(item).set('Authorization', token).send({}).expect(400);
-      const updated = await http().patch(item).set('Authorization', token).send({ amount: '2.37' }).expect(200);
+      const createdSnapshot = await expenseSnapshot(f.event.id, f.admin.account.id);
+      await http().patch(item).set('Authorization', token).set('x-expense-snapshot', createdSnapshot).send({}).expect(400);
+      const updated = await http().patch(item).set('Authorization', token).set('x-expense-snapshot', createdSnapshot).send({ amount: '2.37' }).expect(200);
       expect(updated.body).toMatchObject({ amount: '2.37', createdById: f.admin.account.id, updatedById: f.admin.account.id, createdAt: created.body.createdAt });
       expect(new Date(updated.body.updatedAt).getTime()).toBeGreaterThanOrEqual(new Date(created.body.updatedAt).getTime());
       expect(await read(f)).toMatchObject({ expenses: '2.37', netContribution: '-2.37' });
-      const removed = await http().delete(item).set('Authorization', token).expect(200);
+      const updatedSnapshot = await expenseSnapshot(f.event.id, f.admin.account.id);
+      const removed = await http().delete(item).set('Authorization', token).set('x-expense-snapshot', updatedSnapshot).expect(200);
       expect(removed.body.removedAt).toEqual(expect.any(String));
-      expect((await http().delete(item).set('Authorization', token).expect(200)).body).toEqual(removed.body);
+      const removedSnapshot = await expenseSnapshot(f.event.id, f.admin.account.id);
+      expect((await http().delete(item).set('Authorization', token).set('x-expense-snapshot', removedSnapshot).expect(200)).body).toEqual(removed.body);
       const retained = await prisma.eventExpense.findUniqueOrThrow({ where: { id: created.body.id } });
       expect(retained.removedAt?.toISOString()).toBe(removed.body.removedAt);
-      await http().patch(item).set('Authorization', token).send({ label: 'Forbidden' }).expect(404);
+      await http().patch(item).set('Authorization', token).set('x-expense-snapshot', removedSnapshot).send({ label: 'Forbidden' }).expect(404);
       expect((await http().get(path).set('Authorization', token).expect(200)).body).toMatchObject({ total: '0.00', items: [] });
       expect(await read(f)).toMatchObject({ expenses: '0.00', netContribution: '0.00' });
     });
@@ -19234,8 +19283,8 @@ await eligibility.getStudentEligibility(
         const view = await http().get(path).set('Authorization', token).expect(200);
         expect(view.body.expenseWindow).toMatchObject({ state: expected[mode], canManageExpenses: false, canFileExpenses: false });
         if (mode === 'cancelled') expect(view.body.expenseWindow).toMatchObject({ opensAt: null, closesAt: null });
-        await http().post(path).set('Authorization', token).send({ label: 'Room', amount: '1.00' }).expect(409);
-        await http().post(`${path}/file`).set('Authorization', token).send({}).expect(409);
+        await http().post(path).set('Authorization', token).set('x-expense-snapshot', view.body.snapshot).send({ label: 'Room', amount: '1.00' }).expect(409);
+        await http().post(`${path}/file`).set('Authorization', token).set('x-expense-snapshot', view.body.snapshot).send({}).expect(409);
         expect(await prisma.eventExpense.count({ where: { eventId: f.event.id } })).toBe(0);
         expect((await readEvent(f.event.id)).expensesFiledAt).toBeNull();
       },
@@ -19265,8 +19314,9 @@ await eligibility.getStudentEligibility(
       await setEventEnd(second, -DAY_MS);
       const path = `/events/${second.event.id}/expenses/${expense.id}`;
       const token = await auth(second.admin.account.id);
-      await http().patch(path).set('Authorization', token).send({ amount: '1.00' }).expect(404);
-      await http().delete(path).set('Authorization', token).expect(404);
+      const snapshot = await expenseSnapshot(second.event.id, second.admin.account.id);
+      await http().patch(path).set('Authorization', token).set('x-expense-snapshot', snapshot).send({ amount: '1.00' }).expect(404);
+      await http().delete(path).set('Authorization', token).set('x-expense-snapshot', snapshot).expect(404);
       await expect(prisma.eventExpense.update({ where: { id: expense.id }, data: { amount: '0.00' } }))
         .rejects.toThrow('s9_expense_amount_positive');
       await expect(prisma.eventExpense.update({ where: { id: expense.id }, data: { currency: 'USD' } }))
@@ -19284,25 +19334,126 @@ await eligibility.getStudentEligibility(
         const admin = f.admin.account.id;
         await setEventEnd(f, -DAY_MS);
         const initial = mode === 'create' ? undefined : await createExpense(f);
-        const mutate = () => mode === 'create'
-          ? createExpense(f)
-          : mode === 'update'
-            ? finances.updateExpense(eventId, initial!.id, admin, { amount: '5.67' })
-            : finances.removeExpense(eventId, initial!.id, admin);
-        const [mutation, filing] = await Promise.allSettled([mutate(), finances.fileExpenses(eventId, admin)]);
-        expect(filing.status).toBe('fulfilled');
+        const snapshot = await expenseSnapshot(
+          eventId,
+          admin,
+        );
+
+        const mutate = () =>
+          mode === 'create'
+            ? finances.createExpense(
+                eventId,
+                admin,
+                {
+                  label: 'Room hire',
+                  amount: '2.35',
+                },
+                snapshot,
+              )
+            : mode === 'update'
+              ? finances.updateExpense(
+                  eventId,
+                  initial!.id,
+                  admin,
+                  { amount: '5.67' },
+                  snapshot,
+                )
+              : finances.removeExpense(
+                  eventId,
+                  initial!.id,
+                  admin,
+                  snapshot,
+                );
+
+        const [mutation, filing] =
+          await Promise.allSettled([
+            mutate(),
+
+            finances.fileExpenses(
+              eventId,
+              admin,
+              snapshot,
+            ),
+          ]);
+
         const durable = await readEvent(eventId);
-        expect(durable).toMatchObject({ expensesFiledAt: expect.any(Date), expensesFiledByAccountId: admin });
-        const applied = mutation.status === 'fulfilled';
-        if (!applied) expect(mutation.reason).toMatchObject({ response: { code: 'EXPENSE_WINDOW_CLOSED' } });
+
+        if (filing.status === 'fulfilled') {
+          expect(mutation.status).toBe('rejected');
+
+          if (mutation.status === 'rejected') {
+            expect(mutation.reason).toMatchObject({
+              response: {
+                code: 'EXPENSE_WINDOW_CLOSED',
+              },
+            });
+          }
+
+          expect(durable).toMatchObject({
+            expensesFiledAt: expect.any(Date),
+            expensesFiledByAccountId: admin,
+          });
+        } else {
+          expect(mutation.status).toBe('fulfilled');
+
+          expect(filing.reason).toMatchObject({
+            response: {
+              code: 'EXPENSE_SNAPSHOT_CHANGED',
+            },
+          });
+
+          expect(durable.expensesFiledAt).toBeNull();
+        }
+
+        const applied =
+          mutation.status === 'fulfilled';
+
+        const expectedAmount =
+          mode === 'create'
+            ? applied
+              ? '2.35'
+              : '0.00'
+            : mode === 'update'
+              ? applied
+                ? '5.67'
+                : '2.35'
+              : applied
+                ? '0.00'
+                : '2.35';
+
         const totals = await read(f);
-        const amount = mode === 'create' ? (applied ? '2.35' : '0.00')
-          : mode === 'update' ? (applied ? '5.67' : '2.35') : (applied ? '0.00' : '2.35');
-        expect(totals).toMatchObject({ expenses: amount, expenseWindow: { state: 'FILED' } });
-        if (filing.status === 'fulfilled') expect(filing.value.expenses).toBe(amount);
-        if (applied) expect(mutation.value.updatedAt.getTime()).toBeLessThanOrEqual(durable.expensesFiledAt!.getTime());
+
+        expect(totals.expenses).toBe(
+          expectedAmount,
+        );
+
+        if (filing.status === 'rejected') {
+          await finances.fileExpenses(
+            eventId,
+            admin,
+
+            await expenseSnapshot(
+              eventId,
+              admin,
+            ),
+          );
+
+          expect(
+            (await readEvent(eventId)).expensesFiledAt,
+          ).not.toBeNull();
+        }
+
+        const filedEvent = await readEvent(eventId);
+        expect(await read(f)).toMatchObject({
+          expenses: expectedAmount,
+          expenseWindow: { state: 'FILED' },
+        });
+        if (filing.status === 'fulfilled') expect(filing.value.expenses).toBe(expectedAmount);
+        if (mutation.status === 'fulfilled') {
+          expect(mutation.value.updatedAt.getTime()).toBeLessThanOrEqual(filedEvent.expensesFiledAt!.getTime());
+        }
         await expect(mutate()).rejects.toMatchObject({ response: { code: 'EXPENSE_WINDOW_CLOSED' } });
-        expect(await readEvent(eventId)).toEqual(durable);
+        expect(await readEvent(eventId)).toEqual(filedEvent);
       },
     );
 
@@ -19311,7 +19462,23 @@ await eligibility.getStudentEligibility(
       const deputy = await createAdmin(f.club.id, 'SECOND_ADMIN');
       await setEventEnd(f, -DAY_MS);
       const eventId = f.event.id;
-      const filed = await Promise.all([f.admin.account.id, deputy.account.id].map(id => finances.fileExpenses(eventId, id)));
+      const snapshot = await expenseSnapshot(
+        eventId,
+        f.admin.account.id,
+      );
+
+      const filed = await Promise.all(
+        [
+          f.admin.account.id,
+          deputy.account.id,
+        ].map(id =>
+          finances.fileExpenses(
+            eventId,
+            id,
+            snapshot,
+          ),
+        ),
+      );
       const durable = await readEvent(eventId);
       expect([f.admin.account.id, deputy.account.id]).toContain(durable.expensesFiledByAccountId);
       for (const response of filed) expect(response).toMatchObject({
@@ -19320,12 +19487,182 @@ await eligibility.getStudentEligibility(
       });
       const path = `/events/${eventId}/expenses`;
       const token = await auth(deputy.account.id);
-      await http().post(`${path}/file`).set('Authorization', token).send({ filedAt: '2025-01-01' }).expect(400);
-      const replay = await http().post(`${path}/file`).set('Authorization', token).send({}).expect(201);
+      await http().post(`${path}/file`).set('Authorization', token).set('x-expense-snapshot', snapshot).send({ filedAt: '2025-01-01' }).expect(400);
+      const replay = await http().post(`${path}/file`).set('Authorization', token).set('x-expense-snapshot', snapshot).send({}).expect(201);
       expect(replay.body.expenseWindow.filedAt).toBe(durable.expensesFiledAt!.toISOString());
-      await http().post(path).set('Authorization', token).send({ label: 'Room', amount: '1.00' }).expect(409);
+      await http().post(path).set('Authorization', token).set('x-expense-snapshot', snapshot).send({ label: 'Room', amount: '1.00' }).expect(409);
       expect(await readEvent(eventId)).toEqual(durable);
     });
+
+    it(
+      'rejects stale expense snapshots without overwriting newer changes',
+      async () => {
+        const f = await registrationFixture();
+
+        await setEventEnd(f, -DAY_MS);
+
+        const eventId = f.event.id;
+        const admin = f.admin.account.id;
+
+        const expense = await createExpense(f);
+
+        const staleSnapshot =
+          await expenseSnapshot(
+            eventId,
+            admin,
+          );
+
+        await finances.updateExpense(
+          eventId,
+          expense.id,
+          admin,
+          { amount: '5.67' },
+          staleSnapshot,
+        );
+
+        await expect(
+          finances.updateExpense(
+            eventId,
+            expense.id,
+            admin,
+            { amount: '9.99' },
+            staleSnapshot,
+          ),
+        ).rejects.toMatchObject({
+          response: {
+            code: 'EXPENSE_SNAPSHOT_CHANGED',
+          },
+        });
+
+        await expect(
+          finances.removeExpense(
+            eventId,
+            expense.id,
+            admin,
+            staleSnapshot,
+          ),
+        ).rejects.toMatchObject({
+          response: {
+            code: 'EXPENSE_SNAPSHOT_CHANGED',
+          },
+        });
+
+        await expect(
+          finances.fileExpenses(
+            eventId,
+            admin,
+            staleSnapshot,
+          ),
+        ).rejects.toMatchObject({
+          response: {
+            code: 'EXPENSE_SNAPSHOT_CHANGED',
+          },
+        });
+
+        await expect(
+          finances.createExpense(
+            eventId,
+            admin,
+            {
+              label: 'Unreviewed expense',
+              amount: '1.00',
+            },
+            staleSnapshot,
+          ),
+        ).rejects.toMatchObject({
+          response: {
+            code: 'EXPENSE_SNAPSHOT_CHANGED',
+          },
+        });
+
+        const latest = await finances.listExpenses(
+          eventId,
+          admin,
+        );
+
+        expect(latest.total).toBe('5.67');
+        expect(latest.count).toBe(1);
+        expect(latest.snapshot).not.toBe(
+          staleSnapshot,
+        );
+
+        expect(
+          (await readEvent(eventId)).expensesFiledAt,
+        ).toBeNull();
+
+        await finances.fileExpenses(
+          eventId,
+          admin,
+          latest.snapshot,
+        );
+
+        expect(
+          (await readEvent(eventId)).expensesFiledAt,
+        ).not.toBeNull();
+      },
+    );
+
+    it(
+      'requires a valid expense snapshot on mutation requests',
+      async () => {
+        const f = await registrationFixture();
+
+        await setEventEnd(f, -DAY_MS);
+
+        const token = await auth(
+          f.admin.account.id,
+        );
+
+        const path =
+          `/events/${f.event.id}/expenses`;
+
+        const body = {
+          label: 'Room hire',
+          amount: '2.35',
+        };
+
+        await http()
+          .post(path)
+          .set('Authorization', token)
+          .send(body)
+          .expect(400);
+
+        await http()
+          .post(path)
+          .set('Authorization', token)
+          .set('x-expense-snapshot', 'invalid')
+          .send(body)
+          .expect(400);
+
+        expect(
+          await prisma.eventExpense.count({
+            where: {
+              eventId: f.event.id,
+            },
+          }),
+        ).toBe(0);
+
+        const snapshot =
+          await expenseSnapshot(
+            f.event.id,
+            f.admin.account.id,
+          );
+
+        await http()
+          .post(path)
+          .set('Authorization', token)
+          .set('x-expense-snapshot', snapshot)
+          .send(body)
+          .expect(201);
+
+        await http()
+          .post(path)
+          .set('Authorization', token)
+          .set('x-expense-snapshot', snapshot)
+          .send(body)
+          .expect(409);
+      },
+    );
 
     it('T51 all finance and expense routes enforce auth and UUID parsing', async () => {
       const f = await registrationFixture();
@@ -19371,10 +19708,10 @@ await eligibility.getStudentEligibility(
         expect(response).not.toMatch(/providerSecret|providerPaymentId|passwordHash|studentId/);
         expect(response).not.toContain(captured.student.account.id);
         expect(response).not.toContain(captured.payment.id);
-        await http().post(`${path}/expenses`).set('Authorization', token).send({ label: 'No', amount: '1.00' }).expect(403);
-        await http().patch(`${path}/expenses/${expense.id}`).set('Authorization', token).send({ amount: '1.00' }).expect(403);
-        await http().delete(`${path}/expenses/${expense.id}`).set('Authorization', token).expect(403);
-        await http().post(`${path}/expenses/file`).set('Authorization', token).send({}).expect(403);
+        await http().post(`${path}/expenses`).set('Authorization', token).set('x-expense-snapshot', list.body.snapshot).send({ label: 'No', amount: '1.00' }).expect(403);
+        await http().patch(`${path}/expenses/${expense.id}`).set('Authorization', token).set('x-expense-snapshot', list.body.snapshot).send({ amount: '1.00' }).expect(403);
+        await http().delete(`${path}/expenses/${expense.id}`).set('Authorization', token).set('x-expense-snapshot', list.body.snapshot).expect(403);
+        await http().post(`${path}/expenses/file`).set('Authorization', token).set('x-expense-snapshot', list.body.snapshot).send({}).expect(403);
       }
       expect(await prisma.eventExpense.count({ where: { eventId: f.event.id } })).toBe(1);
       expect(await readEvent(f.event.id)).toMatchObject({ expensesFiledAt: null });
@@ -19430,9 +19767,9 @@ await eligibility.getStudentEligibility(
         history: [expect.objectContaining({ amount: '30.00' })],
         balance: { ...totals, eventExpenses: '2.35', amount: '62.49', amountAfterEventLiabilities: '62.49' },
       });
-      await finances.updateExpense(f.event.id, expense.id, f.admin.account.id, { amount: '3.57' });
+      await finances.updateExpense(f.event.id, expense.id, f.admin.account.id, { amount: '3.57' }, await expenseSnapshot(f.event.id, f.admin.account.id));
       expect((await ledger()).balance).toMatchObject({ ...totals, eventExpenses: '3.57', amount: '61.27' });
-      await finances.removeExpense(f.event.id, expense.id, f.admin.account.id);
+      await finances.removeExpense(f.event.id, expense.id, f.admin.account.id, await expenseSnapshot(f.event.id, f.admin.account.id));
       expect((await ledger()).balance).toMatchObject({ ...totals, eventExpenses: '0.00', amount: '64.84' });
     });
 
@@ -19490,7 +19827,7 @@ await eligibility.getStudentEligibility(
         const before = await createExpense(f, '3.41');
         time.mockResolvedValue(boundary);
         await createExpense(f, '2.59');
-        await finances.updateExpense(f.event.id, before.id, f.admin.account.id, { amount: '3.42' });
+        await finances.updateExpense(f.event.id, before.id, f.admin.account.id, { amount: '3.42' }, await expenseSnapshot(f.event.id, f.admin.account.id));
       } finally {
         time.mockRestore();
       }
@@ -19681,7 +20018,7 @@ await eligibility.getStudentEligibility(
 
         const end = await setEventEnd(f, -DAY_MS);
         await createExpense(f, '2.13');
-        await finances.fileExpenses(f.event.id, f.admin.account.id);
+        await finances.fileExpenses(f.event.id, f.admin.account.id, await expenseSnapshot(f.event.id, f.admin.account.id));
         const filed = await readEvent(f.event.id);
         const evidence = await prisma.eventExpense.findMany({ where: { eventId: f.event.id } });
         expect(await read(f)).toMatchObject({ expenses: '2.13', refundDue: '21.37', expenseWindow: { state: 'FILED' } });

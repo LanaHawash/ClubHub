@@ -42,6 +42,9 @@ import type {
   PaymentMethod,
 } from '../api/eventPayments.types.ts'
 
+type PaymentStatusResource =
+  ReturnType<typeof useEventPaymentStatus>
+
 type Props = {
   accessToken: string
 
@@ -54,6 +57,7 @@ type Props = {
   clubName: string
 
   onRegistrationChanged: () => void
+  resource?: PaymentStatusResource
 }
 
 function formatDeadline(value: string) {
@@ -89,17 +93,21 @@ function EventPaymentContent({
   eventTitle,
   clubName,
   onRegistrationChanged,
+  resource,
 }: Props) {
+  const ownResource = useEventPaymentStatus(
+    accessToken,
+    registrationId,
+    !resource,
+  )
+
   const {
     registration,
     history,
     loading,
     error,
     refresh,
-  } = useEventPaymentStatus(
-    accessToken,
-    registrationId,
-  )
+  } = resource ?? ownResource
 
   const [method, setMethod] =
     useState<PaymentMethod>('ONLINE')
@@ -243,11 +251,13 @@ function EventPaymentContent({
       // Never assume that a network failure means
       // the backend did not create the payment.
 
-      refresh()
+     if (!resource) {
+  refresh()
+}
 
-      onRegistrationChanged()
+onRegistrationChanged()
 
-      submittingRef.current = false
+submittingRef.current = false
 
       setSubmitting(false)
     }

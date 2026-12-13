@@ -197,6 +197,7 @@ export type ManagementEvent = {
   registrationOpen: boolean
   registrationDeadlineAt: string | null
   capacity: number | null
+  confirmedAttendeeCount?: number | null
 
   eligibility: EventEligibility
 

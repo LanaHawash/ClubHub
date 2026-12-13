@@ -1407,11 +1407,72 @@ private async resumeSubmittedProposal(
   query: EventManagementQueryDto,
 ) {
   return this.prisma.$transaction(async (tx) => {
-    await this.clubAdminAssignments.assertCanManageClub(
-      clubId,
-      accountId,
-      tx,
+   const account = await tx.account.findUnique({
+  where: {
+    id: accountId,
+  },
+  select: {
+    id: true,
+    role: true,
+    status: true,
+  },
+});
+
+if (!account || account.status !== 'ACTIVE') {
+  throw new ForbiddenException(
+    'An active account is required.',
+  );
+}
+
+const isStaff =
+  account.role === 'SUPERVISOR' ||
+  account.role === 'DEANSHIP';
+
+if (account.role === 'STUDENT') {
+  await this.clubAdminAssignments.assertCanManageClub(
+    clubId,
+    accountId,
+    tx,
+  );
+} else if (account.role === 'SUPERVISOR') {
+  const supervisedClub = await tx.club.findFirst({
+    where: {
+      id: clubId,
+      status: 'ACTIVE',
+      supervisor: {
+        accountId,
+      },
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (!supervisedClub) {
+    throw new ForbiddenException(
+      'You do not supervise this active club.',
     );
+  }
+} else if (account.role === 'DEANSHIP') {
+  const club = await tx.club.findUnique({
+    where: {
+      id: clubId,
+    },
+    select: {
+      id: true,
+    },
+  });
+
+  if (!club) {
+    throw new NotFoundException(
+      'Club not found.',
+    );
+  }
+} else {
+  throw new ForbiddenException(
+    'You are not authorized to view these events.',
+  );
+}
 
     const page = query.page ?? 1;
     const limit = query.limit ?? 20;
@@ -1421,23 +1482,100 @@ const where: Prisma.EventWhereInput = {
     {
       clubId,
     },
-
     {
       collaborators: {
         some: {
           clubId,
+
+          ...(isStaff
+            ? {
+                status: 'ACCEPTED' as const,
+              }
+            : {}),
         },
       },
     },
   ],
 
-  ...(query.status
-        ? {
-            status: query.status,
-          }
-        : {}),
-    };
+  ...(isStaff
+    ? {
+        status: {
+          in: [
+            EventStatus.PUBLISHED,
+            EventStatus.CANCELLED,
+          ],
+        },
+      }
+    : {}),
 
+  ...(query.status
+    ? {
+        AND: [
+          {
+            status: query.status,
+          },
+        ],
+      }
+    : {}),
+};
+
+if (isStaff) {
+  const acceptedCollaborations = await tx.eventClub.findMany({
+    where: {
+      clubId,
+      status: 'ACCEPTED',
+      acceptedRevision: {
+        not: null,
+      },
+      event: {
+        status: {
+          in: [
+            EventStatus.PUBLISHED,
+            EventStatus.CANCELLED,
+          ],
+        },
+      },
+    },
+
+    select: {
+      eventId: true,
+      acceptedRevision: true,
+
+      event: {
+        select: {
+          revision: true,
+        },
+      },
+    },
+  });
+
+  const acceptedEventIds = acceptedCollaborations
+    .filter(
+      collaboration =>
+        collaboration.acceptedRevision ===
+        collaboration.event.revision,
+    )
+    .map(collaboration => collaboration.eventId);
+
+  where.AND = [
+    ...(query.status
+      ? [{ status: query.status }]
+      : []),
+
+    {
+      OR: [
+        {
+          clubId,
+        },
+        {
+          id: {
+            in: acceptedEventIds,
+          },
+        },
+      ],
+    },
+  ];
+}
     const total = await tx.event.count({
       where,
     });
@@ -1461,21 +1599,77 @@ const where: Prisma.EventWhereInput = {
       take: limit,
     });
 
-    return {
-      items: events.map(
-        (event) =>
-          this.formatManagementEvent(
+   const publishedEvents = events.filter(
+  event =>
+    event.status === EventStatus.PUBLISHED ||
+    event.status === EventStatus.CANCELLED,
+);
+
+const registrationCounts =
+  publishedEvents.length > 0
+    ? await tx.eventRegistration.groupBy({
+        by: ['eventId'],
+
+        where: {
+          eventId: {
+            in: publishedEvents.map(
+              event => event.id,
+            ),
+          },
+
+          participationType: 'ATTENDEE',
+
+          status: 'CONFIRMED',
+        },
+
+        _count: {
+          _all: true,
+        },
+      })
+    : [];
+
+const confirmedCounts = new Map(
+  registrationCounts.map(row => [
+    row.eventId,
+    row._count._all,
+  ]),
+);
+
+return {
+  items: events.map(event => ({
+   ...this.formatManagementEvent(
   event,
+  isStaff ? event.clubId : clubId,
 
-  clubId,
+  account.role === 'DEANSHIP'
+    ? {
+        accountId: account.id,
+        role: 'DEANSHIP',
+      }
+    : account.role === 'SUPERVISOR'
+      ? {
+          accountId: account.id,
+          role: 'SUPERVISOR',
+        }
+      : undefined,
 ),
-      ),
 
-      total,
-      page,
-      limit,
-    };
-  });
+    confirmedAttendeeCount:
+      event.status === EventStatus.PUBLISHED ||
+      event.status === EventStatus.CANCELLED
+        ? confirmedCounts.get(event.id) ?? 0
+        : null,
+  })),
+
+  total,
+  page,
+  limit,
+};
+  }, {
+  isolationLevel:
+    Prisma.TransactionIsolationLevel.RepeatableRead,
+});
+
 }
 
 async findManagedEvent(

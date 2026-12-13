@@ -31,26 +31,30 @@ type Props = {
   registrationId: string
 
   onChanged: () => void
+  initialPaymentOpen?: boolean
 }
 
 export default function StudentEventRegistrationDetails({
   accessToken,
   registrationId,
   onChanged,
+  initialPaymentOpen = false,
 }: Props) {
-  const {
-    registration,
-    history,
-    loading,
-    error,
-    refresh,
-  } = useEventPaymentStatus(
-    accessToken,
-    registrationId,
-  )
+  const paymentResource = useEventPaymentStatus(
+  accessToken,
+  registrationId,
+)
 
-  const [paymentOpen, setPaymentOpen] =
-    useState(false)
+const {
+  registration,
+  history,
+  loading,
+  error,
+  refresh,
+} = paymentResource
+
+ const [paymentOpen, setPaymentOpen] =
+  useState(initialPaymentOpen)
 
   function refreshAll() {
     refresh()
@@ -114,8 +118,7 @@ export default function StudentEventRegistrationDetails({
         {studentEventStatusLabel(registration)}
       </span>
 
-      <dl className="grid grid-cols-2 gap-3 text-sm">
-
+<dl className="grid grid-cols-1 gap-3 break-words text-sm sm:grid-cols-2">
         <div>
           <dt className="text-ink-2">
             Participation
@@ -214,14 +217,15 @@ export default function StudentEventRegistrationDetails({
           </Btn>
 
           {paymentOpen && (
-            <EventPaymentPanel
-              accessToken={accessToken}
-              registrationId={registration.id}
-              generation={registration.generation}
-              eventTitle={registration.event.title}
-              clubName={registration.event.club.name}
-              onRegistrationChanged={refreshAll}
-            />
+           <EventPaymentPanel
+  accessToken={accessToken}
+  registrationId={registration.id}
+  generation={registration.generation}
+  eventTitle={registration.event.title}
+  clubName={registration.event.club.name}
+  onRegistrationChanged={refreshAll}
+  resource={paymentResource}
+/>
           )}
 
         </div>

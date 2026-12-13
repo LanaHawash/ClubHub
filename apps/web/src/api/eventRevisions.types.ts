@@ -284,3 +284,33 @@ export type UpdatePublishedEventMinorInput = {
 
   imageUrl?: string | null
 }
+
+export type PendingEventRevisionDecision = {
+  eventId: string
+
+  revisionId: string
+
+  eventTitle: string
+
+  proposedRevision: number
+
+  baseRevision: number
+
+  round: number
+
+  kind: 'COLLABORATION' | 'APPROVAL'
+
+  clubId: string | null
+
+  submittedAt: string | null
+}
+
+export type PendingEventRevisionDecisionList = {
+  items: PendingEventRevisionDecision[]
+
+  total: number
+
+  page: number
+
+  limit: number
+}

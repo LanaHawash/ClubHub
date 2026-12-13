@@ -2,11 +2,11 @@
 
 ## 1. Sprint Overview
 
-**Project:** ClubHub  
-**Sprint:** Sprint 9 — Event Registrations and Capacity Management  
-**Acceptance date:** December 13, 2026  
+**Project:** ClubHub
+**Sprint:** Sprint 9 — Event Registrations and Capacity Management
+**Acceptance date:** December 13, 2026
 **Branch:** `feature/sprint-9-event-registrations`  
-**Implementation commit:** `0a54f4a`  
+**Implementation commit:** `0a54f4a`
 **Status:** Implementation and regression testing completed; pending team review and merge.
 
 ## 2. Completed Functionality

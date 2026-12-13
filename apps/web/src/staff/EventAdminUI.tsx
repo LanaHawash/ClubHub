@@ -29,7 +29,7 @@ export function Btn({
   const vs = {
     ink: 'bg-ink text-paper hover:bg-plum-2',
     primary: 'bg-ink text-paper hover:bg-plum-2',
-    rose: 'bg-rose text-white hover:bg-[#a33a55]',
+rose: 'bg-rose text-ink hover:bg-[#f482ad]',
     butter: 'bg-butter text-ink hover:bg-[#f8e283]',
     ghost: 'border border-ink/25 text-ink hover:bg-ink hover:text-paper',
     light: 'border border-white/30 text-white hover:bg-white hover:text-ink',
@@ -107,42 +107,17 @@ export function StatusChip({
   )
 }
 
-export function PageHead({
-  eyebrow,
-  title,
-  sub,
-  action,
-}: {
-  eyebrow: string
-  title: ReactNode
-  sub?: string
-  action?: ReactNode
-}) {
+export function PageHead({ eyebrow, title, action, sub }: { eyebrow: string; title: ReactNode; sub?: string; action?: ReactNode }) {
   return (
-    <div className="mb-8 flex items-end justify-between gap-4">
-  <div className="min-w-0 flex-1">
-        <Eyebrow className="mb-2 text-rose opacity-100">
-          {eyebrow}
-        </Eyebrow>
-
-        <h1 className="font-display text-5xl leading-none sm:text-6xl">
-          {title}
-        </h1>
-
-        {sub && (
-          <p className="mt-3 max-w-xl text-ink-2">
-            {sub}
-          </p>
-        )}
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+      <div>
+        <Eyebrow className="mb-2 text-rose opacity-100">{eyebrow}</Eyebrow>
+        <h1 className="font-display text-5xl leading-none sm:text-6xl">{title}</h1>
+        {sub && <p className="mt-3 max-w-xl text-ink-2">{sub}</p>}
       </div>
-
-      {action && (
-  <div className="shrink-0">
-    {action}
-  </div>
-)}
+      {action}
     </div>
-  )
+  );
 }
 
 export function Panel({
@@ -267,41 +242,15 @@ export function Bar({
   )
 }
 
-export function Field({
-  label,
-  hint,
-  err,
-  children,
-}: {
-  label: string
-  hint?: string
-  err?: string
-  children: ReactNode
-}) {
+export function Field({ label, hint, err, children }: { label: string; hint?: string; err?: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-sm font-semibold">
-        {label}
-      </span>
-
+      <span className="mb-1.5 block text-sm font-semibold">{label}</span>
       {children}
-
-      {hint && !err && (
-        <span className="mt-1.5 block text-xs text-ink-2">
-          {hint}
-        </span>
-      )}
-
-      {err && (
-        <span
-          role="alert"
-          className="mt-1.5 block text-sm font-medium text-[#6e1630]"
-        >
-          {err}
-        </span>
-      )}
+      {hint && !err && <span className="mt-1.5 block text-xs text-ink-2">{hint}</span>}
+      {err && <span role="alert" className="mt-1.5 block text-sm font-medium text-[#8a1f47]">{err}</span>}
     </label>
-  )
+  );
 }
 
 export function Empty({

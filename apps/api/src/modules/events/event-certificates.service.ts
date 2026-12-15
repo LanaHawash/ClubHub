@@ -45,17 +45,37 @@ import {
   EventAttendanceAccessService,
 } from './event-attendance-access.service';
 
+import {
+  EventRosterService,
+} from './event-roster.service';
+
+import {
+  getParticipatingEventClubIds,
+} from './event-organizer-participation.service';
+
+import {
+  StudentCertificatesQueryDto,
+} from './dto/student-certificates-query.dto';
+
+import {
+  BadRequestException,
+} from '@nestjs/common';
+
+
 @Injectable()
 export class EventCertificatesService {
   private readonly templateVersion =
     'clubhub-certificate-v1';
 
-  constructor(
-    private readonly prisma: PrismaService,
+ constructor(
+  private readonly prisma: PrismaService,
 
-    private readonly attendanceAccess:
-      EventAttendanceAccessService,
-  ) {}
+  private readonly attendanceAccess:
+    EventAttendanceAccessService,
+
+  private readonly roster:
+    EventRosterService,
+) {}
 
   private inconsistentAttendance(): never {
     throw new ConflictException({
@@ -65,6 +85,364 @@ export class EventCertificatesService {
         'The finalized attendance records are inconsistent.',
     });
   }
+
+  async getCertificateOverview(
+  eventId: string,
+  accountId: string,
+  query: StudentCertificatesQueryDto,
+) {
+  const page = query.page ?? 1;
+  const limit = query.limit ?? 20;
+
+  const skip = (page - 1) * limit;
+
+  if (
+    !Number.isSafeInteger(page) ||
+    page < 1 ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 100 ||
+    !Number.isSafeInteger(skip) ||
+    skip > 2_147_483_647
+  ) {
+    throw new BadRequestException({
+      code: 'INVALID_CERTIFICATE_PAGINATION',
+
+      message:
+        'The pagination parameters are invalid.',
+    });
+  }
+
+  return withEventTransactionRetry(() =>
+    this.prisma.$transaction(
+      async tx => {
+        await lockEventWithClubs(
+          tx,
+          eventId,
+        );
+
+        const event =
+          await tx.event.findUnique({
+            where: {
+              id: eventId,
+            },
+
+            include: {
+              collaborators: {
+                select: {
+                  clubId: true,
+                  status: true,
+                  acceptedRevision: true,
+                },
+              },
+            },
+          });
+
+        if (
+          !event ||
+          (
+            event.status !== 'PUBLISHED' &&
+            event.status !== 'CANCELLED'
+          )
+        ) {
+          throw new NotFoundException(
+            'Published event not found.',
+          );
+        }
+
+        const access =
+          await this.roster.resolveAccess(
+            tx,
+            accountId,
+            event.clubId,
+
+            getParticipatingEventClubIds(
+              event,
+            ),
+          );
+
+        const now =
+          await getEventTransactionTime(tx);
+
+        const conclusion =
+          await resolveEventExpenseConclusion(
+            tx,
+            event,
+          );
+
+        const concluded = Boolean(
+          event.startsAt &&
+          conclusion &&
+          conclusion >= event.startsAt &&
+          now >= conclusion,
+        );
+
+        const attendanceEnabled =
+          isAttendanceEnabled(event);
+
+        let eligibleCount: number | null =
+          null;
+
+        if (event.attendanceFinalizedAt) {
+          const snapshot =
+            parseAttendanceFinalizationSnapshot(
+              event.attendanceFinalizationSnapshot,
+
+              event.revision,
+
+              event.attendanceFinalizedAt,
+            );
+
+          eligibleCount =
+            snapshot.participants.filter(
+              participant =>
+                participant.status === 'PRESENT',
+            ).length;
+        }
+
+        const where:
+          Prisma.CertificateWhereInput = {
+            registration: {
+              eventId,
+            },
+          };
+
+        const issuedCount =
+          await tx.certificate.count({
+            where,
+          });
+
+        const certificates =
+          await tx.certificate.findMany({
+            where,
+
+            select: {
+              id: true,
+
+              certificateNumber: true,
+
+              issuedAt: true,
+
+              templateVersion: true,
+
+              snapshot: true,
+
+              registrationId: true,
+
+              generation: true,
+
+              attendanceId: true,
+
+              registration: {
+                select: {
+                  accountId: true,
+
+                  account: {
+                    select: {
+                      universityStudent: {
+                        select: {
+                          id: true,
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+
+            orderBy: [
+              { issuedAt: 'desc' },
+              { id: 'desc' },
+            ],
+
+            skip,
+
+            take: limit,
+          });
+
+        const items = certificates.map(
+          certificate => {
+            const snapshot =
+              certificate.snapshot as {
+                version?: number;
+
+                certificateNumber?: string;
+
+                issuedAt?: string;
+
+                templateVersion?: string;
+
+                recipient?: {
+                  accountId?: string;
+                  studentId?: string;
+                  name?: string;
+                };
+
+                event?: {
+                  id?: string;
+                };
+
+                participation?: {
+                  type?: string;
+                  registrationId?: string;
+                  generation?: number;
+                };
+
+                attendance?: {
+                  id?: string;
+                };
+              } | null;
+
+            const recipient =
+              snapshot?.recipient;
+
+            const participation =
+              snapshot?.participation;
+
+            const student =
+              certificate.registration
+                .account.universityStudent;
+
+            if (
+              !snapshot ||
+
+              snapshot.version !== 1 ||
+
+              snapshot.certificateNumber !==
+                certificate.certificateNumber ||
+
+              snapshot.issuedAt !==
+                certificate.issuedAt.toISOString() ||
+
+              snapshot.templateVersion !==
+                certificate.templateVersion ||
+
+              snapshot.event?.id !== eventId ||
+
+              !student ||
+
+              recipient?.accountId !==
+                certificate.registration.accountId ||
+
+              recipient?.studentId !==
+                student.id ||
+
+              typeof recipient?.name !==
+                'string' ||
+
+              recipient.name.trim().length === 0 ||
+
+              participation?.registrationId !==
+                certificate.registrationId ||
+
+              participation?.generation !==
+                certificate.generation ||
+
+              snapshot.attendance?.id !==
+                certificate.attendanceId ||
+
+              (
+                participation?.type !==
+                  'ATTENDEE' &&
+
+                participation?.type !==
+                  'ORGANIZER'
+              )
+            ) {
+              throw new ConflictException({
+                code: 'CERTIFICATE_SNAPSHOT_INVALID',
+
+                message:
+                  'The certificate information is unavailable.',
+              });
+            }
+
+            return {
+              id: certificate.id,
+
+              certificateNumber:
+                certificate.certificateNumber,
+
+              recipientName:
+                recipient.name,
+
+              participationType:
+                participation.type,
+
+              issuedAt:
+                certificate.issuedAt.toISOString(),
+            };
+          },
+        );
+
+        const canIssue =
+  access === 'PRIMARY_ADMIN' &&
+
+  attendanceEnabled &&
+
+  concluded &&
+
+  event.attendanceFinalizedAt !== null &&
+
+  event.certificatesIssuedAt === null &&
+
+  issuedCount === 0;
+
+        const state =
+          event.certificatesIssuedAt
+            ? 'ISSUED'
+            : !attendanceEnabled
+              ? 'NOT_APPLICABLE'
+              : event.attendanceFinalizedAt
+                ? 'FINALIZED'
+                : 'NOT_FINALIZED';
+
+        return {
+          eventId: event.id,
+
+          eventTitle: event.title,
+
+          access,
+
+          state,
+
+          canIssue,
+
+          concluded,
+
+          attendanceFinalizedAt:
+            event.attendanceFinalizedAt,
+
+          certificatesIssuedAt:
+            event.certificatesIssuedAt,
+
+          summary: {
+            eligibleCount,
+
+            issuedCount,
+          },
+
+          items,
+
+          pagination: {
+            page,
+            limit,
+
+            total: issuedCount,
+
+            totalPages:
+              Math.ceil(issuedCount / limit),
+          },
+        };
+      },
+
+      {
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.ReadCommitted,
+      },
+    ),
+  );
+}
 
   async issueCertificates(
     eventId: string,

@@ -52,7 +52,7 @@ export class EventRosterService {
 
   ) {}
 
-  private async resolveAccess(
+ async resolveAccess(
     tx: Prisma.TransactionClient,
 
     accountId: string,

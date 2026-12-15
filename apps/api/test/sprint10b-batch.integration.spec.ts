@@ -24,6 +24,9 @@ import {
 } from '../src/generated/prisma/client';
 import { EventCertificatesService } from '../src/modules/events/event-certificates.service';
 import { EventAttendanceAccessService } from '../src/modules/events/event-attendance-access.service';
+import {
+  EventRosterService,
+} from '../src/modules/events/event-roster.service';
 
 describe('Sprint 10B certificate batch', () => {
   let app: INestApplication;
@@ -775,10 +778,11 @@ describe('Sprint 10B certificate batch', () => {
           },
         },
       });
-      const service = new EventCertificatesService(
-        db as unknown as PrismaService,
-        app.get(EventAttendanceAccessService),
-      );
+     const service = new EventCertificatesService(
+  db as unknown as PrismaService,
+  app.get(EventAttendanceAccessService),
+  app.get(EventRosterService),
+);
       await expect(
         service.issueCertificates(id, admin.account.id),
       ).rejects.toMatchObject({ code: stage === 'rows' ? 'P2002' : 'P2003' });

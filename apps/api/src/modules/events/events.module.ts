@@ -62,6 +62,10 @@ import { EventCertificatesService } from './event-certificates.service';
 
 import { EventCertificatesController } from './event-certificates.controller';
 
+import { StudentCertificatesService } from './student-certificates.service';
+
+import { StudentCertificatesController } from './student-certificates.controller';
+
 @Module({
   imports: [
     AuthModule,
@@ -84,6 +88,7 @@ import { EventCertificatesController } from './event-certificates.controller';
     EventRosterController,
     EventAttendanceController,
     EventCertificatesController,
+    StudentCertificatesController,
     EventWithdrawalsController,
     EventCancellationController,
     EventRevisionsController,
@@ -109,6 +114,7 @@ import { EventCertificatesController } from './event-certificates.controller';
     EventAttendanceAccessService,
     EventAttendanceService,
     EventCertificatesService,
+    StudentCertificatesService,
     EventFinancesService,
     EventInvitationsService,
     EventNotificationsService,

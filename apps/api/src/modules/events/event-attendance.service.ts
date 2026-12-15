@@ -40,6 +40,9 @@ import {
   EventAttendanceAccessService,
 } from './event-attendance-access.service';
 
+import {
+  parseAttendanceFinalizationSnapshot,
+} from '../../shared/events/event-attendance-snapshot';
 
 import {
   isAttendanceEnabled,
@@ -57,6 +60,10 @@ import {
   digestEventInvitationToken,
 } from '../../shared/events/event-invitation-credentials';
 
+import {
+  EventAttendanceAttemptsService,
+} from './event-attendance-attempts.service';
+
 @Injectable()
 export class EventAttendanceService {
   constructor(
@@ -64,6 +71,9 @@ export class EventAttendanceService {
 
     private readonly attendanceAccess:
       EventAttendanceAccessService,
+
+      private readonly attendanceAttempts:
+  EventAttendanceAttemptsService,
   ) {}
 
   async recordQrAttendance(
@@ -79,18 +89,39 @@ export class EventAttendanceService {
     );
   }
 
-  async recordShortCodeAttendance(
-    eventId: string,
-    accountId: string,
-    shortCode: string,
-  ) {
-    return this.recordCredentialAttendance(
+ async recordShortCodeAttendance(
+  eventId: string,
+  accountId: string,
+  shortCode: string,
+) {
+  try {
+    return await this.recordCredentialAttendance(
       eventId,
       accountId,
       AttendanceMethod.SHORT_CODE,
       shortCode,
     );
+  } catch (error) {
+    if (error instanceof BadRequestException) {
+      const response = error.getResponse();
+
+      if (
+        typeof response === 'object' &&
+        response !== null &&
+        'code' in response &&
+        response.code ===
+          'INVALID_ATTENDANCE_CREDENTIAL'
+      ) {
+        this.attendanceAttempts.recordFailure(
+          eventId,
+          accountId,
+        );
+      }
+    }
+
+    throw error;
   }
+}
 
   private async loadEvent(
     tx: Prisma.TransactionClient,
@@ -149,7 +180,13 @@ export class EventAttendanceService {
               accountId,
             );
 
-          const now =
+            if (method === AttendanceMethod.SHORT_CODE) {
+  this.attendanceAttempts.assertAllowed(
+    eventId,
+    accountId,
+  );
+}
+         const now =
             await getEventTransactionTime(tx);
 
           if (!isAttendanceRecordingOpen(event, now)) {
@@ -555,16 +592,39 @@ try {
             });
           }
 
-          if (event.attendanceFinalizedAt) {
-            return {
-              eventId,
-              attendanceFinalizedAt:
-                event.attendanceFinalizedAt,
-              attendanceFinalizedByAccountId:
-                event.attendanceFinalizedByAccountId,
-              alreadyFinalized: true,
-            };
-          }
+         if (event.attendanceFinalizedAt) {
+  const snapshot =
+    parseAttendanceFinalizationSnapshot(
+      event.attendanceFinalizationSnapshot,
+      event.revision,
+      event.attendanceFinalizedAt,
+    );
+
+  const presentCount =
+    snapshot.participants.filter(
+      participant => participant.status === 'PRESENT',
+    ).length;
+
+  return {
+    eventId,
+
+    attendanceFinalizedAt:
+      event.attendanceFinalizedAt,
+
+    attendanceFinalizedByAccountId:
+      event.attendanceFinalizedByAccountId,
+
+    totalConfirmed:
+      snapshot.participants.length,
+
+    presentCount,
+
+    absentCount:
+      snapshot.participants.length - presentCount,
+
+    alreadyFinalized: true,
+  };
+}
 
           const now =
             await getEventTransactionTime(tx);
@@ -601,6 +661,8 @@ try {
 
           let presentCount = 0;
 
+          const finalizedParticipants: Prisma.InputJsonObject[] = [];
+
           for (const registration of registrations) {
             const attendance =
               registration.attendanceRecords.find(
@@ -609,9 +671,18 @@ try {
                   registration.generation,
               );
 
-            if (!attendance) {
-              continue;
-            }
+           if (!attendance) {
+  finalizedParticipants.push({
+    registrationId: registration.id,
+    generation: registration.generation,
+    eventRevision: event.revision,
+    participationType: registration.participationType,
+    attendanceId: null,
+    status: 'ABSENT',
+  });
+
+  continue;
+}
 
             if (
               attendance.eventRevision !==
@@ -630,23 +701,38 @@ try {
               });
             }
 
-            if (
-              attendance.status ===
-              AttendanceStatus.PRESENT
-            ) {
-              presentCount++;
-            }
+           const present =
+  attendance.status === AttendanceStatus.PRESENT;
+
+if (present) {
+  presentCount++;
+}
+
+finalizedParticipants.push({
+  registrationId: registration.id,
+  generation: registration.generation,
+  eventRevision: event.revision,
+  participationType: registration.participationType,
+  attendanceId: attendance.id,
+  status: present ? 'PRESENT' : 'ABSENT',
+});
           }
 
           const updated = await tx.event.update({
             where: {
               id: eventId,
             },
-            data: {
-              attendanceFinalizedAt: now,
-              attendanceFinalizedByAccountId:
-                accountId,
-            },
+           data: {
+  attendanceFinalizedAt: now,
+  attendanceFinalizedByAccountId: accountId,
+
+  attendanceFinalizationSnapshot: {
+    version: 1,
+    eventRevision: event.revision,
+    finalizedAt: now.toISOString(),
+    participants: finalizedParticipants,
+  },
+},
             select: {
               attendanceFinalizedAt: true,
               attendanceFinalizedByAccountId: true,
@@ -671,6 +757,183 @@ try {
       ),
     );
   }
+
+  private async getFinalizedRoster(
+  tx: Prisma.TransactionClient,
+  event: Awaited<
+    ReturnType<EventAttendanceService['loadEvent']>
+  >,
+  access: 'PRIMARY_ADMIN' | 'COLLABORATOR_ADMIN',
+) {
+  if (!event.attendanceFinalizedAt) {
+    throw new ConflictException(
+      'Attendance has not been finalized.',
+    );
+  }
+
+  const snapshot =
+    parseAttendanceFinalizationSnapshot(
+      event.attendanceFinalizationSnapshot,
+      event.revision,
+      event.attendanceFinalizedAt,
+    );
+
+  const registrations =
+    await tx.eventRegistration.findMany({
+      where: {
+        eventId: event.id,
+
+        id: {
+          in: snapshot.participants.map(
+            participant =>
+              participant.registrationId,
+          ),
+        },
+      },
+
+      select: {
+        id: true,
+
+        account: {
+          select: {
+            universityStudent: {
+              select: {
+                fullName: true,
+                universityId: true,
+              },
+            },
+          },
+        },
+
+        attendanceRecords: {
+          select: {
+            id: true,
+            generation: true,
+            eventRevision: true,
+            participationType: true,
+            status: true,
+            method: true,
+            markedAt: true,
+          },
+        },
+      },
+    });
+
+  const registrationMap = new Map(
+    registrations.map(
+      registration => [
+        registration.id,
+        registration,
+      ],
+    ),
+  );
+
+  const items =
+    snapshot.participants.map(participant => {
+      const registration =
+        registrationMap.get(
+          participant.registrationId,
+        );
+
+      if (!registration) {
+        throw new ConflictException({
+          code: 'ATTENDANCE_SNAPSHOT_INVALID',
+          message:
+            'A finalized registration is unavailable.',
+        });
+      }
+
+      const attendance =
+        participant.attendanceId === null
+          ? null
+          : registration.attendanceRecords.find(
+              record =>
+                record.id ===
+                participant.attendanceId,
+            );
+
+      if (
+        participant.attendanceId !== null &&
+        (
+          !attendance ||
+          attendance.generation !==
+            participant.generation ||
+          attendance.eventRevision !==
+            participant.eventRevision ||
+          attendance.participationType !==
+            participant.participationType ||
+          (
+            attendance.status ===
+              AttendanceStatus.PRESENT
+          ) !== (
+            participant.status === 'PRESENT'
+          ) ||
+          !isAttendanceMethodAllowed(
+            event,
+            attendance.method,
+          )
+        )
+      ) {
+        throw new ConflictException({
+          code: 'ATTENDANCE_SNAPSHOT_INVALID',
+          message:
+            'A finalized attendance record is inconsistent.',
+        });
+      }
+
+      return {
+        registrationId:
+          participant.registrationId,
+
+        generation:
+          participant.generation,
+
+        participationType:
+          participant.participationType,
+
+        student:
+          registration.account.universityStudent,
+
+        attendanceStatus:
+          participant.status,
+
+        method:
+          attendance?.method ?? null,
+
+        markedAt:
+          attendance?.markedAt ?? null,
+      };
+    });
+
+  const presentCount = items.filter(
+    item => item.attendanceStatus === 'PRESENT',
+  ).length;
+
+  return {
+    eventId: event.id,
+    title: event.title,
+    deliveryMode: event.deliveryMode,
+    access,
+
+    recordingOpen: false,
+    canFinalize: false,
+
+    attendanceFinalizedAt:
+      event.attendanceFinalizedAt,
+
+    certificatesIssuedAt:
+      event.certificatesIssuedAt,
+
+    summary: {
+      totalConfirmed: items.length,
+      presentCount,
+      notRecordedCount: 0,
+      absentCount: items.length - presentCount,
+    },
+
+    items,
+  };
+}
 
   async getAttendanceRoster(
     eventId: string,
@@ -700,6 +963,13 @@ try {
             });
           }
 
+          if (event.attendanceFinalizedAt) {
+  return this.getFinalizedRoster(
+    tx,
+    event,
+    access,
+  );
+}
           const now =
             await getEventTransactionTime(tx);
 

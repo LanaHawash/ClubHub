@@ -56,7 +56,7 @@ import { EventRevisionDecisionsController } from './event-revision-decisions.con
 import { EventAttendanceAccessService } from './event-attendance-access.service';
 import { EventAttendanceService } from './event-attendance.service';
 import { EventAttendanceController } from './event-attendance.controller';
-
+import { EventAttendanceAttemptsService } from './event-attendance-attempts.service';
 @Module({
   imports: [
     AuthModule,
@@ -105,6 +105,7 @@ import { EventAttendanceController } from './event-attendance.controller';
     EventFinancesService,
     EventInvitationsService,
     EventNotificationsService,
+    EventAttendanceAttemptsService,
   ],
 })
 export class EventsModule {}

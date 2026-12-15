@@ -535,6 +535,8 @@ model Event {
   attendanceFinalizedAt          DateTime? @db.Timestamptz(6)
   attendanceFinalizedByAccountId String?   @db.Uuid
 
+  attendanceFinalizationSnapshot Json?
+
   attendanceFinalizedByAccount Account? @relation("EventAttendanceFinalizedBy", fields: [attendanceFinalizedByAccountId], references: [id], onDelete: Restrict)
 
   // Sprint 10: Certificate batch issuance

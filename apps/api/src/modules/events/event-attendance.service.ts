@@ -94,33 +94,12 @@ export class EventAttendanceService {
   accountId: string,
   shortCode: string,
 ) {
-  try {
-    return await this.recordCredentialAttendance(
-      eventId,
-      accountId,
-      AttendanceMethod.SHORT_CODE,
-      shortCode,
-    );
-  } catch (error) {
-    if (error instanceof BadRequestException) {
-      const response = error.getResponse();
-
-      if (
-        typeof response === 'object' &&
-        response !== null &&
-        'code' in response &&
-        response.code ===
-          'INVALID_ATTENDANCE_CREDENTIAL'
-      ) {
-        this.attendanceAttempts.recordFailure(
-          eventId,
-          accountId,
-        );
-      }
-    }
-
-    throw error;
-  }
+  return this.recordCredentialAttendance(
+    eventId,
+    accountId,
+    AttendanceMethod.SHORT_CODE,
+    shortCode,
+  );
 }
 
   private async loadEvent(
@@ -159,6 +138,23 @@ export class EventAttendanceService {
     });
   }
 
+  private isInvalidCredentialError(
+  error: unknown,
+): boolean {
+  if (!(error instanceof BadRequestException)) {
+    return false;
+  }
+
+  const response = error.getResponse();
+
+  return (
+    typeof response === 'object' &&
+    response !== null &&
+    'code' in response &&
+    response.code === 'INVALID_ATTENDANCE_CREDENTIAL'
+  );
+}
+
   private async recordCredentialAttendance(
     eventId: string,
     accountId: string,
@@ -180,12 +176,6 @@ export class EventAttendanceService {
               accountId,
             );
 
-            if (method === AttendanceMethod.SHORT_CODE) {
-  this.attendanceAttempts.assertAllowed(
-    eventId,
-    accountId,
-  );
-}
          const now =
             await getEventTransactionTime(tx);
 
@@ -204,6 +194,13 @@ export class EventAttendanceService {
                 'This attendance method is not allowed.',
             });
           }
+
+          this.attendanceAttempts.assertAllowed(
+  eventId,
+  accountId,
+);
+
+try {
 
           const credentialWhere:
             Prisma.EventInvitationWhereInput =
@@ -370,6 +367,16 @@ try {
             ...attendance,
             alreadyRecorded: false,
           };
+          } catch (error) {
+  if (this.isInvalidCredentialError(error)) {
+    this.attendanceAttempts.recordFailure(
+      eventId,
+      accountId,
+    );
+  }
+
+  throw error;
+}
         },
 
         {

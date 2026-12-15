@@ -57,6 +57,11 @@ import { EventAttendanceAccessService } from './event-attendance-access.service'
 import { EventAttendanceService } from './event-attendance.service';
 import { EventAttendanceController } from './event-attendance.controller';
 import { EventAttendanceAttemptsService } from './event-attendance-attempts.service';
+
+import { EventCertificatesService } from './event-certificates.service';
+
+import { EventCertificatesController } from './event-certificates.controller';
+
 @Module({
   imports: [
     AuthModule,
@@ -78,6 +83,7 @@ import { EventAttendanceAttemptsService } from './event-attendance-attempts.serv
     EventRevisionDecisionsController,
     EventRosterController,
     EventAttendanceController,
+    EventCertificatesController,
     EventWithdrawalsController,
     EventCancellationController,
     EventRevisionsController,
@@ -102,6 +108,7 @@ import { EventAttendanceAttemptsService } from './event-attendance-attempts.serv
     EventFinanceAccessService,
     EventAttendanceAccessService,
     EventAttendanceService,
+    EventCertificatesService,
     EventFinancesService,
     EventInvitationsService,
     EventNotificationsService,

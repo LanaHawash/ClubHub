@@ -181,6 +181,11 @@ model Account {
   profilePhotoUrl     String?             @db.Text
   eventRegistrations  EventRegistration[]
 
+  attendanceMarks           Attendance[]  @relation("AttendanceMarkedBy")
+  attendanceFinalizedEvents Event[]       @relation("EventAttendanceFinalizedBy")
+  certificatesIssuedEvents  Event[]       @relation("EventCertificatesIssuedBy")
+  issuedCertificates        Certificate[] @relation("CertificateIssuedBy")
+
   eventRegistrationHistoryActions EventRegistrationHistory[] @relation("EventRegistrationHistoryActor")
   eventWithdrawalRequests         EventWithdrawalRequest[]   @relation("EventWithdrawalRequestedBy")
   eventWithdrawalDecisions        EventWithdrawalRequest[]   @relation("EventWithdrawalDecidedBy")
@@ -357,6 +362,17 @@ enum EventParticipationType {
   ORGANIZER
 }
 
+enum AttendanceMethod {
+  QR
+  SHORT_CODE
+  MANUAL
+}
+
+enum AttendanceStatus {
+  PRESENT
+  NOT_RECORDED
+}
+
 enum EventRegistrationTier {
   MEMBER
   NON_MEMBER
@@ -514,6 +530,18 @@ model Event {
 
   // Future attendance and certificate configuration
   issuesCertificate Boolean @default(false)
+
+  // Sprint 10: Attendance finalization
+  attendanceFinalizedAt          DateTime? @db.Timestamptz(6)
+  attendanceFinalizedByAccountId String?   @db.Uuid
+
+  attendanceFinalizedByAccount Account? @relation("EventAttendanceFinalizedBy", fields: [attendanceFinalizedByAccountId], references: [id], onDelete: Restrict)
+
+  // Sprint 10: Certificate batch issuance
+  certificatesIssuedAt          DateTime? @db.Timestamptz(6)
+  certificatesIssuedByAccountId String?   @db.Uuid
+
+  certificatesIssuedByAccount Account? @relation("EventCertificatesIssuedBy", fields: [certificatesIssuedByAccountId], references: [id], onDelete: Restrict)
 
   // Proposal version and approval lifecycle
   revision      Int       @default(1)
@@ -689,6 +717,8 @@ model EventRegistration {
   withdrawalRequests EventWithdrawalRequest[]
   refunds            EventRefund[]
   invitations        EventInvitation[]
+  attendanceRecords  Attendance[]
+  certificate        Certificate?
   registeredAt       DateTime                   @default(now()) @db.Timestamptz(6)
   createdAt          DateTime                   @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime                   @updatedAt @db.Timestamptz(6)
@@ -792,9 +822,9 @@ model EventRefund {
 
   status EventRefundStatus @default(REQUIRED)
 
-  providerRefundRef String? @db.VarChar(255)
+  providerRefundRef  String? @db.VarChar(255)
   currentOperationId String? @unique @db.VarChar(255)
-  idempotencyKey    String  @unique @db.VarChar(255)
+  idempotencyKey     String  @unique @db.VarChar(255)
 
   requestedAt DateTime  @default(now()) @db.Timestamptz(6)
   completedAt DateTime? @db.Timestamptz(6)
@@ -868,8 +898,8 @@ model EventRevisionCollaborator {
 
   acceptedBy Account? @relation("EventRevisionCollaboratorAcceptedBy", fields: [acceptedById], references: [id], onDelete: Restrict)
 
-  decidedAt DateTime? @db.Timestamptz(6)
-  decisionNote String? @db.Text
+  decidedAt    DateTime? @db.Timestamptz(6)
+  decisionNote String?   @db.Text
 
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
@@ -966,6 +996,8 @@ model EventInvitation {
   generation     Int
 
   registration EventRegistration @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+
+  attendanceRecords Attendance[]
 
   kind EventInvitationKind
 
@@ -1443,4 +1475,71 @@ model PaymentProviderEvent {
   @@unique([provider, providerEventId])
   @@index([paymentAttemptId, receivedAt])
   @@index([status, receivedAt])
+}
+
+// ======================================================
+// Sprint 10: Event attendance
+// ======================================================
+
+model Attendance {
+  id String @id @default(uuid()) @db.Uuid
+
+  registrationId String            @db.Uuid
+  registration   EventRegistration @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+
+  generation    Int
+  eventRevision Int
+
+  status            AttendanceStatus
+  method            AttendanceMethod
+  participationType EventParticipationType
+
+  markedByAccountId String  @db.Uuid
+  markedByAccount   Account @relation("AttendanceMarkedBy", fields: [markedByAccountId], references: [id], onDelete: Restrict)
+
+  markedAt DateTime @db.Timestamptz(6)
+
+  invitationId String?          @db.Uuid
+  invitation   EventInvitation? @relation(fields: [invitationId], references: [id], onDelete: Restrict)
+
+  certificate Certificate?
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@unique([registrationId, generation])
+  @@index([markedByAccountId])
+  @@index([invitationId])
+}
+
+// ======================================================
+// Sprint 10: Event certificates
+// ======================================================
+
+model Certificate {
+  id String @id @default(uuid()) @db.Uuid
+
+  registrationId String            @unique @db.Uuid
+  registration   EventRegistration @relation(fields: [registrationId], references: [id], onDelete: Restrict)
+
+  generation Int
+
+  attendanceId String     @unique @db.Uuid
+  attendance   Attendance @relation(fields: [attendanceId], references: [id], onDelete: Restrict)
+
+  certificateNumber String @unique @db.VarChar(255)
+
+  issuedByAccountId String  @db.Uuid
+  issuedByAccount   Account @relation("CertificateIssuedBy", fields: [issuedByAccountId], references: [id], onDelete: Restrict)
+
+  issuedAt DateTime @db.Timestamptz(6)
+
+  snapshot        Json
+  templateVersion String @db.VarChar(100)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([issuedByAccountId])
+  @@index([issuedAt])
 }

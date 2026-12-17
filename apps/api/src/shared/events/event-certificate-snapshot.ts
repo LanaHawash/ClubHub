@@ -3,6 +3,10 @@ import {
   Prisma,
 } from '../../generated/prisma/client';
 
+import type {
+  EventCertificateConfiguration,
+} from './event-certificate-configuration';
+
 export interface CertificateSnapshotInput {
   certificateNumber: string;
 
@@ -37,15 +41,22 @@ export interface CertificateSnapshotInput {
     name: string;
   }>;
 
-  issuedAt: Date;
-  templateVersion: string;
+ issuedAt: Date;
+
+templateVersion: string;
+
+certificateConfiguration?:
+  EventCertificateConfiguration;
 }
 
 export function buildCertificateSnapshot(
   input: CertificateSnapshotInput,
 ): Prisma.InputJsonObject {
-  return {
-    version: 1,
+ return {
+  version:
+    input.certificateConfiguration === undefined
+      ? 1
+      : 2,
 
     certificateNumber: input.certificateNumber,
 
@@ -102,5 +113,13 @@ export function buildCertificateSnapshot(
     issuedAt: input.issuedAt.toISOString(),
 
     templateVersion: input.templateVersion,
+
+    ...(input.certificateConfiguration === undefined
+  ? {}
+  : {
+      certificateConfiguration: {
+        ...input.certificateConfiguration,
+      },
+    }),
   };
 }

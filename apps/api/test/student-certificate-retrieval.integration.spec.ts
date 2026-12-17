@@ -377,6 +377,7 @@ describe('Student certificate retrieval', () => {
       participationType: s.participation.type,
       primaryClub: s.primaryClub,
       issuedAt: c.issuedAt.toISOString(),
+      documentAvailable: true,
     };
     return {
       summary,
@@ -385,6 +386,12 @@ describe('Student certificate retrieval', () => {
         recipientName: s.recipient.name,
         collaboratingClubs: s.collaboratingClubs,
         templateVersion: c.templateVersion,
+        ...(s.version === 2
+  ? {
+      certificateConfiguration:
+        s.certificateConfiguration,
+    }
+  : {}),
       },
     };
   }

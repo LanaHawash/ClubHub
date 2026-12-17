@@ -7,7 +7,13 @@ import {
   Query,
   Req,
   UseGuards,
+  Res,
+StreamableFile,
 } from '@nestjs/common';
+
+import type {
+  Response,
+} from 'express';
 
 import {
   AccountRole,
@@ -61,6 +67,51 @@ export class StudentCertificatesController {
       query,
     );
   }
+
+  @Get('certificates/:id/download')
+@Header('Cache-Control', 'private, no-store')
+@Header('Pragma', 'no-cache')
+@Header('X-Content-Type-Options', 'nosniff')
+async downloadOwnCertificate(
+  @Param('id', ParseUUIDPipe)
+  certificateId: string,
+
+  @Req()
+  request: AuthenticatedRequest,
+
+  @Res({ passthrough: true })
+  response: Response,
+) {
+  const document =
+    await this.certificates
+      .downloadOwnCertificate(
+        certificateId,
+
+        request.user.id,
+      );
+
+  response.setHeader(
+    'Content-Type',
+
+    'application/pdf',
+  );
+
+  response.setHeader(
+    'Content-Disposition',
+
+    `attachment; filename="${document.filename}"`,
+  );
+
+  response.setHeader(
+    'Content-Length',
+
+    document.pdf.length,
+  );
+
+  return new StreamableFile(
+    document.pdf,
+  );
+}
 
   @Get('certificates/:id')
   @Header('Cache-Control', 'private, no-store')

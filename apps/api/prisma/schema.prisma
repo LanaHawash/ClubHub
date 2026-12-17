@@ -529,7 +529,9 @@ model Event {
   currency     String  @default("ILS") @db.VarChar(3)
 
   // Future attendance and certificate configuration
-  issuesCertificate Boolean @default(false)
+  // Attendance and certificate configuration
+  issuesCertificate        Boolean @default(false)
+  certificateConfiguration Json?
 
   // Sprint 10: Attendance finalization
   attendanceFinalizedAt          DateTime? @db.Timestamptz(6)

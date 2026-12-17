@@ -66,6 +66,22 @@ import { StudentCertificatesService } from './student-certificates.service';
 
 import { StudentCertificatesController } from './student-certificates.controller';
 
+import {
+  CertificatePdfService,
+} from './certificate-pdf.service';
+
+import {
+  CertificateChromiumRendererService,
+} from './certificate-chromium-renderer.service';
+
+import {
+  EventCertificateConfigurationService,
+} from './event-certificate-configuration.service';
+
+import {
+  EventCertificateConfigurationController,
+} from './event-certificate-configuration.controller';
+
 @Module({
   imports: [
     AuthModule,
@@ -88,6 +104,7 @@ import { StudentCertificatesController } from './student-certificates.controller
     EventRosterController,
     EventAttendanceController,
     EventCertificatesController,
+    EventCertificateConfigurationController,
     StudentCertificatesController,
     EventWithdrawalsController,
     EventCancellationController,
@@ -114,7 +131,10 @@ import { StudentCertificatesController } from './student-certificates.controller
     EventAttendanceAccessService,
     EventAttendanceService,
     EventCertificatesService,
+    EventCertificateConfigurationService,
     StudentCertificatesService,
+    CertificatePdfService,
+    CertificateChromiumRendererService,
     EventFinancesService,
     EventInvitationsService,
     EventNotificationsService,

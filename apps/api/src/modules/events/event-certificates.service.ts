@@ -6,6 +6,17 @@ import {
 
 import { randomUUID } from 'node:crypto';
 
+import { isDeepStrictEqual } from 'node:util';
+
+import type {
+  EventCertificateConfiguration,
+} from '../../shared/events/event-certificate-configuration';
+
+import {
+  CertificatePdfService,
+  type CertificatePdfData,
+} from './certificate-pdf.service';
+
 import {
   AttendanceStatus,
   Prisma,
@@ -50,6 +61,11 @@ import {
 } from './event-roster.service';
 
 import {
+  createDefaultCertificateConfiguration,
+  normalizeCertificateConfiguration,
+} from '../../shared/events/event-certificate-configuration';
+
+import {
   getParticipatingEventClubIds,
 } from './event-organizer-participation.service';
 
@@ -60,14 +76,47 @@ import {
 import {
   BadRequestException,
 } from '@nestjs/common';
+import {
+  CUSTOM_CERTIFICATE_TEMPLATE_VERSION,
+} from './certificate-html-template';
 
+export interface CertificateIssuanceResult {
+  eventId: string;
+  issuedAt: Date;
+  issuedByAccountId: string | null;
+  issuedCount: number;
+  alreadyIssued: boolean;
+}
+
+type PreparedCertificateIssuance =
+  | {
+      kind: 'already-issued';
+      result: CertificateIssuanceResult;
+    }
+  | {
+      kind: 'prepared';
+
+      eventId: string;
+      accountId: string;
+      issuedAt: Date;
+
+      certificateConfiguration:
+        EventCertificateConfiguration;
+
+      certificates:
+        Prisma.CertificateCreateManyInput[];
+
+      documents: CertificatePdfData[];
+
+      authoritativeInputs: unknown;
+    };
 
 @Injectable()
 export class EventCertificatesService {
-  private readonly templateVersion =
-    'clubhub-certificate-v1';
+ private readonly templateVersion =
+  CUSTOM_CERTIFICATE_TEMPLATE_VERSION;
 
- constructor(
+constructor(
   private readonly prisma: PrismaService,
 
   private readonly attendanceAccess:
@@ -75,6 +124,9 @@ export class EventCertificatesService {
 
   private readonly roster:
     EventRosterService,
+
+  private readonly certificatePdf:
+    CertificatePdfService,
 ) {}
 
   private inconsistentAttendance(): never {
@@ -302,14 +354,16 @@ export class EventCertificatesService {
             const student =
               certificate.registration
                 .account.universityStudent;
+if (
+  !snapshot ||
 
-            if (
-              !snapshot ||
+  (
+    snapshot.version !== 1 &&
+    snapshot.version !== 2
+  ) ||
 
-              snapshot.version !== 1 ||
-
-              snapshot.certificateNumber !==
-                certificate.certificateNumber ||
+  snapshot.certificateNumber !==
+    certificate.certificateNumber ||
 
               snapshot.issuedAt !==
                 certificate.issuedAt.toISOString() ||
@@ -356,6 +410,24 @@ export class EventCertificatesService {
                   'The certificate information is unavailable.',
               });
             }
+
+            if (snapshot.version === 2) {
+  try {
+    normalizeCertificateConfiguration(
+      (
+        snapshot as unknown as
+          Record<string, unknown>
+      ).certificateConfiguration,
+    );
+  } catch {
+    throw new ConflictException({
+      code: 'CERTIFICATE_SNAPSHOT_INVALID',
+
+      message:
+        'The certificate information is unavailable.',
+    });
+  }
+}
 
             return {
               id: certificate.id,
@@ -444,13 +516,11 @@ export class EventCertificatesService {
   );
 }
 
-  async issueCertificates(
-    eventId: string,
-    accountId: string,
-  ) {
-    return withEventTransactionRetry(() =>
-      this.prisma.$transaction(
-        async tx => {
+ private async prepareIssuanceLocked(
+  tx: Prisma.TransactionClient,
+  eventId: string,
+  accountId: string,
+): Promise<PreparedCertificateIssuance> {
           await lockEventWithClubs(tx, eventId);
 
           const event = await tx.event.findUnique({
@@ -494,7 +564,7 @@ export class EventCertificatesService {
               tx,
               event,
               accountId,
-            );
+            );///////
 
           if (!isAttendanceEnabled(event)) {
             throw new ConflictException({
@@ -547,20 +617,30 @@ export class EventCertificatesService {
                 },
               });
 
-            return {
-              eventId,
+          return {
+  kind: 'already-issued',
 
-              issuedAt:
-                event.certificatesIssuedAt,
+  result: {
+    eventId,
 
-              issuedByAccountId:
-                event.certificatesIssuedByAccountId,
+    issuedAt:
+      event.certificatesIssuedAt,
 
-              issuedCount,
+    issuedByAccountId:
+      event.certificatesIssuedByAccountId,
 
-              alreadyIssued: true,
-            };
+    issuedCount,
+
+    alreadyIssued: true,
+  },
+};
           }
+
+          const certificateConfiguration =
+  normalizeCertificateConfiguration(
+    event.certificateConfiguration ??
+      createDefaultCertificateConfiguration(),
+  );
 
           const snapshot =
             parseAttendanceFinalizationSnapshot(
@@ -644,6 +724,7 @@ export class EventCertificatesService {
           const certificates:
             Prisma.CertificateCreateManyInput[] = [];
 
+            const certificateDocuments: CertificatePdfData[] = [];
         for (const participant of snapshot.participants) {
   const registration =
     registrationsById.get(
@@ -719,8 +800,9 @@ export class EventCertificatesService {
     this.inconsistentAttendance();
   }
 
-            const certificateNumber =
-              `CH-${randomUUID()}`;
+           const certificateId = randomUUID();
+const certificateNumber =
+  `CH-${randomUUID()}`;
 
             const certificateSnapshot =
               buildCertificateSnapshot({
@@ -773,13 +855,16 @@ export class EventCertificatesService {
 
                 issuedAt: now,
 
-                templateVersion:
-                  this.templateVersion,
+               templateVersion:
+  this.templateVersion,
+
+certificateConfiguration,
               });
 
-            certificates.push({
-              registrationId:
-                participant.registrationId,
+           certificates.push({
+  id: certificateId,
+  registrationId:
+    participant.registrationId,
 
               generation:
                 participant.generation,
@@ -798,46 +883,263 @@ export class EventCertificatesService {
 
               templateVersion:
                 this.templateVersion,
-            });
+              });
+          certificateDocuments.push({
+  id: certificateId,
+
+  certificateNumber,
+
+  recipientName:
+    recipient.fullName,
+
+  participationType:
+    participant.participationType,
+
+  event: {
+    title: event.title,
+
+    startsAt:
+      event.startsAt.toISOString(),
+
+    endsAt:
+      event.endsAt?.toISOString() ?? null,
+
+    startDate:
+      event.startDate
+        ?.toISOString()
+        .slice(0, 10) ?? null,
+
+    endDate:
+      event.endDate
+        ?.toISOString()
+        .slice(0, 10) ?? null,
+  },
+
+  primaryClub: {
+    id: event.club.id,
+
+    name: event.club.name,
+  },
+
+  collaboratingClubs:
+    collaboratingClubs.map(club => ({
+      id: club.id,
+
+      name: club.name,
+    })),
+
+  issuedAt:
+    now.toISOString(),
+
+  templateVersion:
+    this.templateVersion,
+
+  certificateConfiguration,
+});
+
           }
 
-          if (certificates.length > 0) {
-            await tx.certificate.createMany({
-              data: certificates,
-            });
-          }
 
-          await tx.event.update({
-            where: {
-              id: eventId,
-            },
+return {
+  kind: 'prepared',
 
-            data: {
-              certificatesIssuedAt: now,
+  eventId,
 
-              certificatesIssuedByAccountId:
-                accountId,
-            },
-          });
+  accountId,
 
-          return {
+  issuedAt: now,
+
+  certificateConfiguration,
+
+  certificates,
+
+  documents: certificateDocuments,
+
+  authoritativeInputs: {
+    eventId: event.id,
+
+    revision: event.revision,
+
+    status: event.status,
+
+    issuesCertificate:
+      event.issuesCertificate,
+
+    cancelledAt:
+      event.cancelledAt,
+
+    legacyHistorical:
+      event.legacyHistorical,
+
+    registrationOpen:
+      event.registrationOpen,
+
+    title: event.title,
+
+    category: event.category,
+
+    startsAt: event.startsAt,
+
+    endsAt: event.endsAt,
+
+    startDate: event.startDate,
+
+    endDate: event.endDate,
+
+    conclusion,
+
+    attendanceFinalizedAt:
+      event.attendanceFinalizedAt,
+
+    attendanceFinalizationSnapshot:
+      snapshot,
+
+    certificateConfiguration,
+
+    templateVersion:
+      this.templateVersion,
+
+    primaryClub: event.club,
+
+    collaboratingClubs,
+
+    registrations: registrations
+      .map(registration => ({
+        id: registration.id,
+
+        account: registration.account,
+
+        attendanceRecords:
+          [...registration.attendanceRecords]
+            .sort((a, b) =>
+              a.id.localeCompare(b.id),
+            ),
+      }))
+      .sort((a, b) =>
+        a.id.localeCompare(b.id),
+      ),
+  },
+};
+}
+
+private async validatePreparedDocuments(
+  documents: CertificatePdfData[],
+): Promise<void> {
+  if (documents.length === 0) {
+    await this.certificatePdf.assertDocumentAvailable(
+      this.templateVersion,
+    );
+
+    return;
+  }
+
+  for (const document of documents) {
+    await this.certificatePdf.render(document);
+  }
+}
+
+async issueCertificates(
+  eventId: string,
+  accountId: string,
+): Promise<CertificateIssuanceResult> {
+  const transactionOptions = {
+    isolationLevel:
+      Prisma.TransactionIsolationLevel.ReadCommitted,
+  };
+
+  const prepared =
+    await withEventTransactionRetry(() =>
+      this.prisma.$transaction(
+        tx =>
+          this.prepareIssuanceLocked(
+            tx,
             eventId,
-
-            issuedAt: now,
-
-            issuedByAccountId: accountId,
-
-            issuedCount: certificates.length,
-
-            alreadyIssued: false,
-          };
-        },
-
-        {
-          isolationLevel:
-            Prisma.TransactionIsolationLevel.ReadCommitted,
-        },
+            accountId,
+          ),
+        transactionOptions,
       ),
     );
+
+  if (prepared.kind === 'already-issued') {
+    return prepared.result;
   }
+
+  // Render outside the database transaction.
+  await this.validatePreparedDocuments(
+    prepared.documents,
+  );
+
+  // Reacquire locks and verify that the authoritative
+  // certificate information has not changed.
+  return withEventTransactionRetry(() =>
+    this.prisma.$transaction(
+      async tx => {
+        const current =
+          await this.prepareIssuanceLocked(
+            tx,
+            eventId,
+            accountId,
+          );
+
+        if (current.kind === 'already-issued') {
+          return current.result;
+        }
+
+        if (
+          !isDeepStrictEqual(
+            current.authoritativeInputs,
+            prepared.authoritativeInputs,
+          )
+        ) {
+          throw new ConflictException({
+            code: 'CERTIFICATE_ISSUANCE_STATE_CHANGED',
+
+            message:
+              'Certificate information changed during issuance. Please retry.',
+          });
+        }
+
+        if (prepared.certificates.length > 0) {
+          await tx.certificate.createMany({
+            data: prepared.certificates,
+          });
+        }
+
+        await tx.event.update({
+          where: {
+            id: eventId,
+          },
+
+          data: {
+            certificateConfiguration: {
+              ...prepared.certificateConfiguration,
+            },
+
+            certificatesIssuedAt:
+              prepared.issuedAt,
+
+            certificatesIssuedByAccountId:
+              accountId,
+          },
+        });
+
+        return {
+          eventId,
+
+          issuedAt:
+            prepared.issuedAt,
+
+          issuedByAccountId:
+            accountId,
+
+          issuedCount:
+            prepared.certificates.length,
+
+          alreadyIssued: false,
+        };
+      },
+      transactionOptions,
+    ),
+  );
+}
 }

@@ -23,6 +23,10 @@ import type {
 } from '../../generated/prisma/client';
 
 import {
+  resolveEventCertificateConfiguration,
+} from '../../shared/events/event-certificate-configuration';
+
+import {
   PrismaService,
 } from '../../shared/prisma/prisma.service';
 
@@ -2379,6 +2383,29 @@ for (const approval of approvals) {
     });
   }
 }
+
+if (
+  event.certificatesIssuedAt !== null &&
+  event.issuesCertificate !==
+    candidate.issuesCertificate
+) {
+  throw new ConflictException({
+    code: 'CERTIFICATE_CONFIGURATION_LOCKED',
+
+    message:
+      'The certificate setting cannot be changed after certificate issuance.',
+  });
+}
+
+const certificateConfiguration =
+  event.certificatesIssuedAt === null
+    ? resolveEventCertificateConfiguration(
+        candidate.issuesCertificate,
+
+        event.certificateConfiguration,
+      )
+    : undefined;
+
   /*
    * Preserve the approved pricing, eligibility
    * and registration configuration.
@@ -2433,6 +2460,17 @@ for (const approval of approvals) {
 
       issuesCertificate:
         candidate.issuesCertificate,
+
+        ...(certificateConfiguration === undefined
+  ? {}
+  : {
+      certificateConfiguration:
+        certificateConfiguration === null
+          ? Prisma.DbNull
+          : {
+              ...certificateConfiguration,
+            },
+    }),
 
       /*
        * Preserve current online meeting link.

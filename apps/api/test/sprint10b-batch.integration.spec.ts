@@ -28,6 +28,10 @@ import {
   EventRosterService,
 } from '../src/modules/events/event-roster.service';
 
+import {
+  CertificatePdfService,
+} from '../src/modules/events/certificate-pdf.service';
+
 describe('Sprint 10B certificate batch', () => {
   let app: INestApplication;
   let prisma: PrismaService;
@@ -503,6 +507,34 @@ describe('Sprint 10B certificate batch', () => {
     const after = await read(id);
     expect(after).toEqual({
       ...frozen,
+      certificateConfiguration: {
+  version: 1,
+
+  layout: 'classic',
+
+  title: 'Certificate of Participation',
+
+  presentedToLabel: 'Presented to',
+
+  description: null,
+
+  preparedBy: null,
+
+  hostingInstitution: null,
+
+  presenter: null,
+
+  appearance: {
+    backgroundColor: '#FFFDF7',
+    textColor: '#1A1028',
+    accentColor: '#8A5A24',
+    borderStyle: 'double',
+  },
+
+  showEventDate: true,
+
+  signOff: null,
+},
       updatedAt: after.updatedAt,
       certificatesIssuedAt: new Date(res.body.issuedAt),
       certificatesIssuedByAccountId: admin.account.id,
@@ -523,10 +555,10 @@ describe('Sprint 10B certificate batch', () => {
         issuedByAccountId: admin.account.id,
         issuedAt: after.certificatesIssuedAt,
         certificateNumber: expect.stringMatching(/.+/),
-        templateVersion: expect.stringMatching(/.+/),
+       templateVersion: 'clubhub-certificate-v2',
       });
-      expect(c.snapshot).toEqual({
-        version: 1,
+     expect(c.snapshot).toEqual({
+  version: 2,
         certificateNumber: c.certificateNumber,
         recipient: {
           accountId: reg.accountId,
@@ -553,6 +585,34 @@ describe('Sprint 10B certificate batch', () => {
         collaboratingClubs: [{ id: partner.id, name: partner.name }],
         issuedAt: res.body.issuedAt,
         templateVersion: c.templateVersion,
+        certificateConfiguration: {
+  version: 1,
+
+  layout: 'classic',
+
+  title: 'Certificate of Participation',
+
+  presentedToLabel: 'Presented to',
+
+  description: null,
+
+  preparedBy: null,
+
+  hostingInstitution: null,
+
+  presenter: null,
+
+  appearance: {
+    backgroundColor: '#FFFDF7',
+    textColor: '#1A1028',
+    accentColor: '#8A5A24',
+    borderStyle: 'double',
+  },
+
+  showEventDate: true,
+
+  signOff: null,
+},
       });
     }
     await prisma.universityStudent.update({
@@ -778,10 +838,11 @@ describe('Sprint 10B certificate batch', () => {
           },
         },
       });
-     const service = new EventCertificatesService(
+    const service = new EventCertificatesService(
   db as unknown as PrismaService,
   app.get(EventAttendanceAccessService),
   app.get(EventRosterService),
+  app.get(CertificatePdfService),
 );
       await expect(
         service.issueCertificates(id, admin.account.id),
@@ -803,7 +864,10 @@ describe('Sprint 10B certificate batch', () => {
         }),
       );
     await issue(id).expect(200);
-    expect(clock).toHaveBeenCalledTimes(2);
+// First preparation attempt fails with P2034.
+// Retried preparation succeeds.
+// Final commit revalidates using a new transaction.
+    expect(clock).toHaveBeenCalledTimes(3);
     expect(await rows(id)).toHaveLength(2);
   });
 });

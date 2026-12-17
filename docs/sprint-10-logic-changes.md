@@ -183,3 +183,144 @@ Update companion specification only where necessary; preserve original plan and 
 - Latest visual authority: https://www.figma.com/make/Hu6QufNMrwAnl6BdL1zUwt/Bootstrap-Imported-Project?t=j7sr0t3xKHQJv2ub-1 . Previous connector retrieval returned only first 200 of 372 source references, no images. Exact template, scanner, attendance controls and profile history/calendar source remain unverified. Full Make source access/ZIP is a prerequisite to exact frontend/PDF implementation; do not substitute older Make or approximate visually.
 
 These two Markdown files are planning deliverables for placement under `docs/`. No GitHub commit, migration execution, production code change, Figma edit or independent test run was performed. Business scope is approved; proposed technical defaults and the design retrieval blocker are explicitly identified. No implementation owner or deadline has been silently assigned.
+
+
+
+## Certificate Customization Amendment — 17 December 2026
+
+### Authority and scope
+
+This amendment extends the certificate configuration, presentation and document-generation requirements of Sprint 10.
+
+All previously approved attendance, registration, payment, collaboration, certificate eligibility, finalization, issuance and ownership requirements remain unchanged unless explicitly amended below.
+
+The original Figma project remains authoritative for the overall ClubHub interface.
+
+Supplementary Figma certificate reference:
+
+https://www.figma.com/make/SuD0P7rZPDrIKSoGgkLQ43/University-Club-Hub-Interface--Copy-
+
+This supplementary reference applies exclusively to certificate design and configuration.
+
+### Approved business decisions
+
+| ID | Decision |
+|---|---|
+| CERT-01 | Each certificate-enabled event has one shared certificate configuration. |
+| CERT-02 | Initial certificate configuration is created by the primary club administrator during event creation. |
+| CERT-03 | Effective administrators of the primary club and accepted collaborating clubs can modify the configuration before certificate issuance. |
+| CERT-04 | Attendance finalization does not lock certificate configuration. |
+| CERT-05 | Certificate issuance permanently locks the event certificate configuration, including completed zero-recipient issuance batches. |
+| CERT-06 | The primary club administrator retains exclusive batch issuance authority. |
+| CERT-07 | All eligible verified participants receive certificates through the existing batch issuance workflow. |
+| CERT-08 | Recipient names are populated automatically from official ClubHub student records. Administrators cannot manually select or override recipient identities. |
+| CERT-09 | Issued certificate content and design remain immutable. |
+| CERT-10 | Students can preview and download only their own issued certificates as PDFs. They cannot edit them. |
+| CERT-11 | Existing student certificate sections and certificate blocks remain in their established Figma locations. Selecting a certificate opens its full customized preview and download action. |
+| CERT-12 | Certificate customization does not change attendance eligibility, registration status, payments, QR credentials or certificate ownership. |
+
+### Initial certificate configuration scope
+
+The following configuration properties are within the initial implementation scope, subject to further assessment and exact supplementary Figma mapping:
+
+- Certificate layout and template.
+- Certificate title.
+- Presentation wording, such as Presented to.
+- Certificate-specific description or recognition message.
+- Presenter name.
+- Presenter professional title.
+- Presenter affiliation or organization.
+- Prepared-by attribution.
+- Hosting institution.
+- Background color.
+- Text and accent colors.
+- Decorative borders and trims.
+- Optional sign-off information.
+- Optional event-date visibility.
+
+The recipient-name area remains blank or displays a placeholder during configuration.
+
+The actual recipient name is populated automatically during issuance.
+
+The authoritative event title, event dates, participating clubs and official ClubHub identity are obtained from existing platform records.
+
+Certificate-specific descriptions are independent of the public event description.
+
+The exact field names, limits, defaults, available layouts and design controls remain subject to technical assessment.
+
+### Historical preservation
+
+The final certificate configuration must be preserved in the immutable issued certificate snapshot.
+
+Subsequent changes to student names, club names, event information, instructor affiliations or platform templates must not alter previously issued certificate content.
+
+Existing certificate identity, ownership, participation type and attendance provenance must remain intact.
+
+Attendee and organizer recognition must continue to follow the previously approved participation rules.
+
+### Technical proposals pending verification
+
+- Store one editable configuration against the event.
+- Capture the final configuration inside the existing Certificate snapshot during batch issuance.
+- Serialize configuration updates and certificate issuance using the existing event transaction locking conventions.
+- Introduce narrowly scoped certificate-only editing without modifying unrelated event information.
+- Assess whether certificate-only changes can bypass ordinary event revision and reapproval workflows without affecting registrations or credentials.
+- Evaluate the rendering technology for customizable templates and correct Arabic and mixed-language text.
+- Preserve compatibility with existing certificate snapshot and template versions.
+
+These technical proposals do not authorize unrelated changes to earlier sprints.
+
+### Existing implementation and QA status
+
+Attendance, finalization, atomic certificate issuance, student retrieval, ownership and protected download infrastructure have already been implemented.
+
+Latest targeted testing:
+
+- Existing regression baseline: 234 passed.
+- Protected download and issuance integration: 13 passed.
+- PDF renderer: 7 passed, 3 failed.
+
+The remaining renderer failures concern Arabic and mixed-language text rendering and PDF inspection.
+
+The current fixed certificate renderer remains an intermediate implementation and must not be accepted as the final customizable certificate solution.
+
+No previously applied database migration may be modified for this amendment.
+
+### Existing implementation and QA status
+
+Sprint 10B backend implementation is complete.
+
+Verified on 17 December 2026:
+
+- Backend build passed.
+- TypeScript compilation passed.
+- All 14 certificate test suites passed together.
+- All 243 certificate tests passed.
+- Certificate configuration and immutable snapshots verified.
+- Historical PDFKit v1 rendering verified.
+- Customizable Chromium v2 rendering verified.
+- Arabic, English and mixed-language rendering verified.
+- Atomic two-phase issuance and transaction retry verified.
+- Concurrent issuance and configuration changes verified.
+- Fifty-recipient issuance verified using a controlled renderer.
+- Browser lifecycle recovery and rendering deadlines verified.
+- Backend startup and all seven certificate routes verified.
+- Unauthorized browser access returned HTTP 401.
+- Authenticated certificate retrieval returned HTTP 200.
+- Empty student certificate state verified.
+
+Manual browser PDF download, certificate designer alignment,
+student preview and complete frontend workflow verification
+are deferred to Sprint 10D.
+
+Remaining technical considerations:
+
+- Production deployment requires Chromium and system dependencies.
+- Actual Chromium throughput for large batches remains unmeasured.
+- Operating-system process recovery remains an operational concern.
+- PostgreSQL client.query() deprecation warning requires future review.
+- Arabic semantic extraction is verified against existing test fixtures.
+- Exact supplementary Figma design alignment remains pending.
+
+No previously applied migration was modified as part of
+the certificate customization implementation.

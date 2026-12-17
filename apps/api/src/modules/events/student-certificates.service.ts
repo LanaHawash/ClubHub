@@ -17,6 +17,18 @@ import {
   StudentCertificatesQueryDto,
 } from './dto/student-certificates-query.dto';
 
+import {
+  CertificatePdfService,
+} from './certificate-pdf.service';
+
+import {
+  normalizeCertificateConfiguration,
+} from '../../shared/events/event-certificate-configuration';
+
+import type {
+  EventCertificateConfiguration,
+} from '../../shared/events/event-certificate-configuration';
+
 const certificateSelect = {
   id: true,
   registrationId: true,
@@ -52,9 +64,12 @@ type CertificateRecord =
 
 @Injectable()
 export class StudentCertificatesService {
-  constructor(
-    private readonly prisma: PrismaService,
-  ) {}
+ constructor(
+  private readonly prisma: PrismaService,
+
+  private readonly certificatePdf:
+    CertificatePdfService,
+) {}
 
   private invalidSnapshot(): never {
     throw new InternalServerErrorException({
@@ -173,7 +188,10 @@ export class StudentCertificatesService {
       this.requireObject(snapshot.primaryClub);
 
     if (
-      snapshot.version !== 1 ||
+  (
+    snapshot.version !== 1 &&
+    snapshot.version !== 2
+  ) ||
 
       snapshot.certificateNumber !==
         certificate.certificateNumber ||
@@ -207,15 +225,32 @@ event.id !==
       this.invalidSnapshot();
     }
 
-    const participationType =
-      participation.type;
+   const participationType = participation.type;
 
-    if (
-      participationType !== 'ATTENDEE' &&
-      participationType !== 'ORGANIZER'
-    ) {
-      this.invalidSnapshot();
-    }
+if (
+  participationType !== 'ATTENDEE' &&
+  participationType !== 'ORGANIZER'
+) {
+  this.invalidSnapshot();
+}
+
+const validatedParticipationType:
+  'ATTENDEE' | 'ORGANIZER' = participationType;
+
+
+  let certificateConfiguration:
+  EventCertificateConfiguration | undefined;
+
+if (snapshot.version === 2) {
+  try {
+    certificateConfiguration =
+      normalizeCertificateConfiguration(
+        snapshot.certificateConfiguration,
+      );
+  } catch {
+    this.invalidSnapshot();
+  }
+}
 
     if (
       !Array.isArray(
@@ -271,7 +306,7 @@ event.id !==
           this.nullableCalendarDate(event.endDate),
       },
 
-      participationType,
+      participationType: validatedParticipationType,
 
       primaryClub: {
         id:
@@ -288,6 +323,12 @@ event.id !==
 
       templateVersion:
         certificate.templateVersion,
+
+        ...(certificateConfiguration === undefined
+  ? {}
+  : {
+      certificateConfiguration,
+    }),
     };
   }
 
@@ -352,28 +393,54 @@ event.id !==
         },
       );
 
-    const items = certificates.map(
-      certificate => {
-        const detail =
-          this.toCertificateDetail(certificate);
+   const details = certificates.map(
+  certificate =>
+    this.toCertificateDetail(certificate),
+);
 
-        return {
-          id: detail.id,
+const templateVersions = [
+  ...new Set(
+    details.map(
+      detail => detail.templateVersion,
+    ),
+  ),
+];
 
-          certificateNumber:
-            detail.certificateNumber,
+const availabilityByVersion =
+  new Map<string, boolean>();
 
-          event: detail.event,
-
-          participationType:
-            detail.participationType,
-
-          primaryClub: detail.primaryClub,
-
-          issuedAt: detail.issuedAt,
-        };
-      },
+for (const templateVersion of templateVersions) {
+  const available =
+    await this.certificatePdf.isDocumentAvailable(
+      templateVersion,
     );
+
+  availabilityByVersion.set(
+    templateVersion,
+    available,
+  );
+}
+
+const items = details.map(detail => ({
+  id: detail.id,
+
+  certificateNumber:
+    detail.certificateNumber,
+
+  event: detail.event,
+
+  participationType:
+    detail.participationType,
+
+  primaryClub: detail.primaryClub,
+
+  issuedAt: detail.issuedAt,
+
+  documentAvailable:
+    availabilityByVersion.get(
+      detail.templateVersion,
+    ) ?? false,
+}));
 
     return {
       items,
@@ -389,31 +456,78 @@ event.id !==
     };
   }
 
-  async getOwnCertificate(
-    certificateId: string,
-    accountId: string,
-  ) {
-    const certificate =
-      await this.prisma.certificate.findFirst({
-        where: {
-          id: certificateId,
+private async getValidatedOwnCertificate(
+  certificateId: string,
+  accountId: string,
+) {
+  const certificate =
+    await this.prisma.certificate.findFirst({
+      where: {
+        id: certificateId,
 
-          registration: {
-            accountId,
-          },
+        registration: {
+          accountId,
         },
+      },
 
-        select: certificateSelect,
-      });
+      select: certificateSelect,
+    });
 
-    if (!certificate) {
-      throw new NotFoundException(
-        'Certificate not found.',
-      );
-    }
-
-    return this.toCertificateDetail(
-      certificate,
+  if (!certificate) {
+    throw new NotFoundException(
+      'Certificate not found.',
     );
   }
+
+  return this.toCertificateDetail(
+    certificate,
+  );
+}
+
+async getOwnCertificate(
+  certificateId: string,
+  accountId: string,
+) {
+  const detail =
+    await this.getValidatedOwnCertificate(
+      certificateId,
+      accountId,
+    );
+
+  return {
+    ...detail,
+
+    documentAvailable:
+      await this.certificatePdf.isDocumentAvailable(
+        detail.templateVersion,
+      ),
+  };
+}
+
+async downloadOwnCertificate(
+  certificateId: string,
+  accountId: string,
+) {
+  const certificate =
+    await this.getValidatedOwnCertificate(
+      certificateId,
+      accountId,
+    );
+
+  await this.certificatePdf.assertDocumentAvailable(
+    certificate.templateVersion,
+  );
+
+  const pdf =
+    await this.certificatePdf.render(
+      certificate,
+    );
+
+  return {
+    pdf,
+
+    filename:
+      `certificate-${certificate.id}.pdf`,
+  };
+}
 }

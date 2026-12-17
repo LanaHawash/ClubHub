@@ -1,11 +1,11 @@
 # ClubHub — Sprint 10 Attendance, Certificates & Event Activity History
 ## Technical specification, implementation plan, frontend migration ledger and acceptance contract
 
-**Date:** 15 December 2026  
-**Status:** Business decisions approved; technical contract proposed for implementation; exact Figma mapping pending source access.  
-**Baseline:** `main` at `010cc37bd8d6d08a8f704d0778f8ec71e19775c0` (all three remote branches were identical at the previous planning check).  
-**Companion:** `sprint-10-logic-changes.md`  
-**Goal:** Close the event lifecycle with verified attendance, earned certificates and event-exclusive student history.  
+**Date:** 15 December 2026
+**Status:** Business decisions approved; technical contract proposed for implementation; exact Figma mapping pending source access.
+**Baseline:** `main` at `010cc37bd8d6d08a8f704d0778f8ec71e19775c0` (all three remote branches were identical at the previous planning check).
+**Companion:** `sprint-10-logic-changes.md`
+**Goal:** Close the event lifecycle with verified attendance, earned certificates and event-exclusive student history.
 **Demo:** A primary or collaborating administrator checks in a participant; the primary administrator finalizes attendance after conclusion and issues certificates; the student views and downloads the correct certificate and sees the event in the profile history/calendar.
 
 ## Contents
@@ -247,3 +247,70 @@ Approved policy: D10-01 through D10-07 in companion. Proposed implementation cho
 * Actual schema, roster, invitation, lifecycle and time source paths in §1.3; credential format and eligibility helpers reopened during document preparation.
 * Lana's seven decisions and event-only Student Profile clarification, 15 December 2026 planning conversation.
 * Latest Figma Make URL in §9; incomplete retrieval explicitly recorded. Earlier Figma design references are not a replacement for latest source.
+
+
+## Sprint 10C — Student Activity History and Calendar Implementation Report
+- **Completion date:** December 18, 2026
+- **Implementation status:** Backend completed and regression verified.
+- **Frontend integration:** Scheduled for Sprint 10D.
+
+### Implemented functionality
+
+- Authenticated student activity retrieval through `GET /students/me/activity`.
+- Event-only activity history covering all existing event categories.
+- Current and historical registration states.
+- Registration generations and lifecycle transitions.
+- Voluntary and material-change withdrawal history.
+- Historical attendee and organizer participation.
+- Verified attendance and finalized attendance outcomes.
+- Earned certificate references supporting historical v1 and customizable v2 certificates.
+- Historical event reconstruction using verified publication approvals, applied revisions and immutable certificate snapshots.
+- Preservation of earned activity following supported club archival, membership expiration and board turnover.
+- Category filtering and deterministic pagination.
+- Calendar date-range filtering using the Asia/Hebron timezone.
+- Multiday event overlap and daylight-saving handling.
+- Explicit privacy-safe response projections.
+- Read-only activity retrieval without payment reconciliation or certificate rendering.
+
+### Database and architecture
+
+The implementation reuses existing database models and lifecycle records. No new database migrations, ActivityHistory tables or external dependencies were introduced for Sprint 10C.
+
+### Defects identified and corrected
+
+**BUG-10C-01 — Original publication history reconstruction**
+
+Implemented historical publication recovery using completed approval rounds, publication timestamps, consistent proposal snapshots and the authoritative applied revision chain.
+
+**BUG-10C-02 — PostgreSQL session timezone conversion**
+
+Corrected the shared event conclusion helper to return epoch milliseconds for date-only conclusions, eliminating the observed session-dependent timestamp decoding error while preserving the existing conclusion priority and Asia/Hebron timezone.
+
+### Automated QA results
+
+| Test suite | Passed | Total |
+|---|---:|---:|
+| Student activity unit tests | 32 | 32 |
+| Student activity integration tests — T12 | 64 | 64 |
+| Student calendar integration tests — T13 | 26 | 26 |
+| Sprint 10C total | 122 | 122 |
+| Full backend regression | 2092 | 2092 |
+
+Full backend regression: 77 of 77 test suites passed.
+
+Backend build and TypeScript compilation passed.
+
+All automated integration tests were executed against the isolated `clubhub_test` database on localhost port 5433.
+
+### Remaining considerations
+
+- Pending registration expiration continues to rely on the existing expiration scheduler.
+- Historical information without reliable stored evidence is not reconstructed.
+- Historical publication recovery relies on retained approval evidence and existing publication invariants.
+- Large participant sets passed functional integration testing; production-scale performance benchmarking remains outstanding.
+- The PostgreSQL client.query deprecation warning remains an existing technical maintenance consideration.
+- Student Profile activity and calendar integration, Figma alignment and manual browser certificate verification remain scheduled for Sprint 10D.
+
+### Conclusion
+
+Sprint 10C backend implementation and automated verification are complete. All 122 new activity and calendar tests and all 2092 backend regression tests passed. Frontend acceptance verification remains part of Sprint 10D.

@@ -63,9 +63,13 @@ import { EventCertificatesService } from './event-certificates.service';
 import { EventCertificatesController } from './event-certificates.controller';
 
 import { StudentCertificatesService } from './student-certificates.service';
-
+import {
+  StudentEventActivityService,
+} from './student-event-activity.service';
 import { StudentCertificatesController } from './student-certificates.controller';
-
+import {
+  StudentEventActivityController,
+} from './student-event-activity.controller';
 import {
   CertificatePdfService,
 } from './certificate-pdf.service';
@@ -106,6 +110,7 @@ import {
     EventCertificatesController,
     EventCertificateConfigurationController,
     StudentCertificatesController,
+    StudentEventActivityController,
     EventWithdrawalsController,
     EventCancellationController,
     EventRevisionsController,
@@ -133,6 +138,7 @@ import {
     EventCertificatesService,
     EventCertificateConfigurationService,
     StudentCertificatesService,
+    StudentEventActivityService,
     CertificatePdfService,
     CertificateChromiumRendererService,
     EventFinancesService,

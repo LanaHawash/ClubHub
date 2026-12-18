@@ -12,6 +12,7 @@ import { formatCardDate } from '../utils/formatCardDate'
 import { clubTone, getClubInitials } from '../utils/clubPresentation'
 import StudentProfilePhoto from '../components/StudentProfilePhoto'
 import StudentEventCalendar from '../components/StudentEventCalendar'
+import StudentCertificates from '../components/StudentCertificates'
 import { SectionHead } from '../components/FigmaUI'
 import { Btn } from '../components/PaymentUI'
 
@@ -629,6 +630,8 @@ const profileClubs =
           <SectionHead eyebrow="Activity history" title="My calendar" />
           <StudentEventCalendar accessToken={accessToken} />
         </section>
+
+        <StudentCertificates accessToken={accessToken} />
 
       </div>
 

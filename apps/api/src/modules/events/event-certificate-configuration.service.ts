@@ -39,10 +39,25 @@ import {
   EventFinanceAccessService,
 } from './event-finance-access.service';
 
+import { isDeepStrictEqual } from 'node:util';
+import { CertificateChromiumRendererService } from './certificate-chromium-renderer.service';
+import { CUSTOM_CERTIFICATE_TEMPLATE_VERSION } from './certificate-html-template';
+import type { CertificatePdfData } from './certificate-pdf.service';
+
+const clubSelect = { id: true, name: true } as const;
+
 const certificateConfigurationEventSelect = {
   id: true,
 
   clubId: true,
+
+  title: true,
+  category: true,
+  startsAt: true,
+  endsAt: true,
+  startDate: true,
+  endDate: true,
+  club: { select: clubSelect },
 
   revision: true,
 
@@ -65,6 +80,7 @@ const certificateConfigurationEventSelect = {
       status: true,
 
       acceptedRevision: true,
+      club: { select: clubSelect },
     },
   },
 } satisfies Prisma.EventSelect;
@@ -82,6 +98,8 @@ export class EventCertificateConfigurationService {
 
     private readonly financeAccess:
       EventFinanceAccessService,
+
+    private readonly renderer: CertificateChromiumRendererService,
   ) {}
 
   private async assertAdministrator(
@@ -234,6 +252,66 @@ export class EventCertificateConfigurationService {
           },
         ),
     );
+  }
+
+  async previewConfiguration(
+    eventId: string,
+    accountId: string,
+    input: unknown,
+    participationType: 'ATTENDEE' | 'ORGANIZER',
+  ): Promise<Buffer> {
+    const preview = await withEventTransactionRetry(() =>
+      this.prisma.$transaction(async (tx): Promise<CertificatePdfData> => {
+        const event = await this.getLockedEvent(tx, eventId, accountId);
+        this.assertApplicable(event);
+
+        const configuration = normalizeCertificateConfiguration(input);
+        if (
+          event.certificatesIssuedAt !== null &&
+          !isDeepStrictEqual(
+            configuration,
+            this.formatConfiguration(event).certificateConfiguration,
+          )
+        ) {
+          throw new ConflictException({
+            code: 'CERTIFICATE_CONFIGURATION_LOCKED',
+            message: 'Certificate configuration cannot be modified after issuance.',
+          });
+        }
+
+        if (!event.startsAt) {
+          throw new ConflictException({
+            code: 'CERTIFICATE_PREVIEW_SCHEDULE_UNAVAILABLE',
+            message: 'An event start time is required for certificate preview.',
+          });
+        }
+
+        return {
+          id: 'preview',
+          recipientName: 'Sample Student',
+          certificateNumber: 'PREVIEW — NOT VALID',
+          participationType,
+          templateVersion: CUSTOM_CERTIFICATE_TEMPLATE_VERSION,
+          certificateConfiguration: configuration,
+          issuedAt: new Date().toISOString(),
+          event: {
+            title: event.title,
+            startsAt: event.startsAt.toISOString(),
+            endsAt: event.endsAt?.toISOString() ?? null,
+            startDate: event.startDate?.toISOString().slice(0, 10) ?? null,
+            endDate: event.endDate?.toISOString().slice(0, 10) ?? null,
+          },
+          primaryClub: event.club,
+          collaboratingClubs: event.collaborators
+            .filter(c => c.status === 'ACCEPTED' && c.acceptedRevision === event.revision)
+            .map(c => c.club)
+            .sort((a, b) => a.id.localeCompare(b.id)),
+        };
+      }),
+    );
+
+    // Never hold event or club locks during browser work.
+    return this.renderer.render(preview);
   }
 
   async updateConfiguration(

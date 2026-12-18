@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "html-to-image": "^1.11.13",
+    "jsqr": "^1.4.0",
     "lucide-react": "^1.53.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.8",

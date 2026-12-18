@@ -157,6 +157,8 @@ export function buildCertificateHtml(
     );
 
   const appearance = configuration.appearance;
+  const layout = configuration.layout;
+  const trimColor = appearance.trimColor ?? appearance.accentColor;
 
   const recognition =
     certificate.participationType === 'ORGANIZER'
@@ -232,6 +234,7 @@ export function buildCertificateHtml(
       --paper: ${appearance.backgroundColor};
       --ink: ${appearance.textColor};
       --accent: ${appearance.accentColor};
+      --trim: ${trimColor};
     }
 
     * {
@@ -274,7 +277,54 @@ font-synthesis: none;
 
       padding: 42px 64px;
 
-      border: 6px double var(--accent);
+      border: 6px double var(--trim);
+    }
+
+    .certificate-midnight .frame {
+      border-radius: 28px;
+      outline: 1px solid var(--accent);
+      outline-offset: 7px;
+      box-shadow: inset 0 0 0 8px var(--paper),
+                  inset 0 0 0 10px var(--trim);
+    }
+
+    .certificate-midnight .emblem {
+      background: var(--accent);
+      color: var(--paper);
+      outline: 3px double var(--trim);
+      outline-offset: 5px;
+    }
+
+    .certificate-midnight .divider {
+      width: 160px;
+      background: linear-gradient(90deg, var(--trim), var(--accent), var(--trim));
+    }
+
+    .certificate-ribbon .frame {
+      position: relative;
+      border-inline-width: 12px;
+      padding-inline: 58px;
+    }
+
+    /* Keep the pennants within the reserved horizontal frame padding. */
+    .certificate-ribbon .frame::before,
+    .certificate-ribbon .frame::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      width: 32px;
+      height: 116px;
+      background: var(--accent);
+      border-inline: 5px solid var(--trim);
+      clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 82%, 0 100%);
+    }
+
+    .certificate-ribbon .frame::before {
+      left: 8px;
+    }
+
+    .certificate-ribbon .frame::after {
+      right: 8px;
     }
 
     p {
@@ -475,7 +525,7 @@ font-synthesis: none;
 
 <body>
 
-  <main class="certificate">
+  <main class="certificate certificate-${layout}">
 
     <div class="frame">
 

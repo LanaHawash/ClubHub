@@ -3,6 +3,9 @@ import {
   Controller,
   Get,
   Header,
+  HttpCode,
+  Post,
+  StreamableFile,
   Param,
   ParseUUIDPipe,
   Put,
@@ -35,6 +38,7 @@ import {
 } from './event-certificate-configuration.service';
 
 import {
+  PreviewEventCertificateConfigurationDto,
   UpdateEventCertificateConfigurationDto,
 } from './dto/event-certificate-configuration.dto';
 
@@ -63,6 +67,30 @@ export class EventCertificateConfigurationController {
 
         request.user.id,
       );
+  }
+
+  @Post('preview')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Pragma', 'no-cache')
+  @Header('X-Content-Type-Options', 'nosniff')
+  async previewConfiguration(
+    @Param('id', ParseUUIDPipe) eventId: string,
+    @Req() request: AuthenticatedRequest,
+    @Body() dto: PreviewEventCertificateConfigurationDto,
+  ): Promise<StreamableFile> {
+    const pdf = await this.configuration.previewConfiguration(
+      eventId,
+      request.user.id,
+      dto.certificateConfiguration,
+      dto.participationType,
+    );
+
+    return new StreamableFile(pdf, {
+      type: 'application/pdf',
+      disposition: 'inline; filename="certificate-preview.pdf"',
+      length: pdf.length,
+    });
   }
 
   @Put()

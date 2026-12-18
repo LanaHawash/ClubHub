@@ -6,10 +6,15 @@
  */
 
 import { BadRequestException } from '@nestjs/common';
+export type CertificateLayout =
+  | 'classic'
+  | 'midnight'
+  | 'ribbon';
+
 export interface EventCertificateConfiguration {
   version: 1;
 
-  layout: string;
+  layout: CertificateLayout;
 
   title: string;
 
@@ -31,6 +36,7 @@ export interface EventCertificateConfiguration {
     backgroundColor: string;
     textColor: string;
     accentColor: string;
+    trimColor?: string;
     borderStyle: string;
   };
 
@@ -247,6 +253,7 @@ export function normalizeCertificateConfiguration(
       'backgroundColor',
       'textColor',
       'accentColor',
+      'trimColor',
       'borderStyle',
     ],
   );
@@ -263,9 +270,11 @@ export function normalizeCertificateConfiguration(
     50,
   );
 
-  // Initial supported design.
-  // Expand these identifiers after exact Figma assessment.
-  if (layout !== 'classic') {
+  if (
+    layout !== 'classic' &&
+    layout !== 'midnight' &&
+    layout !== 'ribbon'
+  ) {
     invalidConfiguration('layout');
   }
 
@@ -328,6 +337,15 @@ export function normalizeCertificateConfiguration(
         appearance.accentColor,
         'appearance.accentColor',
       ),
+
+      ...(appearance.trimColor === undefined
+        ? {}
+        : {
+            trimColor: readColor(
+              appearance.trimColor,
+              'appearance.trimColor',
+            ),
+          }),
 
       borderStyle,
     },

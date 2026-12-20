@@ -37,7 +37,9 @@ import type {
 } from '../api/events.types'
 
 import EventRosterPanel from './EventRosterPanel'
-import EventAttendancePanel from './EventAttendancePanel'
+import { useEventAttendance } from '../hooks/useEventAttendance'
+import { attendanceStat, canShowAttendance } from '../utils/attendanceStat'
+import { AttendancePanelView } from './EventAttendancePanel'
 import EventCertificateConfigurationPanel, { type CertificateEditorState } from './EventCertificateConfigurationPanel'
 import EventCertificatesPanel from './EventCertificatesPanel'
 import EventCashPaymentsPanel from './EventCashPaymentsPanel'
@@ -51,7 +53,6 @@ import {
   formatEventDate,
   formatEventTime,
   formatEventDeadline,
-  formatShortEventDeadline,
   isPastEvent,
 } from '../utils/eventDates'
 
@@ -73,15 +74,12 @@ type Props = {
 
 // TODO(Sprint 9): Replace unavailable statistics
 // with actual registration and payment API values.
-// TODO(Sprint 10): Connect actual attendance.
 
 type EventStats = {
   taken: number | null
   revenue: string | null
   pendingCount: number | null
   pendingAmount: string | null
-  shownConfirmed: number | null
-  marked: number | null
 }
 
 const unavailableStats: EventStats = {
@@ -89,8 +87,6 @@ const unavailableStats: EventStats = {
   revenue: null,
   pendingCount: null,
   pendingAmount: null,
-  shownConfirmed: null,
-  marked: null,
 }
 
 function CertificateSection({ accessToken, event, showOverview, showEditor }: {
@@ -186,6 +182,9 @@ const {
     event?.status === 'CANCELLED',
   registrationRefresh,
 )
+
+const attendanceEnabled = canShowAttendance(event)
+const attendance = useEventAttendance(accessToken, eventId, attendanceEnabled)
 
 const financialAccess =
   !!event &&
@@ -351,10 +350,6 @@ const s: EventStats = {
 
   pendingCount:
     registrationStats?.pendingAttendeeCount ??
-    null,
-
-  shownConfirmed:
-    registrationStats?.totalConfirmedParticipants ??
     null,
 }
 
@@ -904,31 +899,7 @@ async function saveLink(
           tone="bg-butter/60"
         />
 
-       <Stat
-  label={
-    st === 'CANCELLED'
-      ? 'Registration'
-      : started
-        ? 'Attended'
-        : 'Deadline'
-  }
-  value={
-    st === 'CANCELLED'
-      ? 'Closed'
-      : started
-        ? s.marked ?? '—'
-        : formatShortEventDeadline(
-            e.registrationDeadlineAt,
-          )
-  }
-  hint={
-    st === 'CANCELLED'
-      ? 'Event cancelled'
-      : started
-        ? `of ${s.shownConfirmed ?? '—'} listed`
-        : 'Registration closes'
-  }
-/>
+        <Stat {...attendanceStat(e, started, attendanceEnabled, attendance)} />
       </div>
 
      {st !== 'CANCELLED' && e.registrationOpen && (
@@ -1155,28 +1126,14 @@ onChange={ev => {
         )}
       </div>
 
-    {e.status === 'PUBLISHED' &&
-  !e.cancelledAt &&
-  !e.legacyHistorical &&
-  e.registrationOpen &&
-  e.issuesCertificate &&
-  (
-    e.deliveryMode === 'IN_PERSON' ||
-    e.deliveryMode === 'ONLINE'
-  ) &&
-  (
-    e.managementRole === 'ORGANIZER' ||
-    (
-      e.managementRole === 'COLLABORATOR' &&
-      e.invitationStatus === 'ACCEPTED'
-    )
-  ) && (
-  <EventAttendancePanel
-  key={`attendance:${e.id}`}
-  accessToken={accessToken}
-  eventId={e.id}
-/>
-  )}
+   {attendanceEnabled && (
+  <AttendancePanelView
+    key={`attendance:${e.id}`}
+    accessToken={accessToken}
+    eventId={e.id}
+    resource={attendance}
+  />
+)}
 
 {(e.collaborators.length > 0 || inviting) && (
   <div id="event-collaborations">

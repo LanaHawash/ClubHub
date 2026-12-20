@@ -108,19 +108,17 @@ function AttendanceBadge({
   )
 }
 
-export default function EventAttendancePanel({
+export default function EventAttendancePanel(props: Props) {
+  const resource = useEventAttendance(props.accessToken, props.eventId)
+  return <AttendancePanelView {...props} resource={resource} />
+}
+
+export function AttendancePanelView({
   accessToken,
   eventId,
-}: Props) {
-  const {
-    data,
-    loading,
-    error,
-    refresh,
-  } = useEventAttendance(
-    accessToken,
-    eventId,
-  )
+  resource,
+}: Props & { resource: ReturnType<typeof useEventAttendance> }) {
+  const { data, loading, error, refresh } = resource
 
   const [search, setSearch] =
     useState('')

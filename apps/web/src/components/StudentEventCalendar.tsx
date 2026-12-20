@@ -1,5 +1,5 @@
-import { useCallback, useState } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, Clock, MapPin, Users, Video } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { Award,CalendarDays, ChevronLeft, ChevronRight, Clock, MapPin, Users, Video } from 'lucide-react'
 import { getPublicEvent } from '../api/events'
 import { useEventAdminResource } from '../hooks/useEventAdminResource'
 import type { EventRegistration } from '../api/eventRegistrations.types'
@@ -11,47 +11,91 @@ import { cx } from '../utils/uiStyles'
 import { Btn, Chip, Eyebrow } from './FigmaUI'
 import { Modal } from './PaymentUI'
 import StudentEventRegistrationDetails from './StudentEventRegistrationDetails'
+import { useStudentCalendarActivity } from '../hooks/useStudentCalendarActivity.ts'
+import {
+  groupActivityEvents,
+  type ActivityCalendarEntry,
+} from '../utils/studentActivityCalendar.ts'
 
-type Entry = {
-  id: string
-  title: string
-  club: string
-  past: boolean
-  pending: boolean
-}
+import type {
+  StudentEventActivityItem,
+  StudentEventActivityQuery,
+} from '../api/studentEventActivity.types.ts'
+
+import StudentActivityRegistrationHistory
+  from './StudentActivityRegistrationHistory.tsx'
+
+import {
+  activityEndReasonLabel,
+} from '../utils/studentActivityPresentation.ts'
+
+import StudentActivityWithdrawalHistory
+  from './StudentActivityWithdrawalHistory.tsx'
+
+import StudentActivityEventRevisions
+  from './StudentActivityEventRevisions.tsx'
+
+  import StudentActivityAttendance
+  from './StudentActivityAttendance.tsx'
+
+import StudentActivityCertificate
+  from './StudentActivityCertificate.tsx'
+
+type CalendarCategory =
+  NonNullable<StudentEventActivityQuery['category']>
+
+const CALENDAR_CATEGORIES: CalendarCategory[] = [
+  'WORKSHOP',
+  'SEMINAR',
+  'CAMPAIGN',
+  'CONFERENCE',
+  'SOCIAL',
+  'VOLUNTEERING',
+  'OTHER',
+  'COMPETITION',
+  'TALK',
+  'PERFORMANCE',
+]
+
+type Entry = ActivityCalendarEntry
 
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-const tone = (e: Entry) => e.past ? 'bg-plum text-white' : e.pending
-  ? 'border-2 border-dashed border-ink/50 bg-butter text-ink' : 'bg-rose text-ink'
-const dot = (e: Entry) => e.past ? 'bg-plum' : e.pending
-  ? 'border border-dashed border-ink bg-butter' : 'bg-rose'
+
+const tone = (e: Entry) =>
+  e.inactive
+    ? 'border border-ink/20 bg-paper-2 text-ink-2'
+    : e.certificateEligible
+      ? 'bg-green-200 text-green-900'
+      : e.past
+        ? 'bg-plum text-white'
+        : e.pending
+          ? 'border-2 border-dashed border-ink/50 bg-butter text-ink'
+          : 'bg-rose text-ink'
+
+const dot = (e: Entry) =>
+  e.inactive
+    ? 'border border-ink/30 bg-paper-2'
+    : e.certificateEligible
+      ? 'bg-green-500'
+      : e.past
+        ? 'bg-plum'
+        : e.pending
+          ? 'border border-dashed border-ink bg-butter'
+          : 'bg-rose'
 const fmtDate = (startDate: string) => formatEventDate({ startsAt: null, startDate })
 
-function groupEvents(registrations: EventRegistration[]) {
-  const byDay = new Map<string, Entry[]>()
-  for (const registration of registrations) {
-    const { event, status, id } = registration
-    const period = studentEventPeriod(registration)
-    if (period === 'INACTIVE' || !event.startsAt) continue
 
-    const start = new Date(event.startsAt)
-    if (!Number.isFinite(start.getTime())) continue
-    const key = eventLocalDate(start)
-    const list = byDay.get(key) ?? []
-    list.push({
-      id,
-      title: event.title,
-      club: event.club.name,
-      past: period === 'PAST',
-      pending: status === 'PENDING_PAYMENT',
-    })
-    byDay.set(key, list)
-  }
-  return byDay
-}
 
-function CalendarEventPopup({ registration, accessToken, onClose, onChanged }: {
+
+function CalendarEventPopup({
+  registration,
+  activity,
+  accessToken,
+  onClose,
+  onChanged,
+}: {
   registration: EventRegistration
+  activity: StudentEventActivityItem
   accessToken: string
   onClose: () => void
   onChanged: () => void
@@ -119,18 +163,278 @@ function CalendarEventPopup({ registration, accessToken, onClose, onChanged }: {
         registrationId={registration.id}
         onChanged={onChanged}
       />
+
+      <div className="mt-6 border-t border-ink/10 pt-5">
+  <Eyebrow>Activity history</Eyebrow>
+<StudentActivityAttendance item={activity} />
+
+<StudentActivityCertificate
+  accessToken={accessToken}
+  item={activity}
+/>
+
+  <StudentActivityRegistrationHistory
+    item={activity}
+  />
+
+  <StudentActivityWithdrawalHistory
+    item={activity}
+  />
+
+  <StudentActivityEventRevisions
+  item={activity}
+/>
+</div>
+    </Modal>
+  )
+}
+
+function HistoricalActivityPopup({
+  accessToken,
+  item,
+  onClose,
+}: {
+  accessToken: string
+  item: StudentEventActivityItem
+  onClose: () => void
+}) {
+  const { event, registration } = item
+const endReason = activityEndReasonLabel(
+  registration.endReason,
+)
+  const registrationLabels = {
+    CONFIRMED: 'Confirmed',
+    PENDING_PAYMENT: 'Payment pending',
+    CANCELLED: 'Cancelled',
+    EXPIRED: 'Expired',
+  }
+
+  const inactive =
+    event.status === 'CANCELLED' ||
+    registration.status === 'CANCELLED' ||
+    registration.status === 'EXPIRED'
+
+  const participationLabel =
+    registration.participationType === 'ORGANIZER'
+      ? 'Organizer'
+      : 'Attendee'
+
+  return (
+    <Modal open onClose={onClose}>
+      <div className="flex flex-wrap gap-2 pr-8">
+        <Chip className={eventCategoryTone(event.category)}>
+          {eventCategoryLabel(event.category)}
+        </Chip>
+
+        <Chip className="bg-paper-2">
+          {participationLabel}
+        </Chip>
+
+        <Chip
+          className={
+            inactive
+              ? 'bg-paper-2 text-ink-2'
+              : 'bg-lilac text-plum'
+          }
+        >
+          {event.status === 'CANCELLED'
+            ? 'Event cancelled'
+            : registrationLabels[registration.status]}
+        </Chip>
+      </div>
+
+      <h2 className="mt-3 break-words pr-8 font-display text-4xl leading-tight">
+        {event.title}
+      </h2>
+
+      <p className="mt-2 text-ink-2">
+        {event.primaryClub.name}
+      </p>
+
+      <dl className="mb-5 mt-6 grid grid-cols-2 gap-3 text-sm">
+        <div className="rounded-2xl bg-paper p-3">
+          <CalendarDays
+            size={16}
+            className="mb-2 text-rose"
+          />
+
+          <dd className="break-words font-semibold">
+            {formatEventDate(event)}
+          </dd>
+
+          <dt className="text-xs text-ink-2">
+            Event date
+          </dt>
+        </div>
+
+        <div className="rounded-2xl bg-paper p-3">
+          <Clock
+            size={16}
+            className="mb-2 text-rose"
+          />
+
+          <dd className="break-words font-semibold">
+            {formatEventTime(event)}
+          </dd>
+
+          <dt className="text-xs text-ink-2">
+            Starts
+          </dt>
+        </div>
+
+        <div className="rounded-2xl bg-paper p-3">
+          <Users
+            size={16}
+            className="mb-2 text-rose"
+          />
+
+          <dd className="font-semibold">
+            {participationLabel}
+          </dd>
+
+          <dt className="text-xs text-ink-2">
+            Participation
+          </dt>
+        </div>
+
+        <div className="rounded-2xl bg-paper p-3">
+          <MapPin
+            size={16}
+            className="mb-2 text-rose"
+          />
+
+          <dd className="font-semibold">
+            {event.deliveryMode === 'ONLINE'
+              ? 'Online'
+              : event.deliveryMode === 'IN_PERSON'
+                ? 'In person'
+                : 'Not specified'}
+          </dd>
+
+          <dt className="text-xs text-ink-2">
+            Delivery mode
+          </dt>
+        </div>
+      </dl>
+
+      <div className="rounded-2xl border border-ink/10 bg-paper p-4">
+        <Eyebrow>Registration record</Eyebrow>
+
+        <p className="mt-2 font-semibold">
+          {registrationLabels[registration.status]}
+        </p>
+
+        <p className="mt-1 text-sm text-ink-2">
+          Registered on{' '}
+          {formatEventDate({
+            startsAt: registration.registeredAt,
+            startDate: null,
+          })}
+        </p>
+
+        {endReason && (
+  <p className="mt-2 text-sm text-ink-2">
+    <span className="font-semibold text-ink">
+      Reason:
+    </span>{' '}
+    {endReason}
+  </p>
+)}
+      </div>
+<StudentActivityRegistrationHistory item={item} />
+<StudentActivityAttendance item={item} />
+<StudentActivityCertificate
+  accessToken={accessToken}
+  item={item}
+/>
+<StudentActivityWithdrawalHistory item={item} />
+<StudentActivityEventRevisions item={item} />
+      <div className="mt-5 flex justify-end">
+        <Btn type="button" onClick={onClose}>
+          Close
+        </Btn>
+      </div>
     </Modal>
   )
 }
 
 export default function StudentEventCalendar({ accessToken }: { accessToken: string }) {
-  const { data, loading, error, refresh } = useStudentEventRegistrations(accessToken)
-  const todayKey = eventLocalDate()
-  const [month, setMonth] = useState(todayKey.slice(0, 7))
-  const [day, setDay] = useState<string | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const selected = data?.find(r => r.id === selectedId)
-  const byDay = groupEvents(data ?? [])
+const todayKey = eventLocalDate()
+
+const [month, setMonth] = useState(todayKey.slice(0, 7))
+const [day, setDay] = useState<string | null>(null)
+const [selectedId, setSelectedId] = useState<string | null>(null)
+
+const [now, setNow] = useState(() => Date.now())
+const [category, setCategory] =
+  useState<CalendarCategory | ''>('')
+
+useEffect(() => {
+  const timer = window.setInterval(() => {
+    setNow(Date.now())
+  }, 30_000)
+
+  return () => {
+    window.clearInterval(timer)
+  }
+}, [])
+
+const monthStart = `${month}-01`
+
+const monthEnd = new Date(
+  Date.UTC(
+    Number(month.slice(0, 4)),
+    Number(month.slice(5, 7)),
+    0,
+  ),
+).toISOString().slice(0, 10)
+
+const { data, loading, error, refresh } =
+  useStudentCalendarActivity(accessToken, {
+    from: monthStart,
+    to: monthEnd,
+    category: category || undefined,
+  })
+
+const {
+  data: registrations,
+  refresh: refreshRegistrations,
+} = useStudentEventRegistrations(accessToken)
+
+const selectedActivity = data?.items.find(
+  item => item.event.id === selectedId,
+)
+
+const selected = registrations?.find(
+  registration =>
+    registration.id === selectedActivity?.registration.id &&
+    registration.generation === selectedActivity.registration.generation,
+)
+
+const showRegistrationPopup =
+  Boolean(selected) &&
+  Boolean(selectedActivity) &&
+  selectedActivity?.event.status === 'PUBLISHED' &&
+  (
+    selectedActivity.registration.status === 'CONFIRMED' ||
+    selectedActivity.registration.status === 'PENDING_PAYMENT'
+  ) &&
+  (
+    !selectedActivity.event.effectiveEndAt ||
+    new Date(
+      selectedActivity.event.effectiveEndAt,
+    ).getTime() > now
+  )
+
+const byDay = groupActivityEvents(
+  data?.items ?? [],
+  month,
+)
+
+function refreshCalendar() {
+  refresh()
+  refreshRegistrations()
+}
 
   // Use UTC for arithmetic on calendar dates already converted to Hebron time.
   const first = new Date(`${month}-01T00:00:00Z`)
@@ -142,14 +446,25 @@ export default function StudentEventCalendar({ accessToken }: { accessToken: str
     const n = i - offset + 1
     return n < 1 || n > count ? null : n
   })
-  const monthCount = Array.from(byDay).reduce(
-    (total, [key, entries]) => total + (key.startsWith(month) ? entries.length : 0), 0,
+ const monthCount = new Set(
+  Array.from(byDay.values())
+    .flat()
+    .map(entry => entry.id),
+).size
+const move = (delta: number) => {
+  const next = new Date(
+    Date.UTC(year, monthIndex + delta, 1),
   )
-  const move = (delta: number) => {
-    const next = new Date(Date.UTC(year, monthIndex + delta, 1))
-    setMonth(delta === 0 ? eventLocalDate().slice(0, 7) : next.toISOString().slice(0, 7))
-    setDay(null)
-  }
+
+  setMonth(
+    delta === 0
+      ? eventLocalDate().slice(0, 7)
+      : next.toISOString().slice(0, 7),
+  )
+
+  setDay(null)
+  setSelectedId(null)
+}
 
   return (
     <div className="overflow-hidden rounded-[2rem] border border-ink/10 bg-card shadow-[0_20px_50px_-30px_rgba(26,16,40,0.35)]">
@@ -175,6 +490,58 @@ export default function StudentEventCalendar({ accessToken }: { accessToken: str
           </button>
         </div>
       </div>
+      <div className="flex flex-wrap items-center gap-3 border-b border-ink/10 px-6 py-4">
+  <label
+    htmlFor="student-calendar-category"
+    className="text-sm font-medium text-ink-2"
+  >
+    Event category
+  </label>
+
+  <select
+    id="student-calendar-category"
+    value={category}
+    onChange={event => {
+      const value = event.target.value
+
+      if (value === '') {
+        setCategory('')
+      } else {
+        const selected = CALENDAR_CATEGORIES.find(
+          option => option === value,
+        )
+
+        if (selected) {
+          setCategory(selected)
+        }
+      }
+
+      setSelectedId(null)
+    }}
+    className="min-w-44 rounded-xl border border-ink/15 bg-card px-4 py-2 text-sm text-ink focus:border-ink/50 focus:outline-none"
+  >
+    <option value="">All categories</option>
+
+    {CALENDAR_CATEGORIES.map(option => (
+      <option key={option} value={option}>
+        {eventCategoryLabel(option)}
+      </option>
+    ))}
+  </select>
+
+  {category && (
+    <button
+      type="button"
+      onClick={() => {
+        setCategory('')
+        setSelectedId(null)
+      }}
+      className="text-sm font-medium text-ink-2 underline underline-offset-4 hover:text-ink"
+    >
+      Clear filter
+    </button>
+  )}
+</div>
       {error && (
         <p role="alert" className="bg-rose-soft p-4 text-sm">
           {error} {data && 'Displayed information may be outdated.'}{' '}
@@ -196,8 +563,18 @@ export default function StudentEventCalendar({ accessToken }: { accessToken: str
                 'relative min-h-16 rounded-2xl p-1.5 transition sm:min-h-28 sm:rounded-3xl sm:p-2',
                 !n && 'bg-transparent',
                 !!n && !has && 'bg-paper/60',
-                has && (list.every(e => e.past) ? 'bg-lilac/30' : list.some(e => !e.pending) ? 'bg-rose-soft/70' : 'bg-butter/40'),
-                day === key && has && 'ring-2 ring-ink',
+has && (
+  list.every(e => e.inactive)
+    ? 'bg-paper-2'
+    : list.every(e => e.past)
+      ? 'bg-lilac/30'
+      : list.some(e => !e.pending && !e.inactive && !e.past)
+        ? 'bg-rose-soft/70'
+        : list.some(e => e.pending && !e.inactive && !e.past)
+          ? 'bg-butter/40'
+          : 'bg-paper/60'
+            ),
+             day === key && has && 'ring-2 ring-ink',
               )}
             >
               {n && (
@@ -213,14 +590,27 @@ export default function StudentEventCalendar({ accessToken }: { accessToken: str
                 <>
                   <div className="mt-1 hidden space-y-1 sm:block">
                     {list.slice(0, 2).map(e => (
-                      <button
-                        key={e.id}
-                        type="button"
-                        onClick={() => setSelectedId(e.id)}
-                        className={cx('block w-full truncate rounded-full px-2.5 py-1 text-left text-xs font-semibold transition hover:-translate-y-0.5 hover:shadow-md', tone(e))}
-                      >
-                        {e.title}
-                      </button>
+                     <button
+  key={e.id}
+  type="button"
+  onClick={() => setSelectedId(e.id)}
+  className={cx(
+    'flex w-full min-w-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-left text-xs font-semibold transition hover:-translate-y-0.5 hover:shadow-md',
+    tone(e),
+  )}
+>
+  {e.certificateEligible && (
+    <Award
+      size={14}
+      className="shrink-0"
+      aria-label="Eligible for certificate"
+    />
+  )}
+
+  <span className="min-w-0 truncate">
+    {e.title}
+  </span>
+</button>
                     ))}
                     {list.length > 2 && (
                       <button type="button" onClick={() => setDay(key)} className="px-1 text-xs font-semibold text-ink-2 underline">
@@ -250,13 +640,37 @@ export default function StudentEventCalendar({ accessToken }: { accessToken: str
           <ul className="mt-3 space-y-2">
             {byDay.get(day)?.map(e => (
               <li key={e.id}>
-                <button type="button" onClick={() => setSelectedId(e.id)} className="flex w-full items-center gap-3 rounded-full bg-card py-2.5 pl-4 pr-5 text-left hover:ring-2 hover:ring-rose">
-                  <span className={cx('size-3 shrink-0 rounded-full', dot(e))} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-semibold">{e.title}</span>
-                    <span className="text-sm text-ink-2">{e.club}{e.pending && ' · Payment pending'}</span>
-                  </span>
-                </button>
+               <button
+  type="button"
+  onClick={() => setSelectedId(e.id)}
+  className={cx(
+    'flex w-full items-center gap-3 rounded-full py-2.5 pl-4 pr-5 text-left hover:ring-2 hover:ring-rose',
+    e.certificateEligible
+      ? 'bg-green-200 text-green-900'
+      : 'bg-card',
+  )}
+>
+  {e.certificateEligible ? (
+    <Award
+      size={20}
+      className="shrink-0"
+      aria-label="Eligible for certificate"
+    />
+  ) : (
+    <span className={cx('size-3 shrink-0 rounded-full', dot(e))} />
+  )}
+
+  <span className="min-w-0 flex-1">
+    <span className="block truncate font-semibold">
+      {e.title}
+    </span>
+
+    <span className="text-sm text-ink-2">
+      {e.club}
+      {e.pending && ' · Payment pending'}
+    </span>
+  </span>
+</button>
               </li>
             ))}
           </ul>
@@ -265,18 +679,37 @@ export default function StudentEventCalendar({ accessToken }: { accessToken: str
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-ink/10 px-5 py-3 text-xs text-ink-2">
         <span className="flex items-center gap-2"><span className="size-3 rounded-full bg-rose" /> Confirmed</span>
         <span className="flex items-center gap-2"><span className="size-3 rounded-full border border-dashed border-ink bg-butter" /> Registered, payment pending</span>
-        <span className="flex items-center gap-2"><span className="size-3 rounded-full bg-plum" /> Past</span>
+       <span className="flex items-center gap-2">
+  <span className="flex size-5 items-center justify-center rounded-full bg-green-200 text-green-900">
+    <Award size={13} aria-hidden="true" />
+  </span>
+  Certificate eligible
+</span>
+        <span className="flex items-center gap-2">
+  <span className="size-3 rounded-full border border-ink/30 bg-paper-2" />
+  Cancelled or expired
+</span>
         <span className="flex items-center gap-2"><span className="size-3 rounded-full bg-ink" /> Today</span>
       </div>
-      {selected && (
-        <CalendarEventPopup
-          key={JSON.stringify([accessToken, selected.id, selected.generation])}
-          registration={selected}
-          accessToken={accessToken}
-          onClose={() => setSelectedId(null)}
-          onChanged={refresh}
-        />
-      )}
+  {selectedActivity && (
+  showRegistrationPopup && selected ? (
+    <CalendarEventPopup
+      key={`calendar:${selected.id}:${selected.generation}`}
+      registration={selected}
+      activity={selectedActivity}
+      accessToken={accessToken}
+      onClose={() => setSelectedId(null)}
+      onChanged={refreshCalendar}
+    />
+  ) : (
+    <HistoricalActivityPopup
+      key={`history:${selectedActivity.event.id}:${selectedActivity.registration.generation}`}
+       accessToken={accessToken}
+      item={selectedActivity}
+      onClose={() => setSelectedId(null)}
+    />
+  )
+)}
     </div>
   )
 }

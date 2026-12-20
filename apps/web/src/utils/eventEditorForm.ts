@@ -1,13 +1,13 @@
 import type {
   EventContent,
   ManagementEvent,
-} from '../api/events.types'
+} from '../api/events.types.ts'
 
 import {
   fromEventLocalInput,
   futureEventLocalInput,
   toEventLocalInput,
-} from './eventEditorTime'
+} from './eventEditorTime.ts'
 
 export const EVENT_CATEGORIES = [
   ['WORKSHOP', 'Workshop'],

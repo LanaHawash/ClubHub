@@ -3,12 +3,13 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "lint": "eslint .",
-    "preview": "vite preview"
-  },
+ "scripts": {
+  "dev": "vite",
+  "build": "tsc -b && vite build",
+  "lint": "eslint .",
+  "test": "node --test tests/*.test.ts",
+  "preview": "vite preview"
+},
   "dependencies": {
     "html-to-image": "^1.11.13",
     "jsqr": "^1.4.0",

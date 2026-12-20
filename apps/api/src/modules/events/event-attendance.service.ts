@@ -64,6 +64,14 @@ import {
   EventAttendanceAttemptsService,
 } from './event-attendance-attempts.service';
 
+import {
+  EventRosterService,
+} from './event-roster.service';
+
+import {
+  getParticipatingEventClubIds,
+} from './event-organizer-participation.service';
+
 @Injectable()
 export class EventAttendanceService {
   constructor(
@@ -74,7 +82,10 @@ export class EventAttendanceService {
 
       private readonly attendanceAttempts:
   EventAttendanceAttemptsService,
+  private readonly roster:
+  EventRosterService,
   ) {}
+
 
   async recordQrAttendance(
     eventId: string,
@@ -770,7 +781,11 @@ finalizedParticipants.push({
   event: Awaited<
     ReturnType<EventAttendanceService['loadEvent']>
   >,
-  access: 'PRIMARY_ADMIN' | 'COLLABORATOR_ADMIN',
+ access:
+  | 'PRIMARY_ADMIN'
+  | 'COLLABORATOR_ADMIN'
+  | 'SUPERVISOR'
+  | 'DEANSHIP',
 ) {
   if (!event.attendanceFinalizedAt) {
     throw new ConflictException(
@@ -954,13 +969,22 @@ finalizedParticipants.push({
           const event =
             await this.loadEvent(tx, eventId);
 
-          const access =
-            await this.attendanceAccess
-              .assertCanRecordAttendance(
-                tx,
-                event,
-                accountId,
-              );
+          if (
+  event.status !== 'PUBLISHED' &&
+  event.status !== 'CANCELLED'
+) {
+  throw new NotFoundException(
+    'Published event not found.',
+  );
+}
+
+const access =
+  await this.roster.resolveAccess(
+    tx,
+    accountId,
+    event.clubId,
+    getParticipatingEventClubIds(event),
+  );
 
           if (!isAttendanceEnabled(event)) {
             throw new ConflictException({
@@ -1074,8 +1098,12 @@ finalizedParticipants.push({
             deliveryMode: event.deliveryMode,
             access,
 
-            recordingOpen:
-              isAttendanceRecordingOpen(event, now),
+           recordingOpen:
+  (
+    access === 'PRIMARY_ADMIN' ||
+    access === 'COLLABORATOR_ADMIN'
+  ) &&
+  isAttendanceRecordingOpen(event, now),
 
             canFinalize:
               access === 'PRIMARY_ADMIN' &&

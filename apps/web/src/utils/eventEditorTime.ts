@@ -1,6 +1,6 @@
 import {
   EVENT_TIME_ZONE,
-} from './eventDates'
+} from './eventDates.ts'
 
 const formatter = new Intl.DateTimeFormat(
   'en-GB',

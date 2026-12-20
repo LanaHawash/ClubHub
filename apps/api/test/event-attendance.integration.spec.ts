@@ -49,6 +49,9 @@ describe('Sprint 10 - Attendance HTTP integration', () => {
   let studentToken: string;
   let deanshipToken: string;
 
+  let supervisorToken: string;
+let unrelatedSupervisorToken: string;
+
   const unknownId = randomUUID();
 
   async function createEffectiveAdmin(
@@ -61,7 +64,7 @@ describe('Sprint 10 - Attendance HTTP integration', () => {
 
   const faculty = await prisma.faculty.create({
     data: {
-      name: `S10 Admin Faculty ${suffix}`,
+    name: `S10 Admin Faculty ${suffix}`,
     },
   });
 
@@ -369,6 +372,56 @@ describe('Sprint 10 - Attendance HTTP integration', () => {
           registration,
         };
       });
+      const supervisorFaculty = await prisma.faculty.create({
+  data: {
+    name: `S10 Supervisor Faculty ${suffix}`,
+  },
+});
+
+async function createSupervisor(label: string) {
+  const account = await prisma.account.create({
+    data: {
+      email: `s10-${label}-${suffix}@example.com`,
+      role: 'SUPERVISOR',
+      status: 'ACTIVE',
+      passwordHash: 'integration-test-only',
+    },
+  });
+
+  const profile = await prisma.supervisorProfile.create({
+    data: {
+      accountId: account.id,
+      facultyId: supervisorFaculty.id,
+      fullName: `Sprint 10 ${label}`,
+    },
+  });
+
+  return {
+    profile,
+    token: await createAccessToken(
+      account.id,
+      'SUPERVISOR',
+    ),
+  };
+}
+
+const assignedSupervisor =
+  await createSupervisor('assigned-supervisor');
+
+const unrelatedSupervisor =
+  await createSupervisor('unrelated-supervisor');
+
+await prisma.club.update({
+  where: {
+    id: fixtures.event.clubId,
+  },
+  data: {
+    supervisorId: assignedSupervisor.profile.id,
+  },
+});
+
+supervisorToken = assignedSupervisor.token;
+unrelatedSupervisorToken = unrelatedSupervisor.token;
 
     eventId = fixtures.event.id;
 
@@ -483,7 +536,136 @@ describe('Sprint 10 - Attendance HTTP integration', () => {
         .set('Authorization', `Bearer ${deanshipToken}`)
         .expect(403);
     });
+  it('allows deanship read-only attendance roster access', async () => {
+  const response = await request(app.getHttpServer())
+    .get(`/events/${eventId}/attendance`)
+    .set('Authorization', `Bearer ${deanshipToken}`)
+    .expect(200);
+
+  expect(response.body).toMatchObject({
+    eventId,
+    access: 'DEANSHIP',
+    recordingOpen: false,
+    canFinalize: false,
+    summary: {
+      totalConfirmed: 1,
+      presentCount: 0,
+      notRecordedCount: 1,
+      absentCount: 0,
+    },
   });
+
+  expect(response.body.items).toHaveLength(1);
+
+  expect(response.body.items[0]).toMatchObject({
+    registrationId,
+    attendanceStatus: 'NOT_RECORDED',
+  });
+});
+
+it('does not expose private meeting links in the deanship attendance roster', async () => {
+  const response = await request(app.getHttpServer())
+    .get(`/events/${eventId}/attendance`)
+    .set('Authorization', `Bearer ${deanshipToken}`)
+    .expect(200);
+
+  expect(response.text).not.toContain(
+    'https://example.com/s10-private-meeting',
+  );
+});
+
+it('rejects deanship QR attendance recording', async () => {
+  await request(app.getHttpServer())
+    .post(`/events/${eventId}/attendance/qr`)
+    .set('Authorization', `Bearer ${deanshipToken}`)
+    .send({ payload: 'invalid' })
+    .expect(403);
+});
+
+it('rejects deanship short-code attendance recording', async () => {
+  await request(app.getHttpServer())
+    .post(`/events/${eventId}/attendance/short-code`)
+    .set('Authorization', `Bearer ${deanshipToken}`)
+    .send({ shortCode: 'ABCD2345' })
+    .expect(403);
+});
+
+it('allows assigned supervisor read-only attendance access', async () => {
+  const response = await request(app.getHttpServer())
+    .get(`/events/${eventId}/attendance`)
+    .set('Authorization', `Bearer ${supervisorToken}`)
+    .expect(200);
+
+  expect(response.body).toMatchObject({
+    eventId,
+    access: 'SUPERVISOR',
+    recordingOpen: false,
+    canFinalize: false,
+    summary: {
+      totalConfirmed: 1,
+      presentCount: 0,
+      notRecordedCount: 1,
+      absentCount: 0,
+    },
+  });
+
+  expect(response.body.items).toHaveLength(1);
+
+  expect(response.body.items[0]).toMatchObject({
+    registrationId,
+    attendanceStatus: 'NOT_RECORDED',
+  });
+
+  expect(response.text).not.toContain(
+    'https://example.com/s10-private-meeting',
+  );
+});
+
+it('rejects unrelated supervisor attendance access', async () => {
+  await request(app.getHttpServer())
+    .get(`/events/${eventId}/attendance`)
+    .set(
+      'Authorization',
+      `Bearer ${unrelatedSupervisorToken}`,
+    )
+    .expect(403);
+});
+
+it('rejects supervisor QR attendance recording', async () => {
+  await request(app.getHttpServer())
+    .post(`/events/${eventId}/attendance/qr`)
+    .set('Authorization', `Bearer ${supervisorToken}`)
+    .send({ payload: 'invalid' })
+    .expect(403);
+});
+
+it('rejects supervisor short-code attendance recording', async () => {
+  await request(app.getHttpServer())
+    .post(`/events/${eventId}/attendance/short-code`)
+    .set('Authorization', `Bearer ${supervisorToken}`)
+    .send({ shortCode: 'ABCD2345' })
+    .expect(403);
+});
+
+it('rejects supervisor manual attendance recording', async () => {
+  await request(app.getHttpServer())
+    .post(`/events/${eventId}/attendance/manual`)
+    .set('Authorization', `Bearer ${supervisorToken}`)
+    .send({
+      registrationId,
+      present: true,
+    })
+    .expect(403);
+});
+
+it('rejects supervisor attendance finalization', async () => {
+  await request(app.getHttpServer())
+    .post(`/events/${eventId}/attendance/finalize`)
+    .set('Authorization', `Bearer ${supervisorToken}`)
+    .expect(403);
+});
+
+});
 
   describe('Request validation', () => {
     it('rejects malformed event UUIDs', async () => {
@@ -868,6 +1050,46 @@ const deanship = await prisma.account.findUniqueOrThrow({
       attendanceStatus: 'PRESENT',
     });
   });
+
+  it('allows staff to view finalized attendance without write permissions', async () => {
+  const staff = [
+    {
+      token: supervisorToken,
+      access: 'SUPERVISOR',
+    },
+    {
+      token: deanshipToken,
+      access: 'DEANSHIP',
+    },
+  ];
+
+  for (const actor of staff) {
+    const response = await roster(actor.token)
+      .expect(200);
+
+    expect(response.body).toMatchObject({
+      access: actor.access,
+      recordingOpen: false,
+      canFinalize: false,
+      summary: {
+        totalConfirmed: 1,
+        presentCount: 1,
+        absentCount: 0,
+        notRecordedCount: 0,
+      },
+    });
+
+    expect(response.body.items[0]).toMatchObject({
+      registrationId,
+      attendanceStatus: 'PRESENT',
+    });
+  }
+});
+
+it('rejects unrelated supervisor access to finalized attendance', async () => {
+  await roster(unrelatedSupervisorToken)
+    .expect(403);
+});
 
   it('preserves finalized attendance when live registration status changes', async () => {
     const before =

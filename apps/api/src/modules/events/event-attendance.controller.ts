@@ -50,9 +50,14 @@ export class EventAttendanceController {
       EventAttendanceService,
   ) {}
 
-  @Get()
-  @Header('Cache-Control', 'private, no-store')
-  getRoster(
+ @Get()
+@Roles(
+  AccountRole.STUDENT,
+  AccountRole.SUPERVISOR,
+  AccountRole.DEANSHIP,
+)
+@Header('Cache-Control', 'private, no-store')
+getRoster(
     @Param('id', ParseUUIDPipe)
     eventId: string,
 

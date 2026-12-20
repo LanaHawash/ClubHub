@@ -76,9 +76,11 @@ function Overview({ accessToken, eventId, onIssued, onIssuing, blockedReason }: 
   return (
     <Panel title="Certificates" className="mt-6 min-w-0">
       <div className="space-y-4">
-        <p className="text-sm text-ink-2">
-          Issue certificates to eligible attendees and organizers after attendance has been finalized.
-        </p>
+       <p className="text-sm text-ink-2">
+        {data?.access === 'PRIMARY_ADMIN'
+          ? 'Issue certificates to eligible attendees and organizers after attendance has been finalized.'
+          : 'View certificate eligibility, issuance status and issued certificates.'}
+      </p>
         {result && <p role="status" className="font-semibold">
           {result.alreadyIssued ? 'This batch has already been issued.' : 'Issuance complete.'}
           {' '}Certificates issued: {result.issuedCount}
@@ -95,8 +97,13 @@ function Overview({ accessToken, eventId, onIssued, onIssuing, blockedReason }: 
             <Stat label="Certificates issued" value={data.summary.issuedCount} tone="bg-mint/30" />
           </div>
           {data.state === 'NOT_APPLICABLE' && <p>Certificates are not available for this event.</p>}
-          {data.state === 'NOT_FINALIZED' && <p>Finalize attendance before issuing certificates.</p>}
-          {data.state === 'FINALIZED' && !result && <>
+          {data.state === 'NOT_FINALIZED' && (
+            <p>
+              {data.access === 'PRIMARY_ADMIN'
+                ? 'Finalize attendance before issuing certificates.'
+                : 'Attendance must be finalized by the primary event administrator before certificates can be issued.'}
+            </p>
+          )}          {data.state === 'FINALIZED' && !result && <>
             <p>Attendance finalized. Eligible recipients: {count ?? '—'}</p>
             {!data.concluded && <p>Certificates can be issued after the event concludes.</p>}
             {data.access === 'PRIMARY_ADMIN' && <>

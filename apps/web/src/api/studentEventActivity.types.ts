@@ -1,12 +1,12 @@
-import type { EventDeliveryMode, EventStatus } from './events.types'
+import type { EventDeliveryMode, EventStatus } from './events.types.ts'
 import type {
   EventParticipationType,
   EventRegistrationEndReason,
   EventRegistrationStatus,
   EventWithdrawalKind,
   EventWithdrawalStatus,
-} from './eventRegistrations.types'
-import type { EditorEventCategory as EventCategory } from '../utils/eventEditorForm'
+} from './eventRegistrations.types.ts'
+import type { EditorEventCategory as EventCategory } from '../utils/eventEditorForm.ts'
 
 export type StudentEventActivityQuery = {
   page?: number

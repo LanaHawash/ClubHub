@@ -7,6 +7,24 @@ import { createEditorForm, toEventContent, EVENT_CATEGORIES, type EventEditorFor
 import { validateEventEditor } from "../utils/eventEditorValidation";
 import { Btn, Empty, Field, PageHead, Panel } from './EventAdminUI'
 import { cx, inputCls } from '../utils/uiStyles'
+import {
+  CERTIFICATE_FIELD_LIMITS as certificateLimits,
+  createDefaultCertificateConfiguration,
+  normalizeCertificateConfigurationInput,
+  validateCertificateConfigurationInput,
+} from '../utils/eventCertificateConfiguration'
+
+import CertificateAppearanceFields from './CertificateAppearanceFields'
+import CertificatePersonFields from './CertificatePersonFields'
+
+
+const CERTIFICATE_CONTENT_FIELDS = [
+  ['title', 'Certificate title'],
+  ['presentedToLabel', 'Presented-to label'],
+  ['description', 'Description (optional)'],
+  ['hostingInstitution', 'Hosting institution (optional)'],
+  ['preparedBy', 'Prepared by (optional)'],
+] as const
 
 const FAC_TINT = [
   { body: "bg-lilac/25", head: "bg-lilac/50" },
@@ -32,6 +50,12 @@ type Props = { accessToken: string; clubId: string; clubName: string; existing?:
 const isUnlimited = (f: EventEditorForm) => f.capacity === 0;
 export default function ClubAdminEventEditor({ accessToken, clubId, clubName, existing, onBack, onSaved }: Props) {
   const [f, setF] = useState(() => createEditorForm(existing));
+  const [certificateConfiguration, setCertificateConfiguration] =
+  useState(createDefaultCertificateConfiguration);
+  const certificateErrors =
+  validateCertificateConfigurationInput(
+    certificateConfiguration,
+  );
   const [saved, setSaved] = useState(existing);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -63,12 +87,50 @@ export default function ClubAdminEventEditor({ accessToken, clubId, clubName, ex
     const errors = validateEventEditor(f, submit);
     if (submit && f.registrationRequired && restricted && !el.faculties.length && !el.majors.length) errors.academics = "Select at least one faculty or major, or choose Any major.";
     setErrs(errors);
-    if (Object.keys(errors).length) return;
-    lock.current = true; setBusy(true); setError("");
+   if (Object.keys(errors).length) return;
+
+if (!saved && f.registrationRequired && f.certificate) {
+  const certificateErrors =
+    validateCertificateConfigurationInput(
+      certificateConfiguration,
+    );
+
+  if (Object.keys(certificateErrors).length > 0) {
+    setError(Object.values(certificateErrors).join(" · "));
+    return;
+  }
+}
+
+lock.current = true; setBusy(true); setError("");
     let current = saved;
     try {
-      const content = toEventContent(f);
-      current = current ? await saveEvent(accessToken, current.id, {...content, expectedRevision: current.revision}) : await createEvent(accessToken, {...content, organizerClubId: clubId});
+    const content = toEventContent(f);
+
+current = current
+  ? await saveEvent(
+      accessToken,
+      current.id,
+      {
+        ...content,
+        expectedRevision: current.revision,
+      },
+    )
+  : await createEvent(
+      accessToken,
+      {
+        ...content,
+        organizerClubId: clubId,
+
+        ...(content.issuesCertificate
+          ? {
+              certificateConfiguration:
+                normalizeCertificateConfigurationInput(
+                  certificateConfiguration,
+                ),
+            }
+          : {}),
+      },
+    );
       setSaved(current);
       if (submit && current.status !== "PENDING_APPROVAL" && current.status !== "AWAITING_COLLABORATORS") {
         if (!current.permissions.canSubmit) { setError([...current.submissionErrors, ...current.blockers].join(" · ") || "Draft saved. Resolve submission requirements before submitting."); return; }
@@ -397,11 +459,156 @@ export default function ClubAdminEventEditor({ accessToken, clubId, clubName, ex
               ))}
             </div>
             <p className="mt-3 text-sm text-ink-2">
-              {!f.certificate ? "No invites or certificates. You can still mark attendance by hand." : f.online ? "Online sessions have no QR. You mark who attended by hand, then issue certificates." : "Each registrant gets a one-time QR invite as soon as their seat is confirmed. Scanning it at the door marks them attended. You can still adjust attendance by hand before issuing certificates."}
+             {!f.certificate
+  ? "Certificates and certificate-related attendance recording are not enabled."
+  : f.online
+    ? "Authorized event administrators record attendance manually. The primary administrator finalizes attendance before issuing certificates."
+    : "Confirmed participants receive an invitation with a QR code and short code. Attendance must be recorded using a valid invitation credential before finalization."}
             </p>
             </fieldset>
           </Panel>
+            {!saved && f.registrationRequired && f.certificate && (
+  <Panel title="Certificate customization">
+    <div className="min-w-0 space-y-6">
 
+      <p className="text-sm text-ink-2">
+        Customize the certificate awarded to eligible
+        attendees and organizers. Your design will be
+        saved with the event.
+      </p>
+
+      <CertificateAppearanceFields
+        configuration={certificateConfiguration}
+        onChange={setCertificateConfiguration}
+        disabled={busy}
+        errors={certificateErrors}
+      />
+
+      <fieldset
+        disabled={busy}
+        className="min-w-0 space-y-4"
+      >
+        <legend className="mb-3 font-display text-xl">
+          Certificate content
+        </legend>
+
+        {CERTIFICATE_CONTENT_FIELDS.map(([key, label]) => {
+          const props = {
+            className: inputCls,
+            maxLength: certificateLimits[key],
+            value: certificateConfiguration[key] ?? '',
+            required:
+              key === 'title' ||
+              key === 'presentedToLabel',
+          }
+
+          return (
+            <Field
+              key={key}
+              label={label}
+              err={certificateErrors[key]}
+            >
+              {key === 'description' ? (
+                <textarea
+                  {...props}
+                  dir="auto"
+                  rows={4}
+                  onChange={event =>
+                    setCertificateConfiguration(previous => ({
+                      ...previous,
+                      description: event.target.value,
+                    }))
+                  }
+                />
+              ) : (
+                <input
+                  {...props}
+                  dir="auto"
+                  onChange={event =>
+                    setCertificateConfiguration(previous => ({
+                      ...previous,
+                      [key]: event.target.value,
+                    }))
+                  }
+                />
+              )}
+            </Field>
+          )
+        })}
+
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          <input
+            type="checkbox"
+            className="size-5 accent-[var(--color-plum)]"
+            checked={certificateConfiguration.showEventDate}
+            onChange={event =>
+              setCertificateConfiguration(previous => ({
+                ...previous,
+                showEventDate: event.target.checked,
+              }))
+            }
+          />
+          Show event date
+        </label>
+      </fieldset>
+
+      <CertificatePersonFields
+        fieldPrefix="presenter"
+        label="Presenter"
+        value={certificateConfiguration.presenter}
+        onChange={presenter =>
+          setCertificateConfiguration(previous => ({
+            ...previous,
+            presenter,
+          }))
+        }
+        disabled={busy}
+        errors={certificateErrors}
+      />
+
+      <CertificatePersonFields
+        fieldPrefix="signOff"
+        label="Authorized sign-off"
+        value={certificateConfiguration.signOff}
+        onChange={signOff =>
+          setCertificateConfiguration(previous => ({
+            ...previous,
+            signOff,
+          }))
+        }
+        disabled={busy}
+        errors={certificateErrors}
+      />
+
+      <div className="space-y-3 border-t border-ink/10 pt-5">
+        <Btn
+          type="button"
+          v="ghost"
+          disabled={busy}
+          onClick={() => {
+            if (
+              window.confirm(
+                'Reset the certificate to the standard design?',
+              )
+            ) {
+              setCertificateConfiguration(
+                createDefaultCertificateConfiguration(),
+              )
+            }
+          }}
+        >
+          Reset to standard design
+        </Btn>
+
+        <p className="text-sm text-ink-2">
+          A PDF preview will be available from the event
+          details page after the event is saved.
+        </p>
+      </div>
+
+    </div>
+  </Panel>
+)}
           <Panel title="Who can register">
             <fieldset disabled={!f.registrationRequired} className="disabled:opacity-50">
             <div className="grid grid-cols-2 gap-2">

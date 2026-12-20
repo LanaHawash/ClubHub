@@ -28,7 +28,8 @@ import EventApprovalTracking from './EventApprovalTracking'
 import EventMaterialRevisionPanel from './EventMaterialRevisionPanel'
 import EventCancellationPanel from './EventCancellationPanel'
 import EventRosterPanel from './EventRosterPanel'
-
+import EventAttendancePanel from './EventAttendancePanel'
+import EventCertificatesPanel from './EventCertificatesPanel'
 import EventFinancialSummaryPanel from './EventFinancialSummaryPanel'
 import EventExpensesPanel from './EventExpensesPanel'
 
@@ -219,6 +220,31 @@ export function StaffEventDetail({
   refreshVersion={refreshVersion}
 />
 
+{event.status === 'PUBLISHED' &&
+  event.registrationOpen &&
+  event.issuesCertificate &&
+  !event.legacyHistorical &&
+  (
+    event.deliveryMode === 'IN_PERSON' ||
+    event.deliveryMode === 'ONLINE'
+  ) && (
+    <EventAttendancePanel
+      key={`attendance:${event.id}`}
+      accessToken={accessToken}
+      eventId={event.id}
+    />
+  )}
+{event.status === 'PUBLISHED' &&
+  !event.cancelledAt &&
+  !event.legacyHistorical &&
+  event.registrationOpen &&
+  event.issuesCertificate && (
+    <EventCertificatesPanel
+      key={`certificates:${event.id}`}
+      accessToken={accessToken}
+      eventId={event.id}
+    />
+  )}
 <EventFinancialSummaryPanel
   key={`finances:${event.id}`}
   accessToken={accessToken}

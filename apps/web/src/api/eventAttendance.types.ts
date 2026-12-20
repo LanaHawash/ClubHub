@@ -1,6 +1,8 @@
 export type EventAttendanceAccess =
   | 'PRIMARY_ADMIN'
   | 'COLLABORATOR_ADMIN'
+  | 'SUPERVISOR'
+  | 'DEANSHIP'
 
 export type EventAttendanceStatus =
   | 'PRESENT'

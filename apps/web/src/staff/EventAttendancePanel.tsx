@@ -131,14 +131,19 @@ export default function EventAttendancePanel({
   const issued =
     Boolean(data?.certificatesIssuedAt)
 
-  const recordingAllowed =
-    Boolean(
-      data?.recordingOpen &&
-      !finalized &&
-      !issued &&
-      !loading &&
-      !error,
-    )
+    const canRecordAttendance =
+  data?.access === 'PRIMARY_ADMIN' ||
+  data?.access === 'COLLABORATOR_ADMIN'
+
+ const recordingAllowed =
+  Boolean(
+    canRecordAttendance &&
+    data?.recordingOpen &&
+    !finalized &&
+    !issued &&
+    !loading &&
+    !error,
+  )
 
   const manualAllowed =
     recordingAllowed &&
@@ -285,10 +290,11 @@ export default function EventAttendancePanel({
 
  return (
   <>
-    {data?.deliveryMode === 'IN_PERSON' &&
-      !finalized &&
-      !issued &&
-      !error && (
+   {canRecordAttendance &&
+  data?.deliveryMode === 'IN_PERSON' &&
+  !finalized &&
+  !issued &&
+  !error && (
         <EventCheckInPanel
           accessToken={accessToken}
           eventId={eventId}
@@ -423,7 +429,12 @@ export default function EventAttendancePanel({
                 )}
               </div>
             </div>
-          ) : !data.recordingOpen ? (
+         ) : !canRecordAttendance ? (
+  <p className="mb-5 rounded-xl bg-paper p-3 text-sm text-ink-2">
+    You have read-only access to attendance information.
+    Only authorized event administrators can record attendance.
+  </p>
+) : !data.recordingOpen ? (
             <p className="mb-5 rounded-xl bg-paper p-3 text-sm text-ink-2">
               Attendance recording is not currently available.
               It becomes available when the event starts.
@@ -532,7 +543,8 @@ export default function EventAttendancePanel({
                     Recorded
                   </th>
 
-                 {data.deliveryMode === 'ONLINE' && (
+                {canRecordAttendance &&
+  data.deliveryMode === 'ONLINE' && (
   <th className="p-3">
     Attended
   </th>
@@ -585,7 +597,8 @@ export default function EventAttendancePanel({
                         : '—'}
                     </td>
 
-                   {data.deliveryMode === 'ONLINE' && (
+                  {canRecordAttendance &&
+  data.deliveryMode === 'ONLINE' && (
   <td className="p-3">
     <input
       type="checkbox"
@@ -625,10 +638,11 @@ export default function EventAttendancePanel({
                 {participants.length === 0 && (
                   <tr>
                     <td
-    colSpan={
-    data.deliveryMode === 'ONLINE' ? 6 : 5
-    }
-    className="p-8 text-center text-ink-2"
+                 colSpan={
+                  canRecordAttendance &&
+                  data.deliveryMode === 'ONLINE' ? 6 : 5
+                }
+                  className="p-8 text-center text-ink-2"
                     >
                       <Users
                         size={24}

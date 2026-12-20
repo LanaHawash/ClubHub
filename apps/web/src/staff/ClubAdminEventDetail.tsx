@@ -93,9 +93,9 @@ const unavailableStats: EventStats = {
   marked: null,
 }
 
-function CertificateSection({ accessToken, eventId, showOverview, showEditor }: {
+function CertificateSection({ accessToken, event, showOverview, showEditor }: {
   accessToken: string
-  eventId: string
+  event: ManagementEvent
   showOverview: boolean
   showEditor: boolean
 }) {
@@ -117,7 +117,7 @@ function CertificateSection({ accessToken, eventId, showOverview, showEditor }: 
       {showOverview && (
         <EventCertificatesPanel
           accessToken={accessToken}
-          eventId={eventId}
+          eventId={event.id}
           blockedReason={blockedReason}
           onIssuing={setIssuing}
           onIssued={() => setIssued(true)}
@@ -126,7 +126,7 @@ function CertificateSection({ accessToken, eventId, showOverview, showEditor }: 
       {showEditor && (
         <EventCertificateConfigurationPanel
           accessToken={accessToken}
-          eventId={eventId}
+          event={event}
           onStateChange={setEditor}
           issuing={issuing}
           batchIssued={issued}
@@ -1255,7 +1255,7 @@ onChange={ev => {
          <CertificateSection
   key={`certificates:${e.id}`}
             accessToken={accessToken}
-            eventId={e.id}
+            event={e}
             showOverview={e.status === 'PUBLISHED' || e.status === 'CANCELLED'}
             showEditor={!e.cancelledAt && e.status !== 'CANCELLED'}
           />

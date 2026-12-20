@@ -259,12 +259,12 @@ export default function EventQrScanner({
   }, [])
 
   return (
-    <div className="mt-4 rounded-2xl border border-ink/10 bg-paper p-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
+    <div className="mt-4 rounded-3xl border border-ink/10 bg-paper p-3 sm:p-5">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <Camera size={18} />
+          <Camera size={18} className="text-rose" aria-hidden="true" />
 
-          <h3 className="font-semibold">
+          <h3 className="font-display text-2xl leading-none">
             Scan QR code
           </h3>
         </div>
@@ -272,6 +272,7 @@ export default function EventQrScanner({
         <Btn
           v="ghost"
           size="sm"
+          className="min-h-11 bg-card"
           onClick={onClose}
           type="button"
         >
@@ -280,7 +281,7 @@ export default function EventQrScanner({
         </Btn>
       </div>
 
-      <div className="relative mx-auto aspect-video max-w-xl overflow-hidden rounded-xl bg-black">
+      <div className="relative mx-auto aspect-video w-full max-w-xl overflow-hidden rounded-2xl bg-black">
         <video
           ref={videoRef}
           autoPlay
@@ -312,7 +313,7 @@ export default function EventQrScanner({
       {error ? (
         <p
           role="alert"
-          className="mt-3 rounded-xl bg-rose/10 p-3 text-sm text-[#6e1630]"
+          className="mt-3 rounded-xl bg-rose-soft px-4 py-2.5 text-sm font-semibold text-[#8a1f47]"
         >
           {error}
         </p>

@@ -56,7 +56,7 @@ export default function StudentActivityEventRevisions({
   }
 
   return (
-    <section className="mt-5 rounded-2xl border border-ink/10 bg-paper p-4">
+    <section className="mt-4 min-w-0 rounded-3xl border border-ink/10 bg-paper p-4 [overflow-wrap:anywhere] sm:p-5">
       <Eyebrow>Event revision history</Eyebrow>
 
       <p className="mt-2 text-sm text-ink-2">
@@ -88,7 +88,7 @@ export default function StudentActivityEventRevisions({
               revision.source,
               index,
             ].join(':')}
-            className="rounded-2xl border border-ink/10 bg-white/60 p-4"
+            className="rounded-2xl border border-ink/10 bg-card p-3 sm:p-4"
           >
             <div className="flex flex-wrap items-center gap-2">
               <Chip className="bg-lilac text-plum">
@@ -106,7 +106,7 @@ export default function StudentActivityEventRevisions({
               </Chip>
             </div>
 
-            <h3 className="mt-3 break-words font-semibold">
+            <h3 className="mt-3 font-display text-2xl leading-tight">
               {revision.title}
             </h3>
 

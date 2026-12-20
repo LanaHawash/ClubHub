@@ -336,6 +336,7 @@ export default function Dashboard({
 
          <StudentEventInvitations
   key={`invitations:${account.id}`}
+  recipientName={account.universityStudent?.fullName ?? student?.fullName}
   accessToken={accessToken}
 />
 

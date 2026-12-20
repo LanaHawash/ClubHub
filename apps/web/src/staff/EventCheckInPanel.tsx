@@ -6,6 +6,7 @@ import {
 import {
   QrCode,
   CheckCircle2,
+  X,
 } from 'lucide-react'
 
 import {
@@ -37,14 +38,42 @@ type Props = {
   onBusyChange: (busy: boolean) => void
 }
 
-export default function EventCheckInPanel({
+type Feedback = { kind: 'success' | 'error'; message: string }
+
+// Roster refreshes temporarily remove authorization data. The event's result
+// stays mounted while the form and camera remain subject to the original guards.
+export default function EventCheckInPanel({ showControls, ...props }: Props & { showControls: boolean }) {
+  const [feedback, setFeedback] = useState<Feedback | null>(null)
+  if (!showControls && !feedback) return null
+
+  const success = feedback?.kind === 'success'
+  return (
+    <Panel title="QR check-in" className="mt-6">
+      {feedback && (
+        <div className={'mb-3 flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ' +
+          (success ? 'bg-mint/60 text-[#16342a]' : 'bg-rose-soft text-[#8a1f47]')}>
+          {success && <CheckCircle2 size={18} aria-hidden="true" className="shrink-0" />}
+          <p className="min-w-0 flex-1 break-words" role={success ? 'status' : 'alert'}>{feedback.message}</p>
+          <button type="button" aria-label="Dismiss check-in feedback" onClick={() => setFeedback(null)}
+            className="grid size-8 shrink-0 place-items-center rounded-full hover:bg-ink/10 focus-visible:outline-2">
+            <X size={16} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      {showControls && <CheckInControls {...props} onFeedback={setFeedback} />}
+    </Panel>
+  )
+}
+
+function CheckInControls({
+  onFeedback,
   accessToken,
   eventId,
   recordingOpen,
   disabled = false,
   onRecorded,
   onBusyChange,
-}: Props) {
+}: Props & { onFeedback: (feedback: Feedback | null) => void }) {
   const [code, setCode] = useState('')
 
   const [busy, setBusy] = useState(false)
@@ -52,9 +81,8 @@ export default function EventCheckInPanel({
   const [scannerOpen, setScannerOpen] =
   useState(false)
 
-  const [error, setError] = useState('')
-
-  const [success, setSuccess] = useState('')
+  const setError = (message: string) => onFeedback({ kind: 'error', message })
+  const setSuccess = (message: string) => onFeedback({ kind: 'success', message })
 
   const submissionLock = useRef(false)
 
@@ -85,8 +113,7 @@ export default function EventCheckInPanel({
   setBusy(true)
   onBusyChange(true)
 
-  setError('')
-  setSuccess('')
+  onFeedback(null)
 
   try {
     const result =
@@ -144,8 +171,7 @@ export default function EventCheckInPanel({
     setBusy(true)
     onBusyChange(true)
 
-    setError('')
-    setSuccess('')
+    onFeedback(null)
 
     try {
       const result =
@@ -190,10 +216,7 @@ export default function EventCheckInPanel({
   }
 
   return (
-    <Panel
-      title="QR check-in"
-      className="mt-6"
-    >
+    <>
       <p className="text-sm text-ink-2">
         Scan the participant's QR code or enter
         their individual invitation code.
@@ -215,7 +238,7 @@ export default function EventCheckInPanel({
         <input
           className={
             inputCls +
-            ' min-w-48 flex-1 font-mono uppercase'
+            ' min-w-48 flex-1 font-mono uppercase tracking-widest'
           }
           placeholder="XXXXXXXX"
           aria-label="Invite code"
@@ -234,14 +257,12 @@ export default function EventCheckInPanel({
             setCode(
               event.target.value.toUpperCase(),
             )
-
-            setError('')
-            setSuccess('')
           }}
         />
 
         <Btn
           type="submit"
+          className="min-h-11"
           disabled={!canSubmit}
         >
           <QrCode size={16} />
@@ -256,15 +277,13 @@ export default function EventCheckInPanel({
   <Btn
     type="button"
     v="ghost"
-    className="mt-3"
+    className="mt-3 min-h-11"
     disabled={
       !recordingOpen ||
       disabled ||
       busy
     }
     onClick={() => {
-      setError('')
-      setSuccess('')
       setScannerOpen(true)
     }}
   >
@@ -286,29 +305,6 @@ export default function EventCheckInPanel({
       }
     />
   )}
-
-      {success && (
-        <div
-          role="status"
-          className="mt-4 flex items-center gap-2 rounded-xl bg-[#dceee3] p-3 text-sm text-[#16342a]"
-        >
-          <CheckCircle2
-            size={18}
-            className="shrink-0"
-          />
-
-          {success}
-        </div>
-      )}
-
-      {error && (
-        <p
-          role="alert"
-          className="mt-4 rounded-xl bg-rose/10 p-3 text-sm text-[#6e1630]"
-        >
-          {error}
-        </p>
-      )}
-    </Panel>
+    </>
   )
 }

@@ -4,7 +4,7 @@ import {
   useState,
 } from 'react'
 
-import { Download } from 'lucide-react'
+import { Download, Search } from 'lucide-react'
 
 import {
   getEventRoster,
@@ -238,17 +238,20 @@ export default function EventRosterPanel({
       )}
 
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <input
-          className={inputCls}
-          aria-label="Search registrations"
-          placeholder="Name or university ID"
-          maxLength={100}
-          value={search}
-          onChange={event => {
-            setSearch(event.target.value)
-            setPage(1)
-          }}
-        />
+        <div className="relative">
+          <Search size={16} aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-2" />
+          <input
+            className={inputCls + ' rounded-full! pl-10'}
+            aria-label="Search registrations"
+            placeholder="Name or university ID"
+            maxLength={100}
+            value={search}
+            onChange={event => {
+              setSearch(event.target.value)
+              setPage(1)
+            }}
+          />
+        </div>
 
         <select
           className={inputCls}
@@ -309,21 +312,21 @@ export default function EventRosterPanel({
         <>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-ink/10 text-xs uppercase text-ink-2">
+              <thead className="border-b border-ink/10 text-xs uppercase tracking-wider text-ink-2">
                 <tr>
-                  <th className="p-3">Student</th>
-                  <th className="p-3">Participation</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3">Payment</th>
+                  <th className="px-2 py-2.5">Student</th>
+                  <th className="px-2 py-2.5">Participation</th>
+                  <th className="px-2 py-2.5">Status</th>
+                  <th className="px-2 py-2.5">Payment</th>
 
                   {data.canViewFinancialDetails && (
                     <>
-                      <th className="p-3">Tier</th>
-                      <th className="p-3">Amount</th>
+                      <th className="px-2 py-2.5">Tier</th>
+                      <th className="px-2 py-2.5">Amount</th>
                     </>
                   )}
 
-                  <th className="p-3">Registered</th>
+                  <th className="px-2 py-2.5">Registered</th>
                 </tr>
               </thead>
 
@@ -333,7 +336,7 @@ export default function EventRosterPanel({
                     key={item.id}
                     className="border-b border-ink/10"
                   >
-                    <td className="p-3">
+                    <td className="px-2 py-2.5">
                       <p className="font-semibold">
                         {item.student?.fullName ?? 'Unavailable'}
                       </p>
@@ -347,27 +350,27 @@ export default function EventRosterPanel({
                       </p>
                     </td>
 
-                    <td className="p-3">
+                    <td className="px-2 py-2.5">
                       {item.participationType === 'ORGANIZER'
                         ? 'Organizer'
                         : 'Attendee'}
                     </td>
 
-                    <td className="p-3">
+                    <td className="px-2 py-2.5">
                       {item.status.replaceAll('_', ' ')}
                     </td>
 
-                    <td className="p-3">
+                    <td className="px-2 py-2.5">
                       {item.paymentStatus.replaceAll('_', ' ')}
                     </td>
 
                     {data.canViewFinancialDetails && (
                       <>
-                        <td className="p-3">
+                        <td className="px-2 py-2.5">
                           {item.tier?.replaceAll('_', ' ') ?? '—'}
                         </td>
 
-                        <td className="p-3">
+                        <td className="px-2 py-2.5">
                           {item.amountDue === undefined
                             ? '—'
                             : formatEventFee(item.amountDue)}
@@ -375,7 +378,7 @@ export default function EventRosterPanel({
                       </>
                     )}
 
-                    <td className="p-3 whitespace-nowrap">
+                    <td className="px-2 py-2.5 whitespace-nowrap">
                       {formatStudentEventDate(item.registeredAt)}
                     </td>
                   </tr>
@@ -385,7 +388,7 @@ export default function EventRosterPanel({
                   <tr>
                     <td
                       colSpan={data.canViewFinancialDetails ? 7 : 5}
-                      className="p-8 text-center text-ink-2"
+                      className="rounded-2xl bg-paper p-6 text-center text-ink-2"
                     >
                       No matching registrations.
                     </td>

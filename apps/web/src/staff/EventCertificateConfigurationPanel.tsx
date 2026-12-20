@@ -17,7 +17,7 @@ import { inputCls } from '../utils/uiStyles'
 import { Btn, Field, Panel } from './EventAdminUI'
 import CertificateAppearanceFields from './CertificateAppearanceFields'
 import CertificatePersonFields from './CertificatePersonFields'
-import EventCertificatePreview from './EventCertificatePreview'
+import EventCertificatePreview, { type PreviewEvent } from './EventCertificatePreview'
 
 export type CertificateEditorState = {
   loaded: boolean
@@ -31,29 +31,27 @@ type EventCertificateConfigurationPanelProps = {
   batchIssued?: boolean
   issuing?: boolean
   accessToken: string
-  eventId: string
+  event: PreviewEvent & { id: string }
 }
 
 const content = [
   ['title', 'Certificate title'],
   ['presentedToLabel', 'Presented-to label'],
-  ['description', 'Description (optional)'],
+  ['description', 'Recognition message (optional)'],
   ['hostingInstitution', 'Hosting institution (optional)'],
   ['preparedBy', 'Prepared by (optional)'],
 ] as const
 
 export default function EventCertificateConfigurationPanel(props: EventCertificateConfigurationPanelProps) {
   return (
-    <Panel title="Certificate customization" className="mt-6 min-w-0">
-      <p className="mb-5 text-sm text-ink-2">
-        Customize the certificate awarded to eligible event participants and organizers.
-      </p>
-      <Editor key={JSON.stringify([props.accessToken, props.eventId])} {...props} />
+    <Panel className="mt-6 min-w-0">
+      <Editor key={JSON.stringify([props.accessToken, props.event.id])} {...props} />
     </Panel>
   )
 }
 
-function Editor({ accessToken, eventId, onStateChange, batchIssued, issuing }: EventCertificateConfigurationPanelProps) {
+function Editor({ accessToken, event, onStateChange, batchIssued, issuing }: EventCertificateConfigurationPanelProps) {
+  const eventId = event.id
   const { data, error, refresh } = useEventCertificateConfiguration(accessToken, eventId)
   const [seen, setSeen] = useState<Saved | null>(null)
   const [saved, setSaved] = useState<Saved | null>(null)
@@ -170,11 +168,20 @@ function Editor({ accessToken, eventId, onStateChange, batchIssued, issuing }: E
 
   return (
     <>
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h2 className="font-display text-3xl leading-none">Design the certificate</h2>
+          <p className="mt-1 text-sm text-ink-2">Certificate design for attendees and organizers.</p>
+        </div>
+        <Btn v="ghost" className="min-h-11" disabled={disabled} onClick={() => restore(true)}>
+          Reset to standard design
+        </Btn>
+      </div>
       {retry}
       {notice}
-      {!issued && !saved.canEdit && <p role="status">This certificate design is read-only.</p>}
+      {!issued && !batchIssued && !saved.canEdit && <p role="status" className="mb-4 rounded-xl bg-paper p-3 text-sm font-semibold">This certificate design is read-only.</p>}
       <div className="grid items-start gap-6 [grid-template-columns:repeat(auto-fit,minmax(min(100%,23rem),1fr))]">
-        <div className="min-w-0 space-y-6">
+        <div className="min-w-0 space-y-5">
           <CertificateAppearanceFields
             configuration={draft}
             onChange={edit}
@@ -182,7 +189,7 @@ function Editor({ accessToken, eventId, onStateChange, batchIssued, issuing }: E
             errors={errors}
           />
           <fieldset disabled={disabled} className="min-w-0 space-y-4">
-            <legend className="mb-3 font-display text-xl">Certificate content</legend>
+            <legend className="mb-2 text-sm font-semibold">Certificate content</legend>
             {content.map(([key, label]) => {
               const props = {
                 className: inputCls,
@@ -193,7 +200,7 @@ function Editor({ accessToken, eventId, onStateChange, batchIssued, issuing }: E
               return (
                 <Field key={key} label={label} err={errors[key]}>
                   {key === 'description' ? (
-                    <textarea {...props} dir="auto" rows={4}
+                    <textarea {...props} className={inputCls + ' min-h-20 resize-y'} dir="auto" rows={4}
                       onChange={event => edit({ ...draft, description: event.target.value })} />
                   ) : (
                     <input {...props} dir="auto"
@@ -218,8 +225,8 @@ function Editor({ accessToken, eventId, onStateChange, batchIssued, issuing }: E
             onChange={signOff => edit({ ...draft, signOff })} disabled={disabled} errors={errors}
           />
         </div>
-        <div className="min-w-0 lg:sticky lg:top-6">
-          <EventCertificatePreview accessToken={accessToken} eventId={eventId} configuration={draft} />
+        <div className="min-w-0">
+          <EventCertificatePreview event={event} official={{ accessToken, eventId }} configuration={draft} />
         </div>
       </div>
       <div className="mt-6 space-y-3 border-t border-ink/10 pt-5">
@@ -227,7 +234,6 @@ function Editor({ accessToken, eventId, onStateChange, batchIssued, issuing }: E
         {success && <p role="status" className="text-sm text-[#16342a]">Certificate design saved.</p>}
         {dirty && !locked && <p role="status" className="text-sm text-ink-2">Unsaved changes</p>}
         <div className="flex flex-wrap gap-3">
-          <Btn v="ghost" disabled={disabled} onClick={() => restore(true)}>Reset to standard design</Btn>
           <Btn v="ghost" disabled={disabled || !dirty} onClick={() => restore(false)}>Discard changes</Btn>
           <Btn disabled={disabled || !dirty} onClick={save}>
             {saving ? 'Saving…' : 'Save certificate design'}

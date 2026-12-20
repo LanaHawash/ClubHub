@@ -6,6 +6,7 @@ import {
 import {
   CheckCircle2,
   RefreshCw,
+  Search,
   Lock,
   Users,
 } from 'lucide-react'
@@ -61,14 +62,33 @@ const ATTENDANCE_LABELS:
 const ATTENDANCE_STYLES:
   Record<EventAttendanceStatus, string> = {
     PRESENT:
-      'bg-[#dceee3] text-[#16342a]',
+      'bg-mint/60 text-[#16342a]',
 
     NOT_RECORDED:
       'bg-ink/5 text-ink-2',
 
     ABSENT:
-      'bg-rose/10 text-[#6e1630]',
+      'bg-rose-soft text-[#8a1f47]',
   }
+
+function FilterPills<T extends string>({ label, options, value, onChange }: {
+  label: string
+  options: readonly (readonly [T, string])[]
+  value: T
+  onChange: (value: T) => void
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+      {options.map(([key, text]) => (
+        <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}
+          className={'rounded-full px-3.5 py-2 text-sm font-semibold transition focus-visible:outline-rose ' +
+            (value === key ? 'bg-ink text-paper' : 'border border-ink/20 hover:bg-ink/10')}>
+          {text}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 function AttendanceBadge({
   status,
@@ -290,20 +310,17 @@ export default function EventAttendancePanel({
 
  return (
   <>
-   {canRecordAttendance &&
-  data?.deliveryMode === 'IN_PERSON' &&
-  !finalized &&
-  !issued &&
-  !error && (
-        <EventCheckInPanel
-          accessToken={accessToken}
-          eventId={eventId}
-          recordingOpen={recordingAllowed}
-          disabled={busy !== null}
-          onRecorded={refresh}
-          onBusyChange={setCheckInBusy}
-        />
-      )}
+    <EventCheckInPanel
+      key={eventId}
+      accessToken={accessToken}
+      eventId={eventId}
+      showControls={canRecordAttendance && data?.deliveryMode === 'IN_PERSON' &&
+        !finalized && !issued && !error}
+      recordingOpen={recordingAllowed}
+      disabled={busy !== null}
+      onRecorded={refresh}
+      onBusyChange={setCheckInBusy}
+    />
 
   <Panel
     title="Attendance"
@@ -350,7 +367,7 @@ export default function EventAttendancePanel({
       {actionError && (
         <p
           role="alert"
-          className="mb-4 rounded-xl bg-rose/10 p-3 text-sm text-[#6e1630]"
+          className="mb-4 rounded-xl bg-rose-soft p-3 text-sm text-[#8a1f47]"
         >
           {actionError}
         </p>
@@ -359,7 +376,7 @@ export default function EventAttendancePanel({
       {success && (
         <p
           role="status"
-          className="mb-4 rounded-xl bg-[#dceee3] p-3 text-sm text-[#16342a]"
+          className="mb-4 rounded-xl bg-mint/60 p-3 text-sm text-[#16342a]"
         >
           {success}
         </p>
@@ -369,32 +386,17 @@ export default function EventAttendancePanel({
         <>
           <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
-              [
-                'Confirmed participants',
-                data.summary.totalConfirmed,
-              ],
-              [
-                'Present',
-                data.summary.presentCount,
-              ],
-              [
-                'Not recorded',
-                data.summary.notRecordedCount,
-              ],
-              [
-                'Absent',
-                data.summary.absentCount,
-              ],
-            ].map(([label, value]) => (
-              <div
-                key={label}
-                className="rounded-xl bg-paper p-3"
-              >
+              ['Confirmed participants', data.summary.totalConfirmed, 'bg-lilac/40'],
+              ['Present', data.summary.presentCount, 'bg-mint/60'],
+              ['Not recorded', data.summary.notRecordedCount, 'bg-butter/60'],
+              ['Absent', data.summary.absentCount, 'bg-rose-soft/70'],
+            ].map(([label, value, tone]) => (
+              <div key={label} className={'rounded-2xl p-4 ' + tone}>
                 <p className="text-xs text-ink-2">
                   {label}
                 </p>
 
-                <p className="mt-1 font-display text-3xl">
+                <p className="mt-1 font-display text-4xl">
                   {value}
                 </p>
               </div>
@@ -440,7 +442,7 @@ export default function EventAttendancePanel({
               It becomes available when the event starts.
             </p>
           ) : (
-            <p className="mb-5 rounded-xl bg-[#dceee3] p-3 text-sm text-[#16342a]">
+            <p className="mb-5 rounded-xl bg-mint/60 p-3 text-sm text-[#16342a]">
               Attendance recording is open.
               {' '}
               {data.deliveryMode === 'ONLINE'
@@ -456,96 +458,53 @@ export default function EventAttendancePanel({
             </p>
           )}
 
-          <div className="mb-4 grid gap-3 sm:grid-cols-3">
-            <input
-              className={inputCls}
-              aria-label="Search attendance participants"
-              placeholder="Name or university ID"
-              maxLength={100}
-              value={search}
-              onChange={event =>
-                setSearch(event.target.value)
-              }
-            />
-
-            <select
-              className={inputCls}
-              aria-label="Attendance status"
-              value={attendanceFilter}
-              onChange={event =>
-                setAttendanceFilter(
-                  event.target.value as AttendanceFilter,
-                )
-              }
-            >
-              <option value="ALL">
-                All attendance statuses
-              </option>
-
-              <option value="PRESENT">
-                Present
-              </option>
-
-              <option value="NOT_RECORDED">
-                Not recorded
-              </option>
-
-              <option value="ABSENT">
-                Absent
-              </option>
-            </select>
-
-            <select
-              className={inputCls}
-              aria-label="Participation type"
-              value={participationFilter}
-              onChange={event =>
-                setParticipationFilter(
-                  event.target.value as ParticipationFilter,
-                )
-              }
-            >
-              <option value="ALL">
-                All participants
-              </option>
-
-              <option value="ATTENDEE">
-                Attendees
-              </option>
-
-              <option value="ORGANIZER">
-                Organizers
-              </option>
-            </select>
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="relative min-w-48 flex-1">
+              <Search size={16} aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-2" />
+              <input
+                className={inputCls + ' rounded-full! pl-10'}
+                aria-label="Search attendance participants"
+                placeholder="Name or university ID"
+                maxLength={100}
+                value={search}
+                onChange={event => setSearch(event.target.value)}
+              />
+            </div>
+            <FilterPills<AttendanceFilter> label="Attendance status" value={attendanceFilter}
+              onChange={setAttendanceFilter}
+              options={[['ALL', 'All statuses'], ['PRESENT', 'Present'], ['NOT_RECORDED', 'Not recorded'], ['ABSENT', 'Absent']]} />
+            <FilterPills<ParticipationFilter> label="Participation type" value={participationFilter}
+              onChange={setParticipationFilter}
+              options={[['ALL', 'All participants'], ['ATTENDEE', 'Attendees'], ['ORGANIZER', 'Organizers']]} />
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-ink/10 text-xs uppercase text-ink-2">
+              <thead className="border-b border-ink/10 text-xs uppercase tracking-wider text-ink-2">
                 <tr>
-                  <th className="p-3">
+                  <th className="px-2 py-2.5">
                     Student
                   </th>
 
-                  <th className="p-3">
+                  <th className="px-2 py-2.5">
                     Participation
                   </th>
 
-                  <th className="p-3">
+                  <th className="px-2 py-2.5">
                     Attendance
                   </th>
 
-                  <th className="p-3">
+                  <th className="px-2 py-2.5">
                     Method
                   </th>
 
-                  <th className="p-3">
+                  <th className="px-2 py-2.5">
                     Recorded
                   </th>
 
                 {canRecordAttendance &&
   data.deliveryMode === 'ONLINE' && (
-  <th className="p-3">
+  <th className="px-2 py-2.5">
     Attended
   </th>
 )}
@@ -560,7 +519,7 @@ export default function EventAttendancePanel({
                     }
                     className="border-b border-ink/10"
                   >
-                    <td className="p-3">
+                    <td className="px-2 py-2.5">
                       <p className="font-semibold">
                         {participant.student?.fullName ??
                           'Unavailable'}
@@ -571,25 +530,25 @@ export default function EventAttendancePanel({
                       </p>
                     </td>
 
-                    <td className="p-3">
+                    <td className="px-2 py-2.5">
                       {participant.participationType === 'ORGANIZER'
                         ? 'Organizer'
                         : 'Attendee'}
                     </td>
 
-                    <td className="p-3">
+                    <td className="px-2 py-2.5">
                       <AttendanceBadge
                         status={participant.attendanceStatus}
                       />
                     </td>
 
-                    <td className="p-3">
+                    <td className="px-2 py-2.5">
                       {participant.method
                         ?.replaceAll('_', ' ') ??
                         '—'}
                     </td>
 
-                    <td className="whitespace-nowrap p-3">
+                    <td className="whitespace-nowrap px-2 py-2.5">
                       {participant.markedAt
                         ? formatStudentEventDate(
                             participant.markedAt,
@@ -599,7 +558,7 @@ export default function EventAttendancePanel({
 
                   {canRecordAttendance &&
   data.deliveryMode === 'ONLINE' && (
-  <td className="p-3">
+  <td className="px-2 py-2.5">
     <input
       type="checkbox"
       className="size-5 accent-[var(--color-plum)] disabled:cursor-not-allowed disabled:opacity-60"
@@ -642,7 +601,7 @@ export default function EventAttendancePanel({
                   canRecordAttendance &&
                   data.deliveryMode === 'ONLINE' ? 6 : 5
                 }
-                  className="p-8 text-center text-ink-2"
+                  className="rounded-2xl bg-paper p-6 text-center text-ink-2"
                     >
                       <Users
                         size={24}
@@ -667,17 +626,17 @@ export default function EventAttendancePanel({
           {data.access === 'PRIMARY_ADMIN' &&
             !finalized &&
             !issued && (
-              <div className="mt-6 border-t border-ink/10 pt-5">
-                <h3 className="font-semibold">
-                  Finalize attendance
-                </h3>
-
-                <p className="mb-4 mt-1 text-sm text-ink-2">
-                  Finalization locks attendance and determines
-                  eligibility for certificate issuance.
-                  It is available after the event concludes.
-                </p>
-
+              <div className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-paper p-5">
+                <div className="min-w-48 flex-1">
+                  <h3 className="font-display text-2xl leading-none">
+                    Finalize attendance
+                  </h3>
+                  <p className="mt-2 text-sm text-ink-2">
+                    Finalization locks attendance and determines
+                    eligibility for certificate issuance.
+                    It is available after the event concludes.
+                  </p>
+                </div>
                 <Btn
                   disabled={
                     !canFinalize ||

@@ -26,7 +26,7 @@ export default function StudentActivityWithdrawalHistory({
   }
 
   return (
-    <section className="mt-5 rounded-2xl border border-ink/10 bg-paper p-4">
+    <section className="mt-4 min-w-0 rounded-3xl border border-ink/10 bg-paper p-4 [overflow-wrap:anywhere] sm:p-5">
       <Eyebrow>Withdrawal history</Eyebrow>
 
       <div className="mt-4 space-y-3">
@@ -38,7 +38,7 @@ export default function StudentActivityWithdrawalHistory({
               withdrawal.requestedAt,
               index,
             ].join(':')}
-            className="rounded-2xl border border-ink/10 bg-white/60 p-4"
+            className="rounded-2xl border border-ink/10 bg-card p-3 sm:p-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-semibold">
@@ -63,7 +63,7 @@ export default function StudentActivityWithdrawalHistory({
               </Chip>
             </div>
 
-            <dl className="mt-4 space-y-3 text-sm">
+            <dl className="mt-4 grid gap-3 text-sm min-[480px]:grid-cols-2">
               <div>
                 <dt className="text-xs text-ink-2">
                   Requested on

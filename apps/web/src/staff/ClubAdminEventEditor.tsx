@@ -14,6 +14,7 @@ import {
   validateCertificateConfigurationInput,
 } from '../utils/eventCertificateConfiguration'
 
+import EventCertificatePreview from './EventCertificatePreview'
 import CertificateAppearanceFields from './CertificateAppearanceFields'
 import CertificatePersonFields from './CertificatePersonFields'
 
@@ -21,7 +22,7 @@ import CertificatePersonFields from './CertificatePersonFields'
 const CERTIFICATE_CONTENT_FIELDS = [
   ['title', 'Certificate title'],
   ['presentedToLabel', 'Presented-to label'],
-  ['description', 'Description (optional)'],
+  ['description', 'Recognition message (optional)'],
   ['hostingInstitution', 'Hosting institution (optional)'],
   ['preparedBy', 'Prepared by (optional)'],
 ] as const
@@ -466,149 +467,148 @@ current = current
     : "Confirmed participants receive an invitation with a QR code and short code. Attendance must be recorded using a valid invitation credential before finalization."}
             </p>
             </fieldset>
-          </Panel>
             {!saved && f.registrationRequired && f.certificate && (
-  <Panel title="Certificate customization">
-    <div className="min-w-0 space-y-6">
+              <div className="mt-6 min-w-0 space-y-5 border-t border-ink/10 pt-5">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="font-display text-3xl leading-none">Design the certificate</h3>
+                    <p className="mt-1 text-sm text-ink-2">Save the event to keep this design for attendees and organizers.</p>
+                  </div>
+                  <Btn
+                    type="button"
+                    v="ghost"
+                    className="min-h-11"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          'Reset the certificate to the standard design?',
+                        )
+                      ) {
+                        setCertificateConfiguration(
+                          createDefaultCertificateConfiguration(),
+                        )
+                      }
+                    }}
+                  >
+                    Reset to standard design
+                  </Btn>
+                </div>
 
-      <p className="text-sm text-ink-2">
-        Customize the certificate awarded to eligible
-        attendees and organizers. Your design will be
-        saved with the event.
-      </p>
+                <CertificateAppearanceFields
+                  configuration={certificateConfiguration}
+                  onChange={setCertificateConfiguration}
+                  disabled={busy}
+                  errors={certificateErrors}
+                />
 
-      <CertificateAppearanceFields
-        configuration={certificateConfiguration}
-        onChange={setCertificateConfiguration}
-        disabled={busy}
-        errors={certificateErrors}
-      />
+                <fieldset
+                  disabled={busy}
+                  className="min-w-0 space-y-4"
+                >
+                  <legend className="mb-2 text-sm font-semibold">
+                    Certificate content
+                  </legend>
 
-      <fieldset
-        disabled={busy}
-        className="min-w-0 space-y-4"
-      >
-        <legend className="mb-3 font-display text-xl">
-          Certificate content
-        </legend>
+                  {CERTIFICATE_CONTENT_FIELDS.map(([key, label]) => {
+                    const props = {
+                      className: inputCls,
+                      maxLength: certificateLimits[key],
+                      value: certificateConfiguration[key] ?? '',
+                      required:
+                        key === 'title' ||
+                        key === 'presentedToLabel',
+                    }
 
-        {CERTIFICATE_CONTENT_FIELDS.map(([key, label]) => {
-          const props = {
-            className: inputCls,
-            maxLength: certificateLimits[key],
-            value: certificateConfiguration[key] ?? '',
-            required:
-              key === 'title' ||
-              key === 'presentedToLabel',
-          }
+                    return (
+                      <Field
+                        key={key}
+                        label={label}
+                        err={certificateErrors[key]}
+                      >
+                        {key === 'description' ? (
+                          <textarea
+                            {...props}
+                            dir="auto"
+                            rows={4}
+                          className={cx(inputCls, "min-h-20 resize-y")}
+                            onChange={event =>
+                              setCertificateConfiguration(previous => ({
+                                ...previous,
+                                description: event.target.value,
+                              }))
+                            }
+                          />
+                        ) : (
+                          <input
+                            {...props}
+                            dir="auto"
+                            onChange={event =>
+                              setCertificateConfiguration(previous => ({
+                                ...previous,
+                                [key]: event.target.value,
+                              }))
+                            }
+                          />
+                        )}
+                      </Field>
+                    )
+                  })}
 
-          return (
-            <Field
-              key={key}
-              label={label}
-              err={certificateErrors[key]}
-            >
-              {key === 'description' ? (
-                <textarea
-                  {...props}
-                  dir="auto"
-                  rows={4}
-                  onChange={event =>
+                  <label className="flex items-center gap-2 text-sm font-semibold">
+                    <input
+                      type="checkbox"
+                      className="size-5 accent-[var(--color-plum)]"
+                      checked={certificateConfiguration.showEventDate}
+                      onChange={event =>
+                        setCertificateConfiguration(previous => ({
+                          ...previous,
+                          showEventDate: event.target.checked,
+                        }))
+                      }
+                    />
+                    Show event date
+                  </label>
+                </fieldset>
+
+                <CertificatePersonFields
+                  fieldPrefix="presenter"
+                  label="Presenter"
+                  value={certificateConfiguration.presenter}
+                  onChange={presenter =>
                     setCertificateConfiguration(previous => ({
                       ...previous,
-                      description: event.target.value,
+                      presenter,
                     }))
                   }
+                  disabled={busy}
+                  errors={certificateErrors}
                 />
-              ) : (
-                <input
-                  {...props}
-                  dir="auto"
-                  onChange={event =>
+
+                <CertificatePersonFields
+                  fieldPrefix="signOff"
+                  label="Authorized sign-off"
+                  value={certificateConfiguration.signOff}
+                  onChange={signOff =>
                     setCertificateConfiguration(previous => ({
                       ...previous,
-                      [key]: event.target.value,
+                      signOff,
                     }))
                   }
+                  disabled={busy}
+                  errors={certificateErrors}
                 />
-              )}
-            </Field>
-          )
-        })}
 
-        <label className="flex items-center gap-2 text-sm font-semibold">
-          <input
-            type="checkbox"
-            className="size-5 accent-[var(--color-plum)]"
-            checked={certificateConfiguration.showEventDate}
-            onChange={event =>
-              setCertificateConfiguration(previous => ({
-                ...previous,
-                showEventDate: event.target.checked,
-              }))
-            }
-          />
-          Show event date
-        </label>
-      </fieldset>
-
-      <CertificatePersonFields
-        fieldPrefix="presenter"
-        label="Presenter"
-        value={certificateConfiguration.presenter}
-        onChange={presenter =>
-          setCertificateConfiguration(previous => ({
-            ...previous,
-            presenter,
-          }))
-        }
-        disabled={busy}
-        errors={certificateErrors}
-      />
-
-      <CertificatePersonFields
-        fieldPrefix="signOff"
-        label="Authorized sign-off"
-        value={certificateConfiguration.signOff}
-        onChange={signOff =>
-          setCertificateConfiguration(previous => ({
-            ...previous,
-            signOff,
-          }))
-        }
-        disabled={busy}
-        errors={certificateErrors}
-      />
-
-      <div className="space-y-3 border-t border-ink/10 pt-5">
-        <Btn
-          type="button"
-          v="ghost"
-          disabled={busy}
-          onClick={() => {
-            if (
-              window.confirm(
-                'Reset the certificate to the standard design?',
-              )
-            ) {
-              setCertificateConfiguration(
-                createDefaultCertificateConfiguration(),
-              )
-            }
-          }}
-        >
-          Reset to standard design
-        </Btn>
-
-        <p className="text-sm text-ink-2">
-          A PDF preview will be available from the event
-          details page after the event is saved.
-        </p>
-      </div>
-
-    </div>
-  </Panel>
-)}
+                <EventCertificatePreview
+                  configuration={certificateConfiguration}
+                  event={{ title: f.title, club: { name: clubName }, startDate: f.date.slice(0, 10) || null, startsAt: null }}
+                />
+                <p className="text-sm text-ink-2">
+                  The official PDF preview will be available in event details after saving.
+                </p>
+              </div>
+            )}
+          </Panel>
           <Panel title="Who can register">
             <fieldset disabled={!f.registrationRequired} className="disabled:opacity-50">
             <div className="grid grid-cols-2 gap-2">

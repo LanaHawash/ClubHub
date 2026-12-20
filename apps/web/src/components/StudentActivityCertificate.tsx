@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Award } from 'lucide-react'
+import { Award, Eye } from 'lucide-react'
 
 import type {
   StudentEventActivityItem,
@@ -60,14 +60,14 @@ export default function StudentActivityCertificate({
   })()
 
   return (
-    <section className="mt-5 rounded-2xl border border-ink/10 bg-paper p-4">
+    <section className="mt-4 min-w-0 rounded-3xl border border-ink/10 bg-paper p-4 [overflow-wrap:anywhere] sm:p-5">
       <Eyebrow>Certificate</Eyebrow>
 
       {certificate ? (
         <>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <Chip className="bg-mint text-ink">
-              Certificate earned
+              <Award size={14} aria-hidden="true" /> Certificate earned
             </Chip>
 
             <Chip className="bg-lilac text-ink">
@@ -77,7 +77,7 @@ export default function StudentActivityCertificate({
             </Chip>
           </div>
 
-          <div className="mt-4 space-y-3 text-sm">
+          <div className="mt-4 grid gap-3 text-sm min-[480px]:grid-cols-2">
             <div>
               <p className="text-xs text-ink-2">
                 Certificate number
@@ -116,12 +116,15 @@ export default function StudentActivityCertificate({
           <div className="mt-4">
             <Btn
               type="button"
+              v="ghost"
+              aria-haspopup="dialog"
+              className="min-h-11 w-full bg-card text-sm sm:w-auto"
               onClick={() =>
                 setOpenCertificateId(certificate.id)
               }
             >
-              <Award size={16} />
-              View certificate
+              <Eye size={16} />
+              Preview certificate
             </Btn>
           </div>
 

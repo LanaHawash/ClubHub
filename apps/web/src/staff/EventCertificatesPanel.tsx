@@ -1,9 +1,10 @@
+import { Award } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { issueEventCertificates } from '../api/eventCertificates'
 import type { CertificateIssuanceResponse } from '../api/eventCertificates.types'
 import { useEventCertificates } from '../hooks/useEventCertificates'
 import { formatEventDate, formatEventTime } from '../utils/eventDates'
-import { Btn, Chip, Panel, Stat } from './EventAdminUI'
+import { Btn, Chip, Panel } from './EventAdminUI'
 
 type EventCertificatesPanelProps = {
   accessToken: string
@@ -76,53 +77,58 @@ function Overview({ accessToken, eventId, onIssued, onIssuing, blockedReason }: 
   return (
     <Panel title="Certificates" className="mt-6 min-w-0">
       <div className="space-y-4">
-       <p className="text-sm text-ink-2">
-        {data?.access === 'PRIMARY_ADMIN'
-          ? 'Issue certificates to eligible attendees and organizers after attendance has been finalized.'
-          : 'View certificate eligibility, issuance status and issued certificates.'}
-      </p>
-        {result && <p role="status" className="font-semibold">
+        {result && <p role="status" className="rounded-xl bg-mint/60 px-4 py-2.5 text-sm font-semibold text-[#16342a]">
           {result.alreadyIssued ? 'This batch has already been issued.' : 'Issuance complete.'}
           {' '}Certificates issued: {result.issuedCount}
         </p>}
-        {failure && !issued && <p role="alert" className="text-sm text-[#8a1f47]">{failure}</p>}
+        {failure && !issued && <p role="alert" className="rounded-xl bg-rose-soft px-4 py-2.5 text-sm text-[#8a1f47]">{failure}</p>}
         {loading && <p role="status">Loading certificate overview…</p>}
         {error && <div>
           <p role="alert" className="mb-2 text-sm text-[#8a1f47]">{error}</p>
           <Btn v="ghost" size="sm" onClick={refresh}>Retry overview</Btn>
         </div>}
         {data && <>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Stat label="Eligible recipients" value={count ?? '—'} tone="bg-lilac/25" />
-            <Stat label="Certificates issued" value={data.summary.issuedCount} tone="bg-mint/30" />
-          </div>
-          {data.state === 'NOT_APPLICABLE' && <p>Certificates are not available for this event.</p>}
-          {data.state === 'NOT_FINALIZED' && (
-            <p>
-              {data.access === 'PRIMARY_ADMIN'
-                ? 'Finalize attendance before issuing certificates.'
-                : 'Attendance must be finalized by the primary event administrator before certificates can be issued.'}
-            </p>
-          )}          {data.state === 'FINALIZED' && !result && <>
-            <p>Attendance finalized. Eligible recipients: {count ?? '—'}</p>
-            {!data.concluded && <p>Certificates can be issued after the event concludes.</p>}
-            {data.access === 'PRIMARY_ADMIN' && <>
-              {blockedReason && <p className="text-sm text-ink-2">{blockedReason}</p>}
-              <Btn disabled={!canIssue} onClick={issue}>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-paper p-4">
+            <div className="min-w-0 space-y-1 text-sm">
+              <p className="font-semibold">
+                <Award size={16} aria-hidden="true" className="mr-2 inline text-rose" />
+                Eligible recipients: {count ?? '—'} · Certificates issued: {data.summary.issuedCount}
+              </p>
+              {data.state === 'NOT_APPLICABLE' && <p>Certificates are not available for this event.</p>}
+              {data.state === 'NOT_FINALIZED' && (
+                <p className="text-ink-2">
+                  {data.access === 'PRIMARY_ADMIN'
+                    ? 'Finalize attendance before issuing certificates to attendees and organizers.'
+                    : 'Attendance must be finalized by the primary event administrator before certificates can be issued.'}
+                </p>
+              )}
+              {data.state === 'FINALIZED' && !result && (
+                <>
+                  <p>Attendance finalized.</p>
+                  {!data.concluded && <p>Certificates can be issued after the event concludes.</p>}
+                  {data.access === 'PRIMARY_ADMIN' && blockedReason && <p className="text-ink-2">{blockedReason}</p>}
+                </>
+              )}
+              {issued && (
+                <p className="text-ink-2">
+                  Issuance complete. {timestamp && <time dateTime={timestamp}>
+                    {formatEventDate(schedule)} · {formatEventTime(schedule)}
+                  </time>}
+                </p>
+              )}
+            </div>
+            {data.state === 'FINALIZED' && !result && data.access === 'PRIMARY_ADMIN' && (
+              <Btn size="sm" className="min-h-11" disabled={!canIssue} onClick={issue}>
                 {pending ? 'Issuing certificates…' : 'Issue certificates'}
               </Btn>
-            </>}
-          </>}
+            )}
+          </div>
           {issued && <>
-            <p className="font-semibold">Certificates have been issued.</p>
-            {timestamp && <time dateTime={timestamp} className="block text-sm text-ink-2">
-              {formatEventDate(schedule)} · {formatEventTime(schedule)}
-            </time>}
             {data.items.length > 0 && (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <caption className="sr-only">Issued certificates</caption>
-                  <thead><tr>
+                  <thead className="text-xs uppercase tracking-wider text-ink-2"><tr>
                     {['Recipient name', 'Participation type', 'Certificate number', 'Issued date'].map(label =>
                       <th key={label} scope="col" className="px-3 py-2">{label}</th>)}
                   </tr></thead>

@@ -60,7 +60,7 @@ export default function StudentActivityAttendance({
   })()
 
   return (
-    <section className="mt-5 rounded-2xl border border-ink/10 bg-paper p-4">
+    <section className="mt-4 min-w-0 rounded-3xl border border-ink/10 bg-paper p-4 [overflow-wrap:anywhere] sm:p-5">
       <Eyebrow>Attendance record</Eyebrow>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">

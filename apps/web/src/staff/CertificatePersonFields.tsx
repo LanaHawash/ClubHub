@@ -22,9 +22,9 @@ export default function CertificatePersonFields({
   label, fieldPrefix, value, onChange, disabled, errors,
 }: CertificatePersonFieldsProps) {
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-3 border-t border-ink/10 pt-5">
+    <fieldset disabled={disabled} className="min-w-0 space-y-4 rounded-2xl bg-paper/60 px-4 py-3">
       <legend className="sr-only">{label}</legend>
-      <label className="flex items-center gap-3 font-semibold">
+      <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
         <input
           type="checkbox"
           className="size-5 accent-[var(--color-plum)]"

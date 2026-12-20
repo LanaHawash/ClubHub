@@ -16,6 +16,39 @@ export interface EventExpenseConclusionInput {
   endDate: Date | null;
 }
 
+/*
+ * Resolve the end of an authoritative local calendar
+ * day without relying on session-specific timestamp
+ * decoding.
+ */
+async function resolveLocalDayConclusion(
+  tx: Prisma.TransactionClient,
+  date: Date,
+): Promise<Date> {
+  const localDate = date
+    .toISOString()
+    .slice(0, 10);
+
+  const rows = await tx.$queryRaw<
+    { conclusionEpochMs: bigint }[]
+  >`
+    SELECT (
+      EXTRACT(
+        EPOCH FROM (
+          (
+            ${localDate}::date + 1
+          )::timestamp
+          AT TIME ZONE ${EVENT_TIME_ZONE}
+        )
+      ) * 1000
+    )::bigint AS "conclusionEpochMs"
+  `;
+
+  return new Date(
+    Number(rows[0].conclusionEpochMs),
+  );
+}
+
 export async function resolveEventExpenseConclusion(
   tx: Prisma.TransactionClient,
 
@@ -33,25 +66,10 @@ export async function resolveEventExpenseConclusion(
    * that local calendar day.
    */
   if (event.endDate) {
-    const localDate =
-      event.endDate
-        .toISOString()
-        .slice(0, 10);
-
-    const rows =
-      await tx.$queryRaw<
-        { conclusionAt: Date }[]
-      >`
-        SELECT (
-          (
-            ${localDate}::date + 1
-          )::timestamp
-
-          AT TIME ZONE ${EVENT_TIME_ZONE}
-        ) AS "conclusionAt"
-      `;
-
-    return rows[0].conclusionAt;
+    return resolveLocalDayConclusion(
+      tx,
+      event.endDate,
+    );
   }
 
   /*
@@ -64,30 +82,12 @@ export async function resolveEventExpenseConclusion(
 
   /*
    * Date-only historical event fallback.
-   *
-   * Do not open expenses at the beginning
-   * of an unspecified event day.
    */
   if (event.startDate) {
-    const localDate =
-      event.startDate
-        .toISOString()
-        .slice(0, 10);
-
-    const rows =
-      await tx.$queryRaw<
-        { conclusionAt: Date }[]
-      >`
-        SELECT (
-          (
-            ${localDate}::date + 1
-          )::timestamp
-
-          AT TIME ZONE ${EVENT_TIME_ZONE}
-        ) AS "conclusionAt"
-      `;
-
-    return rows[0].conclusionAt;
+    return resolveLocalDayConclusion(
+      tx,
+      event.startDate,
+    );
   }
 
   return null;

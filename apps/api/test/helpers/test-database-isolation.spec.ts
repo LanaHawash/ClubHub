@@ -234,10 +234,14 @@ describe('Test database isolation safety', () => {
     );
   });
 
-  it('includes all forty reviewed application tables', () => {
+  it('includes all forty-tow reviewed application tables', () => {
     expect(
-      TEST_APPLICATION_TABLES,
-    ).toHaveLength(40);
+  TEST_APPLICATION_TABLES,
+).toHaveLength(42);
+
+expect(TEST_APPLICATION_TABLES).toContain('Attendance');
+
+expect(TEST_APPLICATION_TABLES).toContain('Certificate');
 
     const sql =
       buildTestCleanupSql();

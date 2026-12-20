@@ -8,7 +8,6 @@ import {
   Bell,
   Link2,
   Pencil,
-  QrCode,
   XCircle,
 } from 'lucide-react'
 
@@ -38,6 +37,9 @@ import type {
 } from '../api/events.types'
 
 import EventRosterPanel from './EventRosterPanel'
+import EventAttendancePanel from './EventAttendancePanel'
+import EventCertificateConfigurationPanel, { type CertificateEditorState } from './EventCertificateConfigurationPanel'
+import EventCertificatesPanel from './EventCertificatesPanel'
 import EventCashPaymentsPanel from './EventCashPaymentsPanel'
 import EventWithdrawalsPanel from './EventWithdrawalsPanel'
 import EventRefundsPanel from './EventRefundsPanel'
@@ -89,6 +91,49 @@ const unavailableStats: EventStats = {
   pendingAmount: null,
   shownConfirmed: null,
   marked: null,
+}
+
+function CertificateSection({ accessToken, event, showOverview, showEditor }: {
+  accessToken: string
+  event: ManagementEvent
+  showOverview: boolean
+  showEditor: boolean
+}) {
+  const [editor, setEditor] = useState<CertificateEditorState | null>(null)
+  const [issuing, setIssuing] = useState(false)
+  const [issued, setIssued] = useState(false)
+  const blockedReason = issued || editor?.locked
+    ? 'The certificate design is locked.'
+    : editor?.saving
+      ? 'Wait for the certificate design to finish saving.'
+      : editor?.dirty
+        ? 'Save or discard your certificate design changes before issuing certificates.'
+        : !showEditor || !editor?.loaded
+          ? 'Load the saved certificate design before issuing certificates.'
+          : undefined
+
+  return (
+    <>
+      {showOverview && (
+        <EventCertificatesPanel
+          accessToken={accessToken}
+          eventId={event.id}
+          blockedReason={blockedReason}
+          onIssuing={setIssuing}
+          onIssued={() => setIssued(true)}
+        />
+      )}
+      {showEditor && (
+        <EventCertificateConfigurationPanel
+          accessToken={accessToken}
+          event={event}
+          onStateChange={setEditor}
+          issuing={issuing}
+          batchIssued={issued}
+        />
+      )}
+    </>
+  )
 }
 
 export default function ClubAdminEventDetail({
@@ -739,11 +784,8 @@ async function saveLink(
       id="event-material-revisions"
       className="mb-6 scroll-mt-6"
     >
-      <EventMaterialRevisionPanel
-        key={JSON.stringify([
-          accessToken,
-          e.id,
-        ])}
+     <EventMaterialRevisionPanel
+  key={`material-revision:${e.id}`}
         accessToken={accessToken}
         event={e}
         onChanged={refreshPublishedEvent}
@@ -1113,40 +1155,28 @@ onChange={ev => {
         )}
       </div>
 
-      {/* TODO(Sprint 10): Original QR check-in UI. */}
-
-      {live &&
-        e.issuesCertificate &&
-        e.deliveryMode === 'IN_PERSON' && (
-          <Panel
-            className="mt-6"
-            title="QR check-in"
-          >
-            <p className="text-sm text-ink-2">
-            QR check-in and attendance verification will
-be available in Sprint 10. Participant invitations
-already contain their individual check-in codes.
-            </p>
-
-            <div className="mt-4 flex flex-wrap gap-2">
-              <input
-                className={
-                  inputCls +
-                  ' min-w-48 flex-1 font-mono uppercase'
-                }
-               placeholder="XXXXXXXX"
-                aria-label="Invite code"
-                disabled
-              />
-
-              <Btn disabled>
-                <QrCode size={16} />
-
-                Check in
-              </Btn>
-            </div>
-          </Panel>
-        )}
+    {e.status === 'PUBLISHED' &&
+  !e.cancelledAt &&
+  !e.legacyHistorical &&
+  e.registrationOpen &&
+  e.issuesCertificate &&
+  (
+    e.deliveryMode === 'IN_PERSON' ||
+    e.deliveryMode === 'ONLINE'
+  ) &&
+  (
+    e.managementRole === 'ORGANIZER' ||
+    (
+      e.managementRole === 'COLLABORATOR' &&
+      e.invitationStatus === 'ACCEPTED'
+    )
+  ) && (
+  <EventAttendancePanel
+  key={`attendance:${e.id}`}
+  accessToken={accessToken}
+  eventId={e.id}
+/>
+  )}
 
 {(e.collaborators.length > 0 || inviting) && (
   <div id="event-collaborations">
@@ -1174,11 +1204,8 @@ already contain their individual check-in codes.
           id="event-cancellation"
           className="scroll-mt-6"
         >
-        <EventCancellationPanel
-  key={JSON.stringify([
-    accessToken,
-    e.id,
-  ])}
+       <EventCancellationPanel
+  key={`cancellation:${e.id}`}
   accessToken={accessToken}
   eventId={e.id}
   onChanged={refreshPublishedEvent}
@@ -1219,23 +1246,20 @@ already contain their individual check-in codes.
         </>
       )}
 
-      {e.issuesCertificate && started && (
-        <Panel
-          className="mt-6"
-          title="Certificates"
-        >
-          <p className="text-sm text-ink-2">
-            Attendance verification and certificate
-            issuance will be available in Sprint 10.
-          </p>
-
-          <Btn className="mt-3" disabled>
-            Issue certificates
-          </Btn>
-        </Panel>
-      )}
     </>
   )}
+
+      {e.issuesCertificate && !e.legacyHistorical &&
+        (e.managementRole === 'ORGANIZER' ||
+          (e.managementRole === 'COLLABORATOR' && e.invitationStatus === 'ACCEPTED')) && (
+         <CertificateSection
+  key={`certificates:${e.id}`}
+            accessToken={accessToken}
+            event={e}
+            showOverview={e.status === 'PUBLISHED' || e.status === 'CANCELLED'}
+            showEditor={!e.cancelledAt && e.status !== 'CANCELLED'}
+          />
+        )}
 
      {(st === 'PUBLISHED' || st === 'CANCELLED') &&
   (

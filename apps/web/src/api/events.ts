@@ -95,6 +95,11 @@ import type {
   EventExpenseList,
 } from './eventFinances.types.ts'
 
+import type {
+  StudentEventActivityQuery,
+  StudentEventActivityResponse,
+} from './studentEventActivity.types.ts'
+
 export class EventApiError extends Error {
   readonly status: number
   readonly code?: string
@@ -1358,6 +1363,28 @@ export function uploadEventImage(
       method: 'POST',
       accessToken,
       body,
+      signal,
+    },
+  )
+}
+
+// STUDENT EVENT ACTIVITY
+
+export function getStudentEventActivity(
+  accessToken: string,
+  query: StudentEventActivityQuery = {},
+  signal?: AbortSignal,
+): Promise<StudentEventActivityResponse> {
+  return eventRequest<StudentEventActivityResponse>(
+    `/students/me/activity${queryString({
+      page: query.page,
+      limit: query.limit,
+      category: query.category,
+      from: query.from,
+      to: query.to,
+    })}`,
+    {
+      accessToken,
       signal,
     },
   )

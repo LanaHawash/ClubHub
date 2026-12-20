@@ -4,6 +4,9 @@ import {
 } from 'react'
 
 import {
+  CheckCircle2,
+  Clock,
+  Lock,
   QrCode,
   Video,
 } from 'lucide-react'
@@ -28,6 +31,7 @@ import {
 } from '../utils/eventDates'
 
 type Props = {
+  recipientName?: string | null
   accessToken: string
 }
 
@@ -55,11 +59,13 @@ function safeMeetingLink(
 }
 
 function InvitationDetails({
+  recipientName,
   accessToken,
   registrationId,
   generation,
   onClose,
 }: {
+  recipientName?: string | null
   accessToken: string
   registrationId: string
   generation: number
@@ -162,6 +168,7 @@ function InvitationDetails({
                   <p className="mt-4 font-mono text-xl tracking-widest">
                     {data.shortCode}
                   </p>
+                  {recipientName && <p className="mt-1 break-words font-semibold"><bdi>{recipientName}</bdi></p>}
                   <p className="mt-4 text-sm text-ink-2">
                     Show this at the door. If the scanner fails, read the code to the organiser.
                   </p>
@@ -204,6 +211,7 @@ function InvitationDetails({
 }
 
 export default function StudentEventInvitations({
+  recipientName,
   accessToken,
 }: Props) {
   const [selectedId, setSelectedId] =
@@ -290,11 +298,13 @@ export default function StudentEventInvitations({
                       {online ? <Video size={22} /> : <QrCode size={26} />}
                     </span>
                     {online ? (
-                      <Chip className="bg-lilac text-plum">Online</Chip>
+                      <Chip className="bg-lilac text-plum">
+                        {ready ? <Video size={12} /> : <Clock size={12} />} Online
+                      </Chip>
                     ) : ready ? (
-                      <Chip className="bg-mint text-[#16342a]">Ready</Chip>
+                      <Chip className="bg-mint text-[#16342a]"><CheckCircle2 size={12} /> Ready</Chip>
                     ) : (
-                      <Chip className="bg-ink/10">Unavailable</Chip>
+                      <Chip className="bg-ink/10"><Lock size={12} /> Unavailable</Chip>
                     )}
                   </div>
                   <p className="mt-4 break-words font-display text-2xl leading-tight">
@@ -328,8 +338,9 @@ export default function StudentEventInvitations({
                     </div>
                   )}
 
-                  {selectedId === invitationId && (
+                  {selectedId === invitationId && (ready || online) && (
                     <InvitationDetails
+                      recipientName={recipientName}
                       key={JSON.stringify([
                         accessToken,
                         invitation.invitationId,

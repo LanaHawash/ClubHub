@@ -79,6 +79,12 @@ import {
 } from '../../shared/events/event-lock';
 
 import {
+  createDefaultCertificateConfiguration,
+  normalizeCertificateConfiguration,
+  resolveEventCertificateConfiguration,
+} from '../../shared/events/event-certificate-configuration';
+
+import {
   isStoredImageFilename,
 } from '../../shared/uploads/image-validation';
 
@@ -1351,18 +1357,43 @@ private async resumeSubmittedProposal(
       );
 
       const content = normalizeEventContent(dto);
+if (
+  !content.issuesCertificate &&
+  dto.certificateConfiguration != null
+) {
+  throw new BadRequestException({
+    code: 'CERTIFICATE_CONFIGURATION_NOT_APPLICABLE',
 
+    message:
+      'Certificate configuration requires a certificate-enabled event.',
+  });
+}
+
+const certificateConfiguration =
+  content.issuesCertificate
+    ? normalizeCertificateConfiguration(
+        dto.certificateConfiguration ??
+          createDefaultCertificateConfiguration(),
+      )
+    : null;
       await this.validateAcademicReferences(
         tx,
         dto.eligibleFacultyIds,
         dto.eligibleMajorIds,
       );
 
-      const event = await tx.event.create({
-        data: {
-          ...content,
+     const event = await tx.event.create({
+  data: {
+    ...content,
 
-          clubId: dto.organizerClubId,
+    certificateConfiguration:
+      certificateConfiguration === null
+        ? Prisma.DbNull
+        : {
+            ...certificateConfiguration,
+          },
+
+    clubId: dto.organizerClubId,
 
           createdByAccountId: accountId,
 
@@ -1850,6 +1881,28 @@ if (!this.isEditableProposal(event)) {
     const content =
       normalizeEventContent(dto);
 
+     if (
+  event.certificatesIssuedAt !== null &&
+  event.issuesCertificate !==
+    content.issuesCertificate
+) {
+  throw new ConflictException({
+    code: 'CERTIFICATE_CONFIGURATION_LOCKED',
+
+    message:
+      'The certificate setting cannot be changed after certificate issuance.',
+  });
+}
+
+const certificateConfiguration =
+  event.certificatesIssuedAt === null
+    ? resolveEventCertificateConfiguration(
+        content.issuesCertificate,
+
+        event.certificateConfiguration,
+      )
+    : undefined;
+
     await this.validateAcademicReferences(
       tx,
       dto.eligibleFacultyIds,
@@ -1902,6 +1955,17 @@ const updated = await tx.event.update({
 
       data: {
         ...content,
+
+       ...(certificateConfiguration === undefined
+  ? {}
+  : {
+      certificateConfiguration:
+        certificateConfiguration === null
+          ? Prisma.DbNull
+          : {
+              ...certificateConfiguration,
+            },
+    }),
 
         revision: {
           increment: 1,

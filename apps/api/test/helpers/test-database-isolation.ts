@@ -15,8 +15,10 @@ import {
  */
 export const TEST_APPLICATION_TABLES = [
   'Account',
+  'Attendance',
   'BoardAppointment',
   'BoardNomination',
+  'Certificate',
   'Club',
   'ClubAdminAssignment',
   'ClubEligibleMajor',

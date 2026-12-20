@@ -12,6 +12,8 @@ import { formatCardDate } from '../utils/formatCardDate'
 import { clubTone, getClubInitials } from '../utils/clubPresentation'
 import StudentProfilePhoto from '../components/StudentProfilePhoto'
 import StudentEventCalendar from '../components/StudentEventCalendar'
+import { CertificateSession, useCertificateSession } from '../hooks/useStudentCertificates'
+import StudentCertificates from '../components/StudentCertificates'
 import { SectionHead } from '../components/FigmaUI'
 import { Btn } from '../components/PaymentUI'
 
@@ -79,6 +81,7 @@ export default function StudentProfile({
   const [profile, setProfile] =
     useState<StudentProfileData | null>(null)
 
+  const certificateSession = useCertificateSession(accessToken, profile?.account?.id ?? profile?.id ?? '')
   const [loading, setLoading] =
     useState(true)
 
@@ -625,10 +628,14 @@ const profileClubs =
 
         </section>
 
-        <section>
-          <SectionHead eyebrow="Activity history" title="My calendar" />
-          <StudentEventCalendar accessToken={accessToken} />
-        </section>
+        <CertificateSession.Provider value={certificateSession}>
+          <section>
+            <SectionHead eyebrow="Activity history" title="My calendar" />
+            <StudentEventCalendar accessToken={accessToken} />
+          </section>
+
+          <StudentCertificates accessToken={accessToken} />
+        </CertificateSession.Provider>
 
       </div>
 

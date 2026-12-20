@@ -348,3 +348,19 @@ html {
     transition: none;
   }
 }
+
+@keyframes certificate-sheet {
+  from { opacity: 0; transform: translateY(22px) scale(0.94) rotateX(12deg); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes certificate-reveal {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes certificate-confetti {
+  0% { opacity: 0; transform: translate(0, 8px) scale(0.6); }
+  8% { opacity: 1; }
+  46% { opacity: 1; transform: translate(var(--confetti-x), var(--confetti-y)) rotate(var(--confetti-spin)); }
+  75% { opacity: 0.95; }
+  100% { opacity: 0; transform: translate(calc(var(--confetti-x) * 1.15), calc(var(--confetti-y) + 145px)) rotate(calc(var(--confetti-spin) + 125deg)); }
+}

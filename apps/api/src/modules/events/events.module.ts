@@ -53,6 +53,39 @@ import { EventNotificationsController } from './event-notifications.controller';
 import { EventRevisionDecisionsService } from './event-revision-decisions.service';
 import { EventRevisionDecisionsController } from './event-revision-decisions.controller';
 
+import { EventAttendanceAccessService } from './event-attendance-access.service';
+import { EventAttendanceService } from './event-attendance.service';
+import { EventAttendanceController } from './event-attendance.controller';
+import { EventAttendanceAttemptsService } from './event-attendance-attempts.service';
+
+import { EventCertificatesService } from './event-certificates.service';
+
+import { EventCertificatesController } from './event-certificates.controller';
+
+import { StudentCertificatesService } from './student-certificates.service';
+import {
+  StudentEventActivityService,
+} from './student-event-activity.service';
+import { StudentCertificatesController } from './student-certificates.controller';
+import {
+  StudentEventActivityController,
+} from './student-event-activity.controller';
+import {
+  CertificatePdfService,
+} from './certificate-pdf.service';
+
+import {
+  CertificateChromiumRendererService,
+} from './certificate-chromium-renderer.service';
+
+import {
+  EventCertificateConfigurationService,
+} from './event-certificate-configuration.service';
+
+import {
+  EventCertificateConfigurationController,
+} from './event-certificate-configuration.controller';
+
 @Module({
   imports: [
     AuthModule,
@@ -73,6 +106,11 @@ import { EventRevisionDecisionsController } from './event-revision-decisions.con
     EventRegistrationsController,
     EventRevisionDecisionsController,
     EventRosterController,
+    EventAttendanceController,
+    EventCertificatesController,
+    EventCertificateConfigurationController,
+    StudentCertificatesController,
+    StudentEventActivityController,
     EventWithdrawalsController,
     EventCancellationController,
     EventRevisionsController,
@@ -95,9 +133,18 @@ import { EventRevisionDecisionsController } from './event-revision-decisions.con
     EventRevisionsService,
     EventRevisionDecisionsService,
     EventFinanceAccessService,
+    EventAttendanceAccessService,
+    EventAttendanceService,
+    EventCertificatesService,
+    EventCertificateConfigurationService,
+    StudentCertificatesService,
+    StudentEventActivityService,
+    CertificatePdfService,
+    CertificateChromiumRendererService,
     EventFinancesService,
     EventInvitationsService,
     EventNotificationsService,
+    EventAttendanceAttemptsService,
   ],
 })
 export class EventsModule {}

@@ -5,7 +5,9 @@ import type {
   StudentEventEligibilityReason,
 } from './eventRegistrations.types.ts'
 
-
+import type {
+  EventCertificateConfiguration,
+} from './eventCertificateConfiguration.types.ts'
 
 export type EventStatus =
   | 'DRAFT'
@@ -102,6 +104,8 @@ export type EventContent = {
 
 export type CreateEventInput = EventContent & {
   organizerClubId: string
+
+  certificateConfiguration?: EventCertificateConfiguration
 }
 
 export type SaveEventInput = EventContent & {

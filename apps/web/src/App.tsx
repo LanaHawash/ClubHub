@@ -158,6 +158,9 @@ function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [selectedClubId, setSelectedClubId] = useState<string | null>(null)
 
+  const [notificationNavigationRequest, setNotificationNavigationRequest] =
+  useState(0)
+
   const sessionVersionRef = useRef(0)
  const [clubAdminResult, setClubAdminResult] =
   useState<{
@@ -400,6 +403,7 @@ async function handleSignOut() {
   setClubAdminResult(null)
   setManagedClubId(null)
   setSelectedClubId(null)
+  setNotificationNavigationRequest(0)
   setPage('home')
 
   try {
@@ -486,6 +490,14 @@ if (page === 'admin' || page === 'staff') {
           onHome={() => setPage('home')}
           onClubs={() => setPage('clubs')}
           onEvents={() => setPage('events')}
+          onNotifications={
+  session?.account.role === 'STUDENT'
+    ? () => {
+        setPage('dashboard')
+        setNotificationNavigationRequest(current => current + 1)
+      }
+    : undefined
+}
           onSignIn={() => setPage('signin')}
           accountRole={session?.account.role}
           profilePhotoUrl={session?.account.profilePhotoUrl}
@@ -619,6 +631,7 @@ isSignedIn={Boolean(session)}
                 <Dashboard
                   account={session.account}
                   key={session.account.id}
+                  notificationNavigationRequest={notificationNavigationRequest}
                   onEvents={() => {
                     setPage('events')
                     window.scrollTo(0, 0)

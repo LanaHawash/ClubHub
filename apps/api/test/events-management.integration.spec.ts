@@ -18087,17 +18087,49 @@ const enabled = new EventWithdrawalRecoveryScheduler(
       const [row] = await stored(attendee.registration.id);
       expect(row).toMatchObject({ kind: 'ONLINE', opaqueToken: null, shortCode: null, tokenDigest: null });
       await edit(link);
-      const updated = await notices(eventId, attendee.student.account.id, 'MEETING_LINK_UPDATED');
-      expect(updated).toHaveLength(1);
+     const available = await notices(
+  eventId,
+  attendee.student.account.id,
+  'MEETING_LINK_AVAILABLE',
+);
+
+expect(available).toHaveLength(1);
+
+expect(
+  await notices(
+    eventId,
+    attendee.student.account.id,
+    'MEETING_LINK_UPDATED',
+  ),
+).toHaveLength(0);
       const list = await http().get(listUrl).set('Authorization', attendee.auth).expect(200);
       expect(JSON.stringify(list.body).includes(link)).toBe(false);
       const publicEvent = await http().get(`/events/${eventId}`).expect(200);
       expect(JSON.stringify(publicEvent.body).includes(link)).toBe(false);
       await edit(null);
       expect((await read()).body.ready).toBe(false);
-      const transitions = await notices(eventId, attendee.student.account.id, 'MEETING_LINK_UPDATED');
-      expect(transitions).toHaveLength(2);
-      expect(JSON.stringify(transitions).includes(link)).toBe(false);
+     const transitions = await notices(
+  eventId,
+  attendee.student.account.id,
+  'MEETING_LINK_UPDATED',
+);
+
+expect(transitions).toHaveLength(1);
+
+const availabilityNotices = await notices(
+  eventId,
+  attendee.student.account.id,
+  'MEETING_LINK_AVAILABLE',
+);
+
+expect(availabilityNotices).toHaveLength(1);
+
+expect(
+  JSON.stringify([
+    ...availabilityNotices,
+    ...transitions,
+  ]).includes(link),
+).toBe(false);
     });
 
     it.each(['noncertificate', 'legacy', 'unpublished'] as const)('T54 denies invitations for a confirmed row when the approved event is %s', async mode => {
@@ -18263,7 +18295,21 @@ const enabled = new EventWithdrawalRecoveryScheduler(
       const replay = await http().get(invitationUrl(id)).set('Authorization', first.auth).expect(200);
       expect(replay.body.qrPayload === newest.body.qrPayload).toBe(true);
       expect(await notices(f.event.id, account, 'REGISTRATION_CONFIRMED')).toHaveLength(2);
-      expect(await notices(f.event.id, account, 'REGISTRATION_CANCELLED')).toHaveLength(1);
+     expect(
+  await notices(
+    f.event.id,
+    account,
+    'WITHDRAWAL_COMPLETED',
+  ),
+).toHaveLength(1);
+
+expect(
+  await notices(
+    f.event.id,
+    account,
+    'REGISTRATION_CANCELLED',
+  ),
+).toHaveLength(0);
     });
 
     it('T55 whole-event cancellation revokes invitations and notifies cash obligations and distinct recipients once', async () => {

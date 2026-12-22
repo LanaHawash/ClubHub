@@ -31,6 +31,10 @@ import {
 import StudentEventRegistrationDetails
   from './StudentEventRegistrationDetails'
 
+  import {
+  InvitationDetails,
+} from './StudentEventInvitations'
+
 const ClubAdminEventDetail = lazy(
   () => import('../staff/ClubAdminEventDetail'),
 )
@@ -83,6 +87,11 @@ type Destination =
       eventId: string
       revisionId: string
     }
+const invitationKinds = new Set([
+  'INVITATION_ISSUED',
+  'MEETING_LINK_AVAILABLE',
+  'MEETING_LINK_UPDATED',
+])
 
 const financialKinds = new Set([
   'REGISTRATION_PAYMENT_REQUIRED',
@@ -471,17 +480,33 @@ export default function EventNotificationDestination({
                 </p>
               )}
 
-              <StudentEventRegistrationDetails
-                key={JSON.stringify([
-                  accessToken,
-                  data.registration.id,
-                  data.registration.generation,
-                ])}
-                accessToken={accessToken}
-                registrationId={data.registration.id}
-                initialPaymentOpen={data.paymentOpen}
-                onChanged={onChanged}
-              />
+              {invitationKinds.has(notification.kind) &&
+data.registration.status === 'CONFIRMED' &&
+!data.paymentOpen ? (
+  <InvitationDetails
+    key={JSON.stringify([
+      accessToken,
+      data.registration.id,
+      data.registration.generation,
+    ])}
+    accessToken={accessToken}
+    registrationId={data.registration.id}
+    generation={data.registration.generation}
+    onClose={onClose}
+  />
+) : (
+  <StudentEventRegistrationDetails
+    key={JSON.stringify([
+      accessToken,
+      data.registration.id,
+      data.registration.generation,
+    ])}
+    accessToken={accessToken}
+    registrationId={data.registration.id}
+    initialPaymentOpen={data.paymentOpen}
+    onChanged={onChanged}
+  />
+)}
             </>
           )}
 

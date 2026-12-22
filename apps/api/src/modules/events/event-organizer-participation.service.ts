@@ -43,6 +43,10 @@ import {
   notifyEventFinancialTransition,
 } from '../../shared/events/event-financial-notifications';
 
+import {
+  revokeRegistrationInvitations,
+} from '../../shared/events/event-invitation-lifecycle';
+
 export interface EventParticipatingClubInput {
   clubId: string;
 
@@ -743,20 +747,12 @@ return tx.eventRegistration.update({
      * Previous generation invitations must not
      * grant access to the new generation.
      */
-   await tx.eventInvitation.updateMany({
-  where: {
-    registrationId: existing.id,
-
-    generation:
+       await revokeRegistrationInvitations(
+      tx,
+      existing.id,
+      now,
       existing.generation,
-
-    revokedAt: null,
-  },
-
-  data: {
-    revokedAt: now,
-  },
-});
+    );
   }
 
   const eligibilitySnapshot:

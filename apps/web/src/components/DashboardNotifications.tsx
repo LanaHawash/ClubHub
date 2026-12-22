@@ -95,17 +95,32 @@ function NoticeRow({ notice, busy, updating, onRead, onOpen }: {
           notice.isRead ? 'bg-paper-2' : 'bg-rose text-ink')}>
           <Icon size={16} />
         </button>
-        <button type="button" className="min-w-0 flex-1 break-words text-left"
-          disabled={!onOpen || busy} onClick={onOpen}
-          title={onOpen ? 'Open details' : undefined}>
-          <span className={cx('block text-sm leading-snug', notice.isRead ? 'font-medium' : 'font-bold')}>
-            {notice.title}
-          </span>
-          <span className="mt-0.5 block text-sm text-ink-2">{notice.body}</span>
-          <time dateTime={notice.createdAt} className="mt-1 block font-mono text-[10px] uppercase tracking-wider text-ink-2/70">
-            {formatEventDeadline(notice.createdAt)}
-          </time>
-        </button>
+        <div className="min-w-0 flex-1 break-words text-left">
+  <button
+    type="button"
+    disabled={!onOpen || busy}
+    onClick={onOpen}
+    title={onOpen ? 'Open details' : undefined}
+    className={cx(
+      'block break-words text-left text-sm leading-snug',
+      onOpen && !busy && 'cursor-pointer hover:underline',
+      notice.isRead ? 'font-medium' : 'font-bold',
+    )}
+  >
+    {notice.title}
+  </button>
+
+  <span className="mt-0.5 block text-sm text-ink-2">
+    {notice.body}
+  </span>
+
+  <time
+    dateTime={notice.createdAt}
+    className="mt-1 block font-mono text-[10px] uppercase tracking-wider text-ink-2/70"
+  >
+    {formatEventDeadline(notice.createdAt)}
+  </time>
+</div>
       </div>
       <button type="button" disabled aria-label="Delete notification unavailable"
         title="Deleting notifications is unavailable"

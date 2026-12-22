@@ -53,6 +53,10 @@ import {
   notifyEventFinancialTransition,
 } from '../../shared/events/event-financial-notifications';
 
+import {
+  revokeRegistrationInvitations,
+} from '../../shared/events/event-invitation-lifecycle';
+
 @Injectable()
 export class EventRefundProviderEventsService {
   constructor(
@@ -986,7 +990,7 @@ return result('APPLIED');
                 refund.providerRefundRef,
             },
           });
-
+let withdrawalCompleted = false;
           if (attendanceWithdrawal) {
   const endReason =
     materialChange
@@ -1012,22 +1016,14 @@ return result('APPLIED');
                 },
               });
 
-            await tx.eventInvitation.updateMany({
-              where: {
-                registrationId:
-                  registration.id,
+              withdrawalCompleted = true;
 
-                generation:
-                  refund.generation,
-
-                revokedAt: null,
-              },
-
-              data: {
-                revokedAt:
-                  processedAt,
-              },
-            });
+         await revokeRegistrationInvitations(
+              tx,
+              registration.id,
+              processedAt,
+              refund.generation,
+            );
 
             await this.lifecycle.appendHistory(
               tx,
@@ -1125,24 +1121,20 @@ return result('APPLIED');
             });
           }
 
-         await notifyEventFinancialTransition(
+await notifyEventFinancialTransition(
   tx,
-
   {
-    kind:
-      'ONLINE_REFUND_COMPLETED',
+    kind: 'ONLINE_REFUND_COMPLETED',
 
-    registrationId:
-      registration.id,
+    registrationId: registration.id,
 
-    refundId:
-      refund.id,
+    refundId: refund.id,
 
-    transitionId:
-      refund.id,
+    transitionId: refund.id,
 
-    occurredAt:
-      processedAt,
+    occurredAt: processedAt,
+
+    withdrawalCompleted,
   },
 );
 

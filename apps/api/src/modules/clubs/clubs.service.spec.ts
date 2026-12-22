@@ -17,6 +17,7 @@ describe('ClubsService - Sprint 3.2', () => {
       findFirst: jest.fn(),
 
       findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
 
       updateMany: jest.fn(),
 
@@ -24,6 +25,10 @@ describe('ClubsService - Sprint 3.2', () => {
 
       count: jest.fn(),
     },
+
+    membership: {
+  findMany: jest.fn(),
+  },
 
     supervisorProfile: {
       findUnique: jest.fn(),
@@ -476,6 +481,13 @@ describe('Sprint 3.3 - Archive clubs', () => {
       status: 'ARCHIVED',
     } as never);
 
+   prismaMock.club.findUniqueOrThrow.mockResolvedValueOnce({
+    name: 'Engineering Club',
+    status: 'ARCHIVED',
+  } as never);
+
+  prismaMock.membership.findMany.mockResolvedValueOnce([] as never);
+
   const result =
     await service.archive(clubId);
 
@@ -494,6 +506,36 @@ describe('Sprint 3.3 - Archive clubs', () => {
   });
 
   expect(result.status).toBe('ARCHIVED');
+
+    expect(
+    prismaMock.club.findUniqueOrThrow,
+  ).toHaveBeenCalledWith({
+    where: {
+      id: clubId,
+    },
+    select: {
+      name: true,
+      status: true,
+    },
+  });
+
+  expect(
+    prismaMock.membership.findMany,
+  ).toHaveBeenCalledWith({
+    where: {
+      clubId,
+      activatedAt: {
+        lte: expect.any(Date),
+      },
+      expiresAt: {
+        gt: expect.any(Date),
+      },
+    },
+    select: {
+      id: true,
+      studentId: true,
+    },
+  });
 
   expect(prismaMock.$queryRaw).toHaveBeenCalledWith(
     expect.arrayContaining([

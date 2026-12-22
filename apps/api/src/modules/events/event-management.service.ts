@@ -3142,6 +3142,10 @@ async updateMeetingLink(
 
     const notificationTime = await getEventTransactionTime(tx);
 
+const firstAccessAvailable =
+  !event.meetingLink &&
+  Boolean(updated.meetingLink);
+
     if (
       updated.status === 'PUBLISHED' &&
       updated.deliveryMode === 'ONLINE' &&
@@ -3151,15 +3155,21 @@ async updateMeetingLink(
     ) {
       await notifyEventTransition(tx, {
         eventId: updated.id,
-        kind: "MEETING_LINK_UPDATED",
+        kind: firstAccessAvailable
+  ? 'MEETING_LINK_AVAILABLE'
+  : 'MEETING_LINK_UPDATED',
         transitionId: `${updated.id}:${updated.updatedAt.toISOString()}`,
         occurredAt: notificationTime,
-        title: updated.meetingLink
-          ? "Online event access updated"
-          : "Online event access temporarily unavailable",
-        body: updated.meetingLink
-          ? "The online event meeting link has been updated. Open your private event invitation to retrieve the current access information."
-          : "The online event meeting link has been removed. Check your private invitation for updated access information when it becomes available.",
+       title: firstAccessAvailable
+  ? 'Online event access available'
+  : updated.meetingLink
+    ? 'Online event access updated'
+    : 'Online event access temporarily unavailable',
+       body: firstAccessAvailable
+  ? 'The meeting link for your online event is now available. Open your private event invitation to retrieve the current access information.'
+  : updated.meetingLink
+    ? 'The online event meeting link has been updated. Open your private event invitation to retrieve the current access information.'
+    : 'The online event meeting link has been removed. Check your private invitation for updated access information when it becomes available.',
         includeConfirmedParticipants: true,
       });
     }

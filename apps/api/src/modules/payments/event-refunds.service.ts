@@ -40,6 +40,9 @@ import {
   notifyEventFinancialTransition,
 } from '../../shared/events/event-financial-notifications';
 
+import {
+  revokeRegistrationInvitations,
+} from '../../shared/events/event-invitation-lifecycle';
 
 @Injectable()
 export class EventRefundsService {
@@ -465,6 +468,7 @@ if (
   );
 }
 
+let withdrawalCompleted = false;
           const completed =
             await tx.eventRefund.update({
               where: {
@@ -482,29 +486,6 @@ if (
                 lastErrorSafe: null,
               },
             });
-
-            await notifyEventFinancialTransition(
-  tx,
-
-  {
-    kind:
-      'CASH_REFUND_COMPLETED',
-
-    registrationId:
-      refund.registrationId,
-
-    refundId:
-      completed.id,
-
-    transitionId:
-      completed.id,
-
-    occurredAt:
-      now,
-  },
-);
-
-
           await tx.payment.update({
             where: {
               id: payment.id,
@@ -523,12 +504,11 @@ if (
             materialChange
             ? 'MATERIAL_CHANGE_WITHDRAWAL'
             : 'VOLUNTARY_WITHDRAWAL';
-                    finalRegistration =
+          finalRegistration =
               await tx.eventRegistration.update({
                 where: {
                   id: registration.id,
                 },
-
                 data: {
                   status: 'CANCELLED',
 
@@ -539,22 +519,13 @@ if (
                   endReason,
                 },
               });
-
-            await tx.eventInvitation.updateMany({
-              where: {
-                registrationId:
-                  registration.id,
-
-                generation:
-                  registration.generation,
-
-                revokedAt: null,
-              },
-
-              data: {
-                revokedAt: now,
-              },
-            });
+            withdrawalCompleted = true;
+           await revokeRegistrationInvitations(
+              tx,
+              registration.id,
+              now,
+              registration.generation,
+            );
 
             await this.lifecycle.appendHistory(
               tx,
@@ -644,6 +615,23 @@ if (
               },
             });
           }
+
+          await notifyEventFinancialTransition(
+  tx,
+  {
+    kind: 'CASH_REFUND_COMPLETED',
+
+    registrationId: refund.registrationId,
+
+    refundId: completed.id,
+
+    transitionId: completed.id,
+
+    occurredAt: now,
+
+    withdrawalCompleted,
+  },
+);
 
           return {
             refundId: completed.id,

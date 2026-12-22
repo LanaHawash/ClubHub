@@ -15,6 +15,10 @@ import {
   EventRegistrationLifecycleService,
 } from './event-registration-lifecycle.service';
 
+import {
+  revokeRegistrationInvitations,
+} from '../../shared/events/event-invitation-lifecycle';
+
 @Injectable()
 export class EventCancellationSettlementService {
   constructor(
@@ -171,17 +175,31 @@ export class EventCancellationSettlementService {
      * Invalidate access credentials immediately,
      * including organizer invitations.
      */
-    await tx.eventInvitation.updateMany({
-      where: {
-        eventId: event.id,
+        const activeInvitationRegistrations =
+      await tx.eventInvitation.findMany({
+        where: {
+          eventId: event.id,
+          revokedAt: null,
+        },
 
-        revokedAt: null,
-      },
+        select: {
+          registrationId: true,
+        },
 
-      data: {
-        revokedAt: now,
-      },
-    });
+        distinct: ['registrationId'],
+
+        orderBy: {
+          registrationId: 'asc',
+        },
+      });
+
+    for (const invitation of activeInvitationRegistrations) {
+      await revokeRegistrationInvitations(
+        tx,
+        invitation.registrationId,
+        now,
+      );
+    }
 
     /*
      * An unresolved provider operation must remain

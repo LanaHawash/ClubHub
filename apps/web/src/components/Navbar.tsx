@@ -9,6 +9,7 @@ type NavbarProps = {
   onClubs: () => void
   onEvents: () => void
   onDashboard: () => void
+  onNotifications?: () => void
   onSignIn: () => void
   onSignOut: () => void
   signedInEmail?: string
@@ -25,6 +26,7 @@ export default function Navbar({
   onClubs,
   onEvents,
   onDashboard,
+  onNotifications,
   onSignIn,
   onSignOut,
   signedInEmail,
@@ -87,10 +89,20 @@ export default function Navbar({
         <div className="ml-auto flex items-center gap-2 sm:gap-3">
           {authenticated ? (
             <>
-              {/* The Figma notification icon. No dummy unread count or fake notifications. */}
-              <button type="button" disabled aria-label="Notifications (coming soon)" title="Notifications coming soon" className="relative grid size-10 place-items-center rounded-full opacity-40 cursor-not-allowed">
-                <Bell size={19} aria-hidden="true" />
-              </button>
+             <button
+  type="button"
+  disabled={!onNotifications}
+  onClick={() => {
+    if (onNotifications) {
+      navigate(onNotifications)
+    }
+  }}
+  aria-label="Notifications"
+  title="Notifications"
+  className="relative grid size-10 place-items-center rounded-full transition hover:bg-ink/10 disabled:cursor-not-allowed disabled:opacity-40"
+>
+  <Bell size={19} aria-hidden="true" />
+</button>
               <button type="button" onClick={() => navigate(
                 accountRole === 'STUDENT' ? onProfile : onDashboard
               )} aria-label={

@@ -856,6 +856,7 @@ const cashNotices = (f: Attendee) =>
   });
 it('keeps history and revokes the invitation when the registration producer is suppressed', async () => {
   const f = await register(await eventFixture());
+
   const invitation = await db.eventInvitation.create({
     data: {
       eventId: f.eventId,
@@ -865,27 +866,35 @@ it('keeps history and revokes the invitation when the registration producer is s
       revision: 1,
     },
   });
+
   const now = new Date();
-  await added(f, () =>
-    db.$transaction(async (tx) => {
-      const expired = await tx.eventRegistration.update({
-        where: { id: f.id },
-        data: {
-          status: 'EXPIRED',
-          paymentStatus: 'FAILED',
-          endReason: 'PAYMENT_DEADLINE_EXPIRED',
-        },
-      });
-      await app.get(EventRegistrationLifecycleService).appendHistory(tx, {
-        registration: expired,
-        kind: 'EXPIRED',
-        revision: 1,
-        occurredAt: now,
-        reason: 'PAYMENT_DEADLINE_EXPIRED',
-        suppressNotification: true,
-      });
-    }),
+
+  await added(
+    f,
+    () =>
+      db.$transaction(async (tx) => {
+        const expired = await tx.eventRegistration.update({
+          where: { id: f.id },
+          data: {
+            status: 'EXPIRED',
+            paymentStatus: 'FAILED',
+            endReason: 'PAYMENT_DEADLINE_EXPIRED',
+          },
+        });
+
+        await app.get(EventRegistrationLifecycleService).appendHistory(tx, {
+          registration: expired,
+          kind: 'EXPIRED',
+          revision: 1,
+          occurredAt: now,
+          reason: 'PAYMENT_DEADLINE_EXPIRED',
+          suppressNotification: true,
+        });
+      }),
+
+    'INVITATION_REVOKED',
   );
+
   expect(
     await db.eventRegistrationHistory.count({
       where: {
@@ -895,6 +904,7 @@ it('keeps history and revokes the invitation when the registration producer is s
       },
     }),
   ).toBe(1);
+
   expect(
     (
       await db.eventInvitation.findUniqueOrThrow({
@@ -902,6 +912,13 @@ it('keeps history and revokes the invitation when the registration producer is s
       })
     ).revokedAt,
   ).toEqual(now);
+
+  await eventNote(
+    f,
+    'INVITATION_REVOKED',
+    invitation.id,
+    'event-registration:' + f.id,
+  );
 });
 it('preserves ordinary non-payment confirmation delivery', async () => {
   const eventId = await eventFixture();

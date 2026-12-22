@@ -58,7 +58,7 @@ function safeMeetingLink(
   }
 }
 
-function InvitationDetails({
+export function InvitationDetails({
   recipientName,
   accessToken,
   registrationId,

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { UserRound } from 'lucide-react'
 
@@ -50,9 +50,12 @@ import type {
   MembershipCardStatus,
 } from '../api/membership.types'
 
+
+
 type DashboardProps = {
   account: SignedInAccount
   accessToken: string
+  notificationNavigationRequest?: number
   onClubs: () => void
   onEvents: () => void
   onProfile: () => void
@@ -71,6 +74,7 @@ const statusOrder: Record<
 export default function Dashboard({
   account,
   accessToken,
+  notificationNavigationRequest = 0,
   onClubs,
   onEvents,
   onProfile,
@@ -106,6 +110,45 @@ export default function Dashboard({
     accountId: string
     notification: EventNotification
   } | null>(null)
+
+  const notificationsSectionRef = useRef<HTMLElement | null>(null)
+const handledNotificationRequest = useRef(0)
+
+const { changeFilter } = notifications
+
+useEffect(() => {
+  if (
+    notificationNavigationRequest === 0 ||
+    handledNotificationRequest.current === notificationNavigationRequest
+  ) {
+    return
+  }
+
+ if (selectedNotification) {
+  const frame = requestAnimationFrame(() => {
+    setSelectedNotification(null)
+  })
+
+  return () => cancelAnimationFrame(frame)
+}
+
+  const section = notificationsSectionRef.current
+
+  if (!section) return
+
+  handledNotificationRequest.current = notificationNavigationRequest
+
+  changeFilter('ALL')
+
+  section.scrollIntoView({
+    behavior: 'instant',
+    block: 'start',
+  })
+}, [
+  notificationNavigationRequest,
+  selectedNotification,
+  changeFilter,
+])
 
   const student = data?.student
 
@@ -363,7 +406,11 @@ export default function Dashboard({
 
         {/* Right column: original Notifications sidebar */}
 
-   <aside className="min-w-0 lg:sticky lg:top-24 lg:self-start">
+ <aside
+  ref={notificationsSectionRef}
+  id="dashboard-notifications"
+  className="min-w-0 scroll-mt-24 lg:sticky lg:top-24 lg:self-start"
+>
   <DashboardNotifications
     key={`notifications:${account.id}`}
     accessToken={accessToken}

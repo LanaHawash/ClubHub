@@ -21,7 +21,71 @@ import {
   protectEventInvitationCredentials,
 } from './event-invitation-protection';
 
+import {
+  notifyEventTransition,
+} from './event-transition-notifications';
+
 const MAX_CREDENTIAL_GENERATION_ATTEMPTS = 8;
+
+async function notifyInvitationLifecycle(
+  tx: Prisma.TransactionClient,
+  input: {
+    invitationId: string;
+    registrationId: string;
+    eventId: string;
+    accountId: string;
+    kind: 'INVITATION_ISSUED' | 'INVITATION_REVOKED';
+    occurredAt: Date;
+  },
+): Promise<void> {
+
+  const account = await tx.account.findUnique({
+  where: {
+    id: input.accountId,
+  },
+
+  select: {
+    role: true,
+    status: true,
+    universityStudentId: true,
+  },
+});
+
+if (
+  !account ||
+  account.role !== 'STUDENT' ||
+  account.status !== 'ACTIVE' ||
+  !account.universityStudentId
+) {
+  return;
+}
+
+  const issued = input.kind === 'INVITATION_ISSUED';
+
+  await notifyEventTransition(tx, {
+    eventId: input.eventId,
+
+    kind: input.kind,
+
+    transitionId: input.invitationId,
+
+    occurredAt: input.occurredAt,
+
+    title: issued
+      ? 'Event invitation available'
+      : 'Event invitation revoked',
+
+    body: issued
+      ? 'Your event invitation is available. Open your registration to review your invitation and event access details.'
+      : 'A previously issued event invitation is no longer valid. Open your registration to review your current participation and access details.',
+
+    targetReference: `event-registration:${input.registrationId}`,
+
+    accountIds: [input.accountId],
+
+    includePrimaryAdmins: false,
+  });
+}
 
 const invitationEventSelect = {
   id: true,
@@ -39,6 +103,8 @@ const invitationEventSelect = {
   issuesCertificate: true,
 
   cancelledAt: true,
+
+  endsAt: true,
 } satisfies Prisma.EventSelect;
 
 type InvitationEvent =
@@ -63,32 +129,66 @@ type InvitationRegistration = Pick<
  */
 export async function revokeRegistrationInvitations(
   tx: Prisma.TransactionClient,
-
   registrationId: string,
-
   now: Date,
-
   generation?: number,
 ): Promise<void> {
-  await tx.eventInvitation.updateMany({
-    where: {
-      registrationId,
+  const where: Prisma.EventInvitationWhereInput = {
+    registrationId,
 
-      revokedAt: null,
+    revokedAt: null,
 
-      ...(generation !== undefined
-        ? {
-            generation,
-          }
-        : {}),
+    ...(generation !== undefined
+      ? { generation }
+      : {}),
+  };
+
+  const invitations = await tx.eventInvitation.findMany({
+    where,
+
+    select: {
+      id: true,
+      eventId: true,
+      registrationId: true,
+
+      registration: {
+        select: {
+          accountId: true,
+        },
+      },
     },
 
-    data: {
-      revokedAt: now,
-
-      updatedAt: now,
+    orderBy: {
+      id: 'asc',
     },
   });
+
+  for (const invitation of invitations) {
+    const result = await tx.eventInvitation.updateMany({
+      where: {
+        id: invitation.id,
+        revokedAt: null,
+      },
+
+      data: {
+        revokedAt: now,
+        updatedAt: now,
+      },
+    });
+
+    if (result.count !== 1) {
+      continue;
+    }
+
+    await notifyInvitationLifecycle(tx, {
+      invitationId: invitation.id,
+      registrationId: invitation.registrationId,
+      eventId: invitation.eventId,
+      accountId: invitation.registration.accountId,
+      kind: 'INVITATION_REVOKED',
+      occurredAt: now,
+    });
+  }
 }
 
 async function createInvitation(
@@ -201,6 +301,21 @@ async function createInvitation(
         );
       }
 
+     if (
+  result.count === 1 &&
+  event.endsAt !== null &&
+  event.endsAt.getTime() > now.getTime()
+) {
+  await notifyInvitationLifecycle(tx, {
+    invitationId: active.id,
+    registrationId: registration.id,
+    eventId: event.id,
+    accountId: registration.accountId,
+    kind: 'INVITATION_ISSUED',
+    occurredAt: active.issuedAt,
+  });
+}
+
       return active;
     }
 
@@ -235,25 +350,36 @@ async function reconcileInvitation(
    * Previous registration generations must
    * never retain active invitation credentials.
    */
-  await tx.eventInvitation.updateMany({
+   const previousInvitations = await tx.eventInvitation.findMany({
     where: {
-      registrationId:
-        registration.id,
+      registrationId: registration.id,
 
       generation: {
-        not:
-          registration.generation,
+        not: registration.generation,
       },
 
       revokedAt: null,
     },
 
-    data: {
-      revokedAt: now,
+    select: {
+      generation: true,
+    },
 
-      updatedAt: now,
+    distinct: ['generation'],
+
+    orderBy: {
+      generation: 'asc',
     },
   });
+
+  for (const invitation of previousInvitations) {
+    await revokeRegistrationInvitations(
+      tx,
+      registration.id,
+      now,
+      invitation.generation,
+    );
+  }
 
   /*
    * Do not invent invitations for registrations
@@ -351,19 +477,12 @@ async function reconcileInvitation(
      * Invitation eligibility or kind changed.
      * Keep the historical invitation revoked.
      */
-    await tx.eventInvitation.update({
-      where: {
-        id: active.id,
-      },
-
-      data: {
-        revokedAt:
-          now,
-
-        updatedAt:
-          now,
-      },
-    });
+       await revokeRegistrationInvitations(
+      tx,
+      registration.id,
+      now,
+      registration.generation,
+    );
   }
 
   return createInvitation(
@@ -492,7 +611,7 @@ export async function reconcileEventInvitations(
    * Revoke invitations belonging to registrations
    * that are no longer confirmed.
    */
-  await tx.eventInvitation.updateMany({
+    const invalidInvitations = await tx.eventInvitation.findMany({
     where: {
       eventId,
 
@@ -505,14 +624,24 @@ export async function reconcileEventInvitations(
       },
     },
 
-    data: {
-      revokedAt:
-        now,
+    select: {
+      registrationId: true,
+    },
 
-      updatedAt:
-        now,
+    distinct: ['registrationId'],
+
+    orderBy: {
+      registrationId: 'asc',
     },
   });
+
+  for (const invitation of invalidInvitations) {
+    await revokeRegistrationInvitations(
+      tx,
+      invitation.registrationId,
+      now,
+    );
+  }
 
   for (const registration of registrations) {
     await reconcileInvitation(

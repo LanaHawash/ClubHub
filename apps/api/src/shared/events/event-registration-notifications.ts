@@ -137,6 +137,44 @@ function resolveRegistrationNotification(
         return null;
       }
 
+            const endReason =
+        reason ?? registration.endReason;
+
+      if (
+        endReason === 'VOLUNTARY_WITHDRAWAL' ||
+        endReason === 'MATERIAL_CHANGE_WITHDRAWAL'
+      ) {
+        if (registration.paymentStatus === 'REFUNDED') {
+          /*
+           * Paid withdrawal completion is communicated
+           * through the corresponding refund notification.
+           */
+          return null;
+        }
+
+        return {
+          kind: 'WITHDRAWAL_COMPLETED',
+
+          title: 'Event withdrawal completed',
+
+          body: 'Your withdrawal from the event has been completed. Your previous participation is no longer active.',
+        };
+      }
+
+      if (
+        endReason === 'STUDENT_CANCELLED' &&
+        registration.confirmedAt !== null &&
+        registration.paymentStatus === 'NOT_REQUIRED'
+      ) {
+        return {
+          kind: 'WITHDRAWAL_COMPLETED',
+
+          title: 'Event withdrawal completed',
+
+          body: 'Your withdrawal from the event has been completed. Your previous participation is no longer active.',
+        };
+      }
+
       if (reason === 'CAPACITY_FILLED' || registration.endReason === 'CAPACITY_FILLED') {
         return {
           kind: 'REGISTRATION_CANCELLED',
@@ -168,17 +206,15 @@ function resolveRegistrationNotification(
           'Your attendee participation is being converted to organizer participation. Open your registration to review the updated participation and any applicable financial information.',
       };
 
-    case 'REVOKED':
-      return {
-        kind:
-          'ORGANIZER_PARTICIPATION_REVOKED',
-
-        title:
-          'Organizer participation revoked',
-
-        body:
-          'Your organizer participation is no longer active. Any previously issued invitation for that participation is no longer valid.',
-      };
+       case 'REVOKED':
+      /*
+       * LC11-05:
+       * Organizer removal does not generate a standalone
+       * notification. Other significant consequences,
+       * including invitation revocation and applicable
+       * financial transitions, are notified independently.
+       */
+      return null;
 
     default:
       return null;

@@ -62,6 +62,9 @@ import {
   notifyPendingCapacityReached,
 } from '../../shared/events/event-capacity-notifications';
 
+import {
+  revokeRegistrationInvitations,
+} from '../../shared/events/event-invitation-lifecycle';
 
 @Injectable()
 export class EventRegistrationsService {
@@ -1440,20 +1443,12 @@ await this.assertActiveStudent(
             existing.id,
           );
 
-        await tx.eventInvitation.updateMany({
-            where: {
-              registrationId: existing.id,
-
-              generation:
-                existing.generation,
-
-              revokedAt: null,
-            },
-
-            data: {
-              revokedAt: now,
-            },
-          });
+                  await revokeRegistrationInvitations(
+            tx,
+            existing.id,
+            now,
+            existing.generation,
+          );
         }
 
         const finalNow =

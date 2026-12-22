@@ -46,6 +46,10 @@ import {
   notifyEventFinancialTransition,
 } from '../../shared/events/event-financial-notifications';
 
+import {
+  revokeRegistrationInvitations,
+} from '../../shared/events/event-invitation-lifecycle';
+
 @Injectable()
 export class EventWithdrawalsService {
 constructor(
@@ -405,21 +409,12 @@ constructor(
                 },
               });
 
-            await tx.eventInvitation.updateMany({
-              where: {
-                registrationId:
-                  registration.id,
-
-                generation:
-                  registration.generation,
-
-                revokedAt: null,
-              },
-
-              data: {
-                revokedAt: now,
-              },
-            });
+                        await revokeRegistrationInvitations(
+              tx,
+              registration.id,
+              now,
+              registration.generation,
+            );
 
             await this.lifecycle.appendHistory(
               tx,
@@ -852,22 +847,12 @@ async requestMaterialChangeWithdrawal(
                 },
               });
 
-            await tx.eventInvitation.updateMany({
-              where: {
-                registrationId:
-                  registration.id,
-
-                generation:
-                  registration.generation,
-
-                revokedAt: null,
-              },
-
-              data: {
-                revokedAt:
-                  now,
-              },
-            });
+            await revokeRegistrationInvitations(
+              tx,
+              registration.id,
+              now,
+              registration.generation,
+            );
 
             await this.lifecycle.appendHistory(
               tx,

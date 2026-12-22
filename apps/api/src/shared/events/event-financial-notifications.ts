@@ -227,6 +227,8 @@ export interface EventFinancialNotificationInput {
   withdrawalId?: string;
 
   refundId?: string;
+
+  withdrawalCompleted?: boolean;
 }
 
 /**
@@ -296,10 +298,22 @@ export async function notifyEventFinancialTransition(
         input.occurredAt,
 
       title:
-        content.title,
+  input.withdrawalCompleted &&
+  (
+    input.kind === 'CASH_REFUND_COMPLETED' ||
+    input.kind === 'ONLINE_REFUND_COMPLETED'
+  )
+    ? 'Event withdrawal and refund completed'
+    : content.title,
 
-      body:
-        content.body,
+     body:
+  input.withdrawalCompleted &&
+  (
+    input.kind === 'CASH_REFUND_COMPLETED' ||
+    input.kind === 'ONLINE_REFUND_COMPLETED'
+  )
+    ? 'Your event withdrawal has been completed and the associated refund has been recorded as completed. Open your refund details to review the settlement.'
+    : content.body,
 
       targetReference,
 

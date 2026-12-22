@@ -16,6 +16,10 @@ import {
   calculateMembershipExpiration,
 } from '../../shared/membership/membership-time';
 
+import {
+  notifyPaidMembershipActivated,
+} from '../../shared/notifications/membership-notifications';
+
 interface ConfirmOrdinaryPaymentInput {
   application: MembershipApplication;
   payment: Payment;
@@ -266,12 +270,18 @@ export class PaymentConfirmationService {
         },
       });
 
-    const paidApplication =
+       const paidApplication =
       await tx.membershipApplication.findUniqueOrThrow({
         where: {
           id: application.id,
         },
       });
+
+    await notifyPaidMembershipActivated(
+      tx,
+      paidApplication,
+      membership,
+    );
 
     return {
       payment: confirmedPayment,

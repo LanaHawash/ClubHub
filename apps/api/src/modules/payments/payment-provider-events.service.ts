@@ -68,6 +68,10 @@ import {
   EventPaymentConfirmationService,
 } from './event-payment-confirmation.service';
 
+import {
+  notifyMembershipApplicationEnded,
+} from '../../shared/notifications/membership-notifications';
+
 @Injectable()
 export class PaymentProviderEventsService {
 
@@ -667,6 +671,17 @@ try {
       : 'PAYMENT_FAILED',
   },
 });
+
+if (!canRetry && !isBoardNomination) {
+  await notifyMembershipApplicationEnded(
+    tx,
+    application,
+    'EXPIRED',
+    'PAYMENT_FAILED',
+    processedAt,
+  );
+}
+
 if (isBoardNomination) {
   await tx.boardNomination.updateMany({
     where: {
@@ -780,6 +795,16 @@ if (isBoardNomination) {
                 null,
             },
           });
+
+          if (!isBoardNomination) {
+  await notifyMembershipApplicationEnded(
+    tx,
+    application,
+    'EXPIRED',
+    'PAYMENT_FAILED',
+    processedAt,
+  );
+}
 
           if (isBoardNomination) {
   await tx.boardNomination.updateMany({

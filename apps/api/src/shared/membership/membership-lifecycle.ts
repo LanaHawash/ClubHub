@@ -27,6 +27,11 @@ import {
   reconcileBoardNominationApplication,
 } from './board-nomination-lifecycle';
 
+import {
+  notifyMembershipApplicationEnded,
+  notifyMembershipDeadlineChanged,
+} from '../notifications/membership-notifications';
+
 export interface LifecycleReconciliationResult {
   applicationId: string;
 
@@ -159,6 +164,14 @@ export async function expireOrdinaryApplication(
     },
   });
 
+  await notifyMembershipApplicationEnded(
+  tx,
+  application,
+  'EXPIRED',
+  reason,
+  now,
+);
+
   return {
     applicationId: application.id,
 
@@ -270,6 +283,14 @@ export async function cancelOrdinaryApplication(
     },
   });
 
+  await notifyMembershipApplicationEnded(
+  tx,
+  application,
+  'CANCELED',
+  reason,
+  now,
+);
+
   return {
     applicationId: application.id,
 
@@ -279,7 +300,7 @@ export async function cancelOrdinaryApplication(
 
     endReason: reason,
   };
- 
+
 }
  /**
  * Reconciles the current lifecycle state of an ordinary
@@ -661,6 +682,13 @@ export async function extendWindowApplicationDeadlines(
           paymentDeadlineAt: newDeadline,
         },
       });
+      await notifyMembershipDeadlineChanged(
+  tx,
+  application,
+  application.paymentDeadlineAt,
+  newDeadline,
+  now,
+);
 
       extendedCount++;
 
@@ -736,6 +764,14 @@ export async function extendWindowApplicationDeadlines(
           newGraceCutoff,
       },
     });
+
+    await notifyMembershipDeadlineChanged(
+  tx,
+  application,
+  application.paymentDeadlineAt,
+  newDeadline,
+  now,
+);
 
     extendedCount++;
   }
@@ -888,18 +924,28 @@ export async function reconcileEarlyClosedWindowApplications(
      * Keep the attempt's original nominal deadline
      * for chronology and provider auditing.
      */
-    await tx.membershipApplication.update({
-      where: {
-        id: application.id,
-      },
+   await tx.membershipApplication.update({
+  where: {
+    id: application.id,
+  },
 
-      data: {
-        processingGraceEndsAt:
-          shortenedGraceCutoff,
-      },
-    });
+  data: {
+    processingGraceEndsAt:
+      shortenedGraceCutoff,
+  },
+});
 
-    changedCount++;
+await notifyMembershipDeadlineChanged(
+  tx,
+  application,
+  existingGraceCutoff,
+  shortenedGraceCutoff,
+  closedAt,
+  'PROCESSING_GRACE',
+);
+
+changedCount++;
+
   }
 
   return changedCount;
@@ -1004,7 +1050,7 @@ export async function reconcileStudentClubApplications(
       where: {
         studentId,
         clubId,
-        
+
 
         status: {
           in: [

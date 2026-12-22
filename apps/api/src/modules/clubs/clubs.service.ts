@@ -66,6 +66,10 @@ import {
   assertNoBoardAppointmentConflict,
   lockBoardCandidate,
 } from '../../shared/membership/board-appointment-conflicts';
+import {
+  notifyMembersOfClubArchive,
+} from '../../shared/notifications/membership-notifications';
+
 
 @Injectable()
 export class ClubsService {
@@ -3306,6 +3310,13 @@ const blockingRevision =
       now,
       'CLUB_ARCHIVED',
     );
+
+    await notifyMembersOfClubArchive(
+      tx,
+      id,
+      now,
+    );
+
     await withdrawClubBoardNominations(
       tx,
       id,

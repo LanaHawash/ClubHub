@@ -30,6 +30,10 @@ import {
   reconcileApplicationById,
 } from '../../shared/membership/membership-lifecycle';
 
+import {
+  notifyMembershipApplicationSubmitted,
+} from '../../shared/notifications/membership-notifications';
+
 @Injectable()
 export class MembershipApplicationsService {
   constructor(
@@ -1138,6 +1142,11 @@ if (pendingApplication) {
               originalDeadlineAt: paymentDeadlineAt,
             },
           });
+
+          await notifyMembershipApplicationSubmitted(
+  tx,
+  application,
+);
 
         return {
           application: {

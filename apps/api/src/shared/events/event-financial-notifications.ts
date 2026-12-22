@@ -31,6 +31,15 @@ const financialNotificationContent = {
     notifyPrimaryAdmins: false,
   },
 
+  CASH_PAYMENT_DEADLINE_CHANGED: {
+  title: 'Cash payment deadline changed',
+
+  body:
+    'The deadline for your event cash payment has been shortened following an approved event revision. Open your registration to review the updated payment deadline.',
+
+  notifyPrimaryAdmins: false,
+},
+
   ONLINE_PAYMENT_PROCESSING: {
     title: 'Online payment processing',
 
@@ -54,6 +63,32 @@ const financialNotificationContent = {
 
     body:
       'Your online event payment was unsuccessful. Open your registration to check its current status and whether another attempt is available.',
+
+    notifyPrimaryAdmins: false,
+  },
+  ONLINE_PAYMENT_TIMEOUT: {
+  title: 'Event payment attempt timed out',
+
+  body:
+    'Your simulated event payment attempt timed out and was marked unsuccessful. Open your registration to check its current status and whether another payment attempt is available.',
+
+  notifyPrimaryAdmins: false,
+},
+
+  PAYMENT_DEADLINE_EXPIRED: {
+    title: 'Event payment deadline expired',
+
+    body:
+      'Your event registration expired before payment was confirmed. Open your registration to review its current status.',
+
+    notifyPrimaryAdmins: false,
+  },
+
+  PAYMENT_PROCESSING_EXPIRED: {
+    title: 'Event payment processing period ended',
+
+    body:
+      'Your event registration expired without confirmed payment. An initiated online payment may still have an unresolved financial outcome. Check your event payment history for updates.',
 
     notifyPrimaryAdmins: false,
   },

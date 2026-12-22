@@ -325,9 +325,31 @@ it.each([false, true])(
 
 it('a retryable decline does not activate membership', async () => {
   const f = await apply();
-  await (await online(f)).callback('FAILED')();
-  expect((await stored(f.id)).status).toBe('PENDING_PAYMENT');
-  expect(await notices(f.accountId)).toHaveLength(1);
+  const { attempt, callback } = await online(f);
+  const [clock] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+  const send = callback('FAILED', clock.now);
+  await send();
+  await send();
+  expect(await stored(f.id)).toMatchObject({
+    status: 'PENDING_PAYMENT',
+    endReason: null,
+    processingGraceEndsAt: null,
+  });
+  const failed = await db.paymentAttempt.findUniqueOrThrow({
+    where: { id: attempt.id },
+    include: { payment: true },
+  });
+  expect(failed).toMatchObject({ status: 'FAILED', payment: { status: 'FAILED' } });
+  const delivered = await notices(f.accountId);
+  expect(delivered.map(n => n.kind).sort()).toEqual([
+    'MEMBERSHIP_APPLICATION_SUBMITTED',
+    'PAYMENT_FAILED',
+  ]);
+  expect(delivered).toContainEqual(expect.objectContaining({
+    kind: 'PAYMENT_FAILED',
+    category: 'PAYMENT',
+    targetReference: 'payment:' + failed.paymentId,
+  }));
   expect(
     await db.membership.count({ where: { sourceApplicationId: f.id } }),
   ).toBe(0);
@@ -480,7 +502,8 @@ it.each(['FAILED', 'SUCCEEDED'] as const)(
   'announces terminal provider-driven expiration once: %s',
   async (outcome) => {
     const { f, callback } = await overdue(outcome === 'FAILED' ? 5 : 40);
-    const send = callback(outcome);
+    const [clock] = await db.$queryRaw<{ now: Date }[]>`SELECT clock_timestamp() AS now`;
+    const send = callback(outcome, clock.now);
     await send();
     await send();
     expect(
@@ -492,7 +515,28 @@ it.each(['FAILED', 'SUCCEEDED'] as const)(
     expect(payment.status).toBe(
       outcome === 'FAILED' ? 'FAILED' : 'REFUND_REQUIRED',
     );
-    await ended(f, 'EXPIRED', 'PAYMENT_FAILED', /expired/i);
+    if (outcome === 'FAILED') {
+      await ended(f, 'EXPIRED', 'PAYMENT_FAILED', /expired/i);
+      return;
+    }
+    await reconcileApplicationById(db, f.id);
+    await reconcileApplicationById(db, f.id);
+    expect(await stored(f.id)).toMatchObject({
+      status: 'EXPIRED',
+      endReason: 'PAYMENT_FAILED',
+    });
+    const delivered = await notices(f.accountId);
+    expect(delivered.map(n => n.kind).sort()).toEqual([
+      'MEMBERSHIP_APPLICATION_SUBMITTED',
+      'PAYMENT_RECONCILIATION_REQUIRED',
+    ]);
+    const financial = delivered.find(n => n.kind === 'PAYMENT_RECONCILIATION_REQUIRED')!;
+    expect(financial).toMatchObject({
+      category: 'PAYMENT',
+      targetReference: 'payment:' + payment.id,
+      deletedAt: null,
+    });
+    expect(financial.body).not.toMatch(/not charged|no (money|funds|payment)|not captured/i);
   },
 );
 

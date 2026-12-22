@@ -24,6 +24,10 @@ import {
   withEventTransactionRetry,
 } from '../../shared/events/event-transaction-retry';
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
 @Injectable()
 export class EventPaymentExpirationService {
   constructor(
@@ -86,6 +90,10 @@ async expireUnderEventLock(
   tx: Prisma.TransactionClient,
 
   registrationId: string,
+
+  options: {
+    suppressNotification?: boolean;
+  } = {},
 ): Promise<boolean> {
   const registration =
     await tx.eventRegistration.findUnique({
@@ -283,21 +291,30 @@ const qualifyingAttempt =
       },
     });
 
-  await this.lifecycle.appendHistory(
-    tx,
-    {
-      registration: expired,
+ await this.lifecycle.appendHistory(tx, {
+  registration: expired,
+  kind: 'EXPIRED',
+  revision: event.revision,
+  occurredAt: now,
+  reason: 'PAYMENT_DEADLINE_EXPIRED',
+  suppressNotification: true,
+});
 
-      kind: 'EXPIRED',
+   if (!options.suppressNotification) {
+    await notifyEventFinancialTransition(tx, {
+      kind:
+        unresolvedAttempts.length > 0
+          ? 'PAYMENT_PROCESSING_EXPIRED'
+          : 'PAYMENT_DEADLINE_EXPIRED',
 
-      revision: event.revision,
+      registrationId: registration.id,
+
+      transitionId:
+        `${registration.id}:${registration.generation}`,
 
       occurredAt: now,
-
-      reason:
-        'PAYMENT_DEADLINE_EXPIRED',
-    },
-  );
+    });
+  }
 
   return true;
 }

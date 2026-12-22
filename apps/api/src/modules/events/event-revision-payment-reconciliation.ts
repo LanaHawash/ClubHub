@@ -13,6 +13,10 @@ import {
   eventPaymentConflict,
 } from '../../shared/events/event-payment-rules';
 
+import {
+  notifyEventFinancialTransition,
+} from '../../shared/events/event-financial-notifications';
+
 /**
  * Executes under the event and participating club locks
  * during atomic material revision publication.
@@ -62,6 +66,39 @@ export async function reconcileRevisionPaymentTerms(
     ),
   );
 
+
+  const affectedCashPayments =
+  await tx.payment.findMany({
+    where: {
+      method: 'IN_PERSON',
+
+      status: 'AWAITING_CASH',
+
+      eventRegistration: {
+        eventId,
+
+        participationType: 'ATTENDEE',
+
+        status: 'PENDING_PAYMENT',
+
+        paymentDeadlineAt: {
+          gt: revisedCutoff,
+        },
+      },
+    },
+
+    select: {
+      eventRegistrationGeneration: true,
+
+      eventRegistration: {
+        select: {
+          id: true,
+          generation: true,
+        },
+      },
+    },
+  });
+
   /*
    * Existing registration deadlines may only
    * become earlier.
@@ -88,6 +125,35 @@ export async function reconcileRevisionPaymentTerms(
       paymentDeadlineAt: revisedCutoff,
     },
   });
+
+  if (revisedCutoff.getTime() > now.getTime()) {
+  for (const payment of affectedCashPayments) {
+    const registration = payment.eventRegistration;
+
+    if (
+      !registration ||
+      registration.generation !==
+        payment.eventRegistrationGeneration
+    ) {
+      continue;
+    }
+
+    await notifyEventFinancialTransition(tx, {
+      kind: 'CASH_PAYMENT_DEADLINE_CHANGED',
+
+      registrationId: registration.id,
+
+      transitionId: [
+        registration.id,
+        registration.generation,
+        event.revision,
+        revisedCutoff.toISOString(),
+      ].join(':'),
+
+      occurredAt: now,
+    });
+  }
+}
 
   const attempts =
     await tx.paymentAttempt.findMany({

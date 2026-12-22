@@ -249,7 +249,7 @@ export async function notifyMembershipApplicationEnded(
 
   if (application.status === 'PAYMENT_PROCESSING') {
     body +=
-      ' If a payment was initiated, check your payment history for its financial status.';
+      'The application is no longer payable. An initiated online payment may still have an unresolved financial outcome. Check your payment history for updates.';
   }
 
   await persistNotification(tx, {

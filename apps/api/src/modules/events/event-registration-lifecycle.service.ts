@@ -36,6 +36,8 @@ export interface RegistrationHistoryInput {
   actorId?: string | null;
 
   reason?: string | null;
+
+  suppressNotification?: boolean;
 }
 
 /**
@@ -267,25 +269,18 @@ export class EventRegistrationLifecycleService {
    * Persist notifications using the durable
    * lifecycle transition identity.
    */
+ if (!input.suppressNotification) {
   await notifyRegistrationTransition(
     tx,
-
     {
       registration,
-
-      kind:
-        history.kind,
-
-      transitionId:
-        history.transitionKey,
-
-      occurredAt:
-        history.occurredAt,
-
-      reason:
-        history.reason,
+      kind: history.kind,
+      transitionId: history.transitionKey,
+      occurredAt: history.occurredAt,
+      reason: history.reason,
     },
   );
+}
 
   return history;
 }

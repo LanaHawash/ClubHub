@@ -467,29 +467,26 @@ export class EventPaymentProviderEventsService {
           }
 
           if (pendingAttendee) {
-            await this.expiration.expireUnderEventLock(
-                tx,
-                registration.id,
-            );
-            }
+  await this.expiration.expireUnderEventLock(
+    tx,
+    registration.id,
+    { suppressNotification: true },
+  );
+}
 
-            await notifyEventFinancialTransition(
-  tx,
+          await notifyEventFinancialTransition(tx, {
+            kind:
+              event.provider === 'SIMULATED' &&
+              event.failureCode === 'SIMULATED_PAYMENT_TIMEOUT'
+                ? 'ONLINE_PAYMENT_TIMEOUT'
+                : 'ONLINE_PAYMENT_FAILED',
 
-  {
-    kind:
-      'ONLINE_PAYMENT_FAILED',
+            registrationId: registration.id,
 
-    registrationId:
-      registration.id,
+            transitionId: attempt.id,
 
-    transitionId:
-      attempt.id,
-
-    occurredAt:
-      processedAt,
-  },
-);
+            occurredAt: processedAt,
+          });
           await finishEvent(
             'APPLIED',
             'Definitive payment failure recorded.',
@@ -646,6 +643,7 @@ if (
   await this.expiration.expireUnderEventLock(
     tx,
     registration.id,
+    { suppressNotification: true },
   );
 }
 

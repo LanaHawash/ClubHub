@@ -18137,7 +18137,8 @@ const enabled = new EventWithdrawalRecoveryScheduler(
       const expiration = app.get(EventPaymentExpirationService);
       expect(await expiration.expireRegistration(attendee.registration.id)).toBe(true);
       expect(await expiration.expireRegistration(attendee.registration.id)).toBe(false);
-      expect(await notices(f.event.id, recipient, 'REGISTRATION_EXPIRED')).toHaveLength(1);
+    expect(await notices(f.event.id, recipient, 'PAYMENT_DEADLINE_EXPIRED')).toHaveLength(1);
+      expect(await notices(f.event.id, recipient, 'REGISTRATION_EXPIRED')).toHaveLength(0);
       expect(await stored(attendee.registration.id)).toHaveLength(0);
       await http().get(path).set('Authorization', attendee.auth).expect(404);
     });

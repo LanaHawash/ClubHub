@@ -72,6 +72,10 @@ import {
   notifyMembershipApplicationEnded,
 } from '../../shared/notifications/membership-notifications';
 
+import {
+  notifyPaymentOutcome,
+} from '../../shared/notifications/payment-notifications';
+
 @Injectable()
 export class PaymentProviderEventsService {
 
@@ -701,11 +705,23 @@ if (isBoardNomination) {
     },
   });
 }
-
+if (canRetry && !isBoardNomination) {
+  await notifyPaymentOutcome(tx, {
+    studentId: application.studentId,
+    paymentId: payment.id,
+    attemptId: attempt.id,
+    outcome:
+      event.provider === 'SIMULATED' &&
+      event.failureCode === 'SIMULATED_PAYMENT_TIMEOUT'
+        ? 'SIMULATED_TIMEOUT'
+        : 'RETRYABLE_FAILURE',
+    occurredAt: processedAt,
+  });
+}
         await finishEvent(
           'APPLIED',
           canRetry
-            ? 'Definitive failure; retry permitted.'
+            ? 'Definsitive failure; retry permitted.'
             : 'Definitive failure; retry unavailable.',
         );
 
@@ -795,17 +811,6 @@ if (isBoardNomination) {
                 null,
             },
           });
-
-          if (!isBoardNomination) {
-  await notifyMembershipApplicationEnded(
-    tx,
-    application,
-    'EXPIRED',
-    'PAYMENT_FAILED',
-    processedAt,
-  );
-}
-
           if (isBoardNomination) {
   await tx.boardNomination.updateMany({
     where: {
@@ -823,6 +828,15 @@ if (isBoardNomination) {
 }
         }
 
+        if (!isBoardNomination) {
+  await notifyPaymentOutcome(tx, {
+    studentId: application.studentId,
+    paymentId: payment.id,
+    attemptId: attempt.id,
+    outcome: 'LATE_CAPTURE_RECONCILIATION',
+    occurredAt: processedAt,
+  });
+}
         await finishEvent(
           'RECONCILIATION_REQUIRED',
           reason,

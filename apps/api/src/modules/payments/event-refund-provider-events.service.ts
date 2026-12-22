@@ -527,8 +527,7 @@ if (
       receivedAt,
     },
   });
-
-          const finishEvent = async (
+       const finishEvent = async (
             status:
               | 'APPLIED'
               | 'IGNORED'
@@ -543,12 +542,20 @@ if (
 
               data: {
                 status,
-
                 processedAt,
-
                 processingNote: note,
               },
             });
+
+            if (status === 'RECONCILIATION_REQUIRED') {
+              await notifyEventFinancialTransition(tx, {
+                kind: 'REFUND_RECONCILIATION_REQUIRED',
+                registrationId: registration.id,
+                refundId: refund.id,
+                transitionId: refund.id,
+                occurredAt: processedAt,
+              });
+            }
           };
 
           const result = async (

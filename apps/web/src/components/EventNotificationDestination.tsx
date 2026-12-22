@@ -103,6 +103,8 @@ const financialKinds = new Set([
   'ONLINE_REFUND_PROCESSING',
   'ONLINE_REFUND_FAILED',
   'ONLINE_REFUND_COMPLETED',
+  'REFUND_RECONCILIATION_REQUIRED',
+  'CANCELLATION_REFUND_REQUIRED',
 ])
 
 async function resolveDestination(

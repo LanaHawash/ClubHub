@@ -401,16 +401,34 @@ export class EventCancellationSettlementService {
         });
       }
 
-      const cancellationRefund = await tx.eventRefund.findUniqueOrThrow({
+           const cancellationRefund = await tx.eventRefund.findUniqueOrThrow({
         where: { paymentId: payment.id },
       });
 
       if (
         cancellationRefund.method === 'IN_PERSON' &&
-        (cancellationRefund.status === 'REQUIRED' || cancellationRefund.status === 'FAILED')
+        (
+          cancellationRefund.status === 'REQUIRED' ||
+          cancellationRefund.status === 'FAILED'
+        )
       ) {
         await notifyEventFinancialTransition(tx, {
           kind: 'CASH_REFUND_DUE',
+          registrationId: cancellationRefund.registrationId,
+          refundId: cancellationRefund.id,
+          transitionId: `event-cancelled:${cancellationRefund.id}`,
+          occurredAt: now,
+        });
+      } else if (
+        cancellationRefund.method === 'ONLINE' &&
+        (
+          cancellationRefund.status === 'REQUIRED' ||
+          cancellationRefund.status === 'PROCESSING' ||
+          cancellationRefund.status === 'FAILED'
+        )
+      ) {
+        await notifyEventFinancialTransition(tx, {
+          kind: 'CANCELLATION_REFUND_REQUIRED',
           registrationId: cancellationRefund.registrationId,
           refundId: cancellationRefund.id,
           transitionId: `event-cancelled:${cancellationRefund.id}`,

@@ -138,11 +138,11 @@ const financialNotificationContent = {
     notifyPrimaryAdmins: false,
   },
 
-  WITHDRAWAL_EXPIRED: {
+   WITHDRAWAL_EXPIRED: {
     title: 'Event withdrawal expired',
 
     body:
-      'Your withdrawal or voluntary refund collection window has expired. Open your registration to review the current participation status.',
+      'Your withdrawal request or voluntary cash refund collection window has expired. Open your registration to review your current participation and refund status.',
 
     notifyPrimaryAdmins: false,
   },
@@ -179,6 +179,25 @@ const financialNotificationContent = {
 
     body:
       'An online event refund could not be completed. The refund obligation remains recorded and requires reconciliation or an authorized retry.',
+
+    notifyPrimaryAdmins: true,
+  },
+
+
+    REFUND_RECONCILIATION_REQUIRED: {
+    title: 'Refund requires reconciliation',
+
+    body:
+      'An event refund requires financial reconciliation. Its completion has not been confirmed in ClubHub. Review the refund details for the current status.',
+
+    notifyPrimaryAdmins: true,
+  },
+
+  CANCELLATION_REFUND_REQUIRED: {
+    title: 'Event cancellation refund',
+
+    body:
+      'A refund obligation has been recorded for your payment following event cancellation. Open the refund details to review its current status.',
 
     notifyPrimaryAdmins: true,
   },

@@ -241,7 +241,6 @@ export async function notifyMembershipApplicationEnded(
     case 'TIMEOUT':
       body += ' The applicable payment period has ended.';
       break;
-  
       case 'PAYMENT_FAILED':
   body +=
     ' The payment could not be used to activate your membership.';

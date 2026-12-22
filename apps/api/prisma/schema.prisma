@@ -1022,6 +1022,18 @@ model EventInvitation {
   @@index([eventId, revokedAt])
 }
 
+enum NotificationCategory {
+  EVENT
+  MEMBERSHIP
+  PAYMENT
+  REFUND
+  BOARD
+  ATTENDANCE
+  CERTIFICATE
+  CLUB
+  SYSTEM
+}
+
 model EventNotification {
   id String @id @default(uuid()) @db.Uuid
 
@@ -1033,21 +1045,28 @@ model EventNotification {
 
   event Event? @relation(fields: [eventId], references: [id], onDelete: Restrict)
 
+  category NotificationCategory @default(EVENT)
+
   kind String @db.VarChar(100)
 
   title String @db.VarChar(255)
-  body  String @db.Text
+
+  body String @db.Text
 
   targetReference String? @db.VarChar(255)
 
   dedupKey String @unique @db.VarChar(255)
 
-  createdAt DateTime  @default(now()) @db.Timestamptz(6)
-  readAt    DateTime? @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  readAt DateTime? @db.Timestamptz(6)
+
+  deletedAt DateTime? @db.Timestamptz(6)
 
   @@index([recipientAccountId, readAt, createdAt])
   @@index([recipientAccountId, createdAt(sort: Desc), id(sort: Asc)])
   @@index([eventId])
+  @@index([recipientAccountId, deletedAt, readAt, createdAt])
 }
 
 model RefreshSession {

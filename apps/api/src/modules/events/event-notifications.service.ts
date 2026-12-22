@@ -122,6 +122,9 @@ export class EventNotificationsService {
             recipientAccountId:
               accountId,
 
+              deletedAt: null,
+              eventId: { not: null },
+
             ...(state === 'READ'
               ? {
                   readAt: {
@@ -151,13 +154,13 @@ const unreadCount =
   state === 'UNREAD'
     ? total
     : await tx.eventNotification.count({
-        where: {
-          recipientAccountId:
-            accountId,
-
-          readAt: null,
-        },
-      });
+  where: {
+    recipientAccountId: accountId,
+    deletedAt: null,
+    eventId: { not: null },
+    readAt: null,
+  },
+});
 
         const notifications =
           await tx.eventNotification.findMany({
@@ -241,14 +244,13 @@ const unreadCount =
          */
         const updated =
           await tx.eventNotification.updateMany({
-            where: {
-              id: notificationId,
-
-              recipientAccountId:
-                accountId,
-
-              readAt: null,
-            },
+           where: {
+                id: notificationId,
+                recipientAccountId: accountId,
+                deletedAt: null,
+                eventId: { not: null },
+                readAt: null,
+              },
 
             data: {
               readAt:
@@ -259,11 +261,11 @@ const unreadCount =
         const notification =
           await tx.eventNotification.findFirst({
             where: {
-              id: notificationId,
-
-              recipientAccountId:
-                accountId,
-            },
+            id: notificationId,
+            recipientAccountId: accountId,
+            deletedAt: null,
+            eventId: { not: null },
+          },
 
             select:
               notificationSelect,

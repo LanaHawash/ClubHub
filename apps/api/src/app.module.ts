@@ -16,6 +16,7 @@ import { StudentsModule } from './modules/students/students.module';
 import { SupervisorsModule } from './modules/supervisors/supervisors.module';
 import { LabelsModule } from './modules/labels/labels.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ MembershipApplicationsModule,
 StudentsModule,
 PaymentsModule,
     EventsModule,
+    NotificationsModule,
   ],
 
   controllers: [AppController],

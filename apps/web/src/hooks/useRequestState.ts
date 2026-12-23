@@ -6,6 +6,7 @@ import {
 type RequestResult<T> = {
   data: T | null
   error: string | null
+  cause?: unknown
 }
 
 type RequestState<T> = {
@@ -61,7 +62,7 @@ export function useRequestState<T>(
   )
 
   const fail = useCallback(
-    (error: string) => {
+    (error: string, cause?: unknown) => {
       setState(current => {
         if (
           current.key !== requestKey ||
@@ -77,6 +78,7 @@ export function useRequestState<T>(
               ? current.result?.data ?? null
               : null,
             error,
+            cause,
           },
         }
       })
@@ -96,6 +98,7 @@ export function useRequestState<T>(
   return {
     data: current?.data ?? null,
     error: current?.error ?? null,
+    cause: current?.cause,
     loading: current === null,
     succeed,
     fail,

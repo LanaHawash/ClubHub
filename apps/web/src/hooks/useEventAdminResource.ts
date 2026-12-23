@@ -27,6 +27,7 @@ export function useEventAdminResource<T>(
     data,
     loading,
     error,
+    cause,
     succeed,
     fail,
   } = useRequestState<T>(
@@ -72,6 +73,7 @@ export function useEventAdminResource<T>(
             cause instanceof Error
               ? cause.message
               : 'Unable to load information.',
+            cause,
           )
         }
       } finally {
@@ -136,6 +138,7 @@ export function useEventAdminResource<T>(
     data: enabled ? data : null,
     loading: enabled && loading,
     error: enabled ? error : null,
+    cause: enabled ? cause : undefined,
     refresh,
   }
 }

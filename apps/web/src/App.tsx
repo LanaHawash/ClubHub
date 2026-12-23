@@ -10,6 +10,8 @@ import type {
   SignedInAccount,
 } from './pages/SignIn'
 
+import { setMessagingSession } from './api/messagingPending'
+
 import Home from './pages/Home'
 import Navbar from './components/Navbar'
 import Footer from './components/Footer'
@@ -215,6 +217,7 @@ useEffect(() => {
         version === sessionVersionRef.current &&
         account.status === 'ACTIVE'
       ) {
+        setMessagingSession(result.accessToken, account.id)
         setSession({
           account,
           accessToken: result.accessToken,
@@ -269,6 +272,7 @@ useEffect(() => {
         return
       }
 
+      setMessagingSession(result.accessToken, session.account.id)
       setSession((current) =>
         current
           ? {
@@ -280,6 +284,7 @@ useEffect(() => {
       )
     } catch {
       if (!cancelled && version === sessionVersionRef.current) {
+        setMessagingSession(null)
         setSession(null)
         setPage('home')
       }
@@ -380,6 +385,8 @@ useEffect(() => {
 ) {
   sessionVersionRef.current += 1
 
+  setMessagingSession(null)
+  setMessagingSession(accessToken, account.id)
   setSession({
     account,
     accessToken,
@@ -397,6 +404,7 @@ setPage(
 )
 }
 async function handleSignOut() {
+  setMessagingSession(null)
   sessionVersionRef.current += 1
 
   setSession(null)

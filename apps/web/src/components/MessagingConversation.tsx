@@ -1,0 +1,679 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+
+import {
+  markConversationRead,
+  sendConversationMessage,
+  getConversationMessages,
+} from '../api/messages'
+
+import { EventApiError } from '../api/events'
+import {
+  getPendingMessage,
+  retainPendingMessage,
+  clearPendingMessage,
+  type PendingMessage,
+} from '../api/messagingPending'
+
+import type {
+  ClubMessage,
+  MessagingContext,
+} from '../api/messages.types'
+
+import {
+  useMessagingHistory,
+} from '../hooks/useMessagingResources'
+
+type Props = {
+  accessToken: string
+  context: MessagingContext
+  conversationId: string
+  onChanged?: () => void
+}
+
+function mergeMessages(
+  ...groups: ClubMessage[][]
+): ClubMessage[] {
+  const messages = new Map<string, ClubMessage>()
+
+  for (const group of groups) {
+    for (const message of group) {
+      messages.set(message.id, message)
+    }
+  }
+
+  return [...messages.values()].sort((a, b) => {
+    const left = BigInt(a.sequence)
+    const right = BigInt(b.sequence)
+
+    return left < right ? -1 : left > right ? 1 : 0
+  })
+}
+
+function errorMessage(cause: unknown): string {
+  return cause instanceof Error
+    ? cause.message
+    : 'Unable to complete the messaging request.'
+}
+
+export default function MessagingConversation(props: Props) {
+  return (
+    <ConversationContent
+      key={JSON.stringify([
+        props.accessToken,
+        props.context.side,
+        props.context.clubId,
+        props.conversationId,
+      ])}
+      {...props}
+    />
+  )
+}
+
+function ConversationContent({
+  accessToken,
+  context,
+  conversationId,
+  onChanged,
+}: Props) {
+  const side = context.side
+  const clubId = context.clubId
+
+  const pendingKey = JSON.stringify([side, clubId, conversationId])
+  const [denial, setDenial] = useState<string | null>(null)
+  const history = useMessagingHistory(
+    accessToken,
+    context,
+    conversationId,
+    undefined,
+    denial === null,
+  )
+
+  const [olderMessages, setOlderMessages] =
+    useState<ClubMessage[]>([])
+
+    const [retainedMessages, setRetainedMessages] =
+  useState<ClubMessage[]>([])
+
+  const [sentMessages, setSentMessages] =
+    useState<ClubMessage[]>([])
+
+  const [olderCursor, setOlderCursor] =
+    useState<string | null | undefined>(undefined)
+
+  const [loadingOlder, setLoadingOlder] =
+    useState(false)
+
+  const [draft, setDraft] = useState(() =>
+    getPendingMessage(accessToken, pendingKey)?.body ?? '',
+  )
+
+  const [pending, setPending] =
+    useState<PendingMessage | null>(() =>
+      getPendingMessage(accessToken, pendingKey),
+    )
+
+  const [sending, setSending] = useState(false)
+
+  const [actionError, setActionError] =
+    useState<string | null>(null)
+
+  const lifetime = useRef<AbortController | null>(null)
+
+  const invalidateAccess = useCallback((cause: unknown) => {
+    if (!(cause instanceof EventApiError) ||
+        (cause.status !== 401 && cause.status !== 403)) return false
+
+    lifetime.current?.abort()
+    setDenial(cause.message)
+    setOlderMessages([])
+    setRetainedMessages([])
+    setSentMessages([])
+    setDraft('')
+    setPending(null)
+    const attempt = getPendingMessage(accessToken, pendingKey)
+    if (attempt) clearPendingMessage(accessToken, pendingKey, attempt)
+    return true
+  }, [accessToken, pendingKey])
+
+  const sendingRef = useRef(false)
+  const olderLoadingRef = useRef(false)
+
+  const acknowledged = useRef(0n)
+  const acknowledging = useRef(false)
+
+  const changedRef = useRef(onChanged)
+
+  useEffect(() => {
+    changedRef.current = onChanged
+  }, [onChanged])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+
+    return () => {
+      lifetime.current?.abort()
+      controller.abort()
+    }
+  }, [accessToken])
+
+  useEffect(() => {
+    if (denial || !history.data || history.error) return
+    setRetainedMessages(current => mergeMessages(current, history.data!.items))
+    setOlderCursor(current => {
+      const cursor = history.data!.nextBeforeSequence
+      if (current === undefined) return cursor
+      // A later poll may establish the first historical prefix after an empty thread.
+      if (current === null && cursor &&
+          (!retainedMessages.length || BigInt(cursor) < BigInt(retainedMessages[0].sequence))) {
+        return cursor
+      }
+      return current
+    })
+  }, [denial, history.data, history.error])
+
+  // A polling denial must purge cached content and abort older operations.
+  // Unlike a direct action denial, a fresh authorized poll may reopen history.
+  useLayoutEffect(() => {
+    const cause = history.cause
+    if (!(cause instanceof EventApiError) ||
+        (cause.status !== 401 && cause.status !== 403)) return
+    lifetime.current?.abort()
+    setOlderMessages([])
+    setRetainedMessages([])
+    setSentMessages([])
+    setOlderCursor(undefined)
+    setDraft('')
+    setPending(null)
+    setActionError(null)
+    setLoadingOlder(false)
+    setSending(false)
+    setLatestObserved('0')
+    acknowledged.current = 0n
+    acknowledging.current = false
+    olderLoadingRef.current = false
+    sendingRef.current = false
+    initialScrollCompleted.current = false
+    followBottom.current = true
+    anchor.current = null
+    const attempt = getPendingMessage(accessToken, pendingKey)
+    if (attempt) clearPendingMessage(accessToken, pendingKey, attempt)
+  }, [history.cause, accessToken, pendingKey])
+
+  useLayoutEffect(() => {
+    if (history.data && !history.error && !denial && lifetime.current?.signal.aborted) {
+      lifetime.current = new AbortController()
+    }
+  }, [history.data, history.error, denial])
+
+  const messages = mergeMessages(
+    olderMessages, retainedMessages, history.data?.items ?? [], sentMessages,
+  )
+
+  // Recover the newest missing range first, without losing the older-page cursor.
+  let gapCursor: string | null = null
+  for (let i = 1; i < messages.length; i++) {
+    if (BigInt(messages[i].sequence) - BigInt(messages[i - 1].sequence) > 1n) {
+      gapCursor = messages[i].sequence
+    }
+  }
+  const historicalCursor = olderCursor === undefined
+    ? history.data?.nextBeforeSequence ?? null
+    : olderCursor
+  const firstSequence = messages[0]?.sequence
+  // An initially empty history can acquire an unloaded prefix on a later poll.
+  const prefixCursor = historicalCursor === null && firstSequence &&
+    history.data?.nextBeforeSequence === firstSequence
+    ? firstSequence : null
+  const nextCursor = gapCursor ?? historicalCursor ?? prefixCursor
+
+  const historyContainer = useRef<HTMLDivElement>(null)
+  const [latestObserved, setLatestObserved] = useState('0')
+  const followBottom = useRef(true)
+  const initialScrollCompleted = useRef(false)
+  const anchor = useRef<{ sequence: string; offset: number } | null>(null)
+  const newestSequence = messages.at(-1)?.sequence
+
+  useLayoutEffect(() => {
+    const container = historyContainer.current
+    if (!container || !history.data || history.error || denial) return
+    if (anchor.current) {
+      const saved = anchor.current
+      const element = container.querySelector(`[data-message-sequence="${saved.sequence}"]`)
+      if (element) {
+        container.scrollTop += element.getBoundingClientRect().top -
+          container.getBoundingClientRect().top - saved.offset
+      }
+      anchor.current = null
+    } else if (!initialScrollCompleted.current || followBottom.current) {
+      container.scrollTop = container.scrollHeight
+    }
+    initialScrollCompleted.current = true
+  }, [messages.length, newestSequence, history.data, history.error, denial, nextCursor])
+
+  useEffect(() => {
+    const container = historyContainer.current
+    if (!container || !history.data || history.error || denial) return
+    // The implicit root clips against both the browser viewport and scroll ancestors.
+    const observer = new IntersectionObserver(entries => {
+      if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+      for (const entry of entries) {
+        if (!entry.isIntersecting || entry.intersectionRatio < 0.1) continue
+        const sequence = entry.target.getAttribute('data-message-sequence')
+        if (sequence) setLatestObserved(current =>
+          BigInt(sequence) > BigInt(current) ? sequence : current)
+      }
+    }, { threshold: 0.1 })
+    function observe() {
+      observer.disconnect()
+      container!.querySelectorAll('[data-message-sequence]').forEach(element => observer.observe(element))
+    }
+    observe()
+    window.addEventListener('focus', observe)
+    document.addEventListener('visibilitychange', observe)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('focus', observe)
+      document.removeEventListener('visibilitychange', observe)
+    }
+  }, [messages.length, newestSequence, history.data, history.error, denial])
+
+  useEffect(() => {
+    if (denial || !history.data || history.error) return
+
+    const signal = lifetime.current?.signal
+
+    if (!signal || signal.aborted) return
+
+    const currentContext: MessagingContext =
+      side === 'CLUB'
+        ? { side: 'CLUB', clubId: clubId! }
+        : { side: 'STUDENT' }
+
+    async function acknowledge() {
+      if (
+        !signal ||
+        signal.aborted ||
+        document.visibilityState !== 'visible' ||
+        !document.hasFocus() ||
+        acknowledging.current ||
+        BigInt(latestObserved) <= acknowledged.current
+      ) {
+        return
+      }
+
+      acknowledging.current = true
+
+      try {
+        const result = await markConversationRead(
+          accessToken,
+          conversationId,
+          {
+            ...currentContext,
+            throughSequence: latestObserved,
+          },
+          signal,
+        )
+
+        if (!signal.aborted) {
+          acknowledged.current =
+            BigInt(result.lastReadSequence)
+
+          changedRef.current?.()
+        }
+      } catch (cause) {
+        if (!signal.aborted) invalidateAccess(cause)
+        // Keep the cursor unchanged.
+        // A subsequent refresh can retry the acknowledgement.
+      } finally {
+        acknowledging.current = false
+      }
+    }
+
+    void acknowledge()
+
+    window.addEventListener('focus', acknowledge)
+
+    document.addEventListener(
+      'visibilitychange',
+      acknowledge,
+    )
+
+    return () => {
+      window.removeEventListener('focus', acknowledge)
+
+      document.removeEventListener(
+        'visibilitychange',
+        acknowledge,
+      )
+    }
+  }, [
+    accessToken,
+    conversationId,
+    side,
+    clubId,
+    latestObserved,
+    denial,
+    invalidateAccess,
+    history.data,
+    history.error,
+  ])
+
+  async function loadOlder() {
+    const signal = lifetime.current?.signal
+
+    if (
+      !nextCursor ||
+      !signal ||
+      signal.aborted ||
+      olderLoadingRef.current
+    ) {
+      return
+    }
+
+    olderLoadingRef.current = true
+    setLoadingOlder(true)
+    setActionError(null)
+
+    try {
+      const result = await getConversationMessages(
+        accessToken,
+        conversationId,
+        {
+          ...context,
+          beforeSequence: nextCursor,
+          limit: 30,
+        },
+        signal,
+      )
+
+      if (signal.aborted) return
+
+      const container = historyContainer.current
+      if (container) {
+        const top = container.getBoundingClientRect().top
+        const visible = Array.from(container.querySelectorAll('[data-message-sequence]'))
+          .find(element => element.getBoundingClientRect().bottom > top)
+        if (visible) {
+          anchor.current = {
+            sequence: visible.getAttribute('data-message-sequence')!,
+            offset: visible.getBoundingClientRect().top - top,
+          }
+        }
+      }
+      setOlderMessages(current =>
+        mergeMessages(current, result.items),
+      )
+
+      if (!gapCursor) setOlderCursor(result.nextBeforeSequence)
+    } catch (cause) {
+      if (!signal.aborted && !invalidateAccess(cause)) {
+        setActionError(errorMessage(cause))
+      }
+    } finally {
+      olderLoadingRef.current = false
+
+      if (!signal.aborted) {
+        setLoadingOlder(false)
+      }
+    }
+  }
+
+  async function submitMessage() {
+    const signal = lifetime.current?.signal
+
+    if (
+      !signal ||
+      signal.aborted ||
+      sendingRef.current ||
+      !history.data ||
+      history.error ||
+      history.data.readOnly
+    ) {
+      return
+    }
+
+    const body = draft.trim()
+
+    if (
+      !body ||
+      body.includes('\u0000') ||
+      Array.from(body).length > 4000
+    ) {
+      setActionError(
+        'Enter a message containing 1–4,000 characters.',
+      )
+      return
+    }
+
+    const attempt = getPendingMessage(accessToken, pendingKey) ?? pending ?? {
+      clientMessageId: crypto.randomUUID(),
+      body,
+    }
+
+    sendingRef.current = true
+
+    retainPendingMessage(accessToken, pendingKey, attempt)
+    setPending(attempt)
+    setSending(true)
+    setActionError(null)
+
+    try {
+      const message = await sendConversationMessage(
+        accessToken,
+        conversationId,
+        {
+          ...context,
+          ...attempt,
+        },
+        signal,
+      )
+
+      clearPendingMessage(accessToken, pendingKey, attempt)
+      if (signal.aborted) return
+
+      setSentMessages(current =>
+        mergeMessages(current, [message]),
+      )
+
+      setDraft('')
+      setPending(null)
+
+      history.refresh()
+      changedRef.current?.()
+    } catch (cause) {
+      if (!signal.aborted && !invalidateAccess(cause)) {
+        // A validation rejection is definitive; transport failures are not.
+        if (cause instanceof EventApiError && cause.status === 400) {
+          clearPendingMessage(accessToken, pendingKey, attempt)
+          setPending(null)
+        }
+        setActionError(errorMessage(cause))
+      }
+    } finally {
+      sendingRef.current = false
+
+      if (!signal.aborted) {
+        setSending(false)
+      }
+    }
+  }
+
+  if (denial) {
+    return (
+      <p role="alert" className="p-5 text-sm text-[#8a1f47]">
+        {denial} Close and reopen the conversation to check access again.
+      </p>
+    )
+  }
+
+  if (history.error) {
+    return (
+      <div className="space-y-3 p-5">
+        <p role="alert" className="text-sm text-[#8a1f47]">
+          {history.error}
+        </p>
+
+        <button
+          type="button"
+          onClick={history.refresh}
+          className="rounded-full border border-ink/20 px-4 py-2 text-sm font-semibold"
+        >
+          Retry
+        </button>
+      </div>
+    )
+  }
+
+  if (!history.data) {
+    return (
+      <p role="status" className="p-5 text-sm text-ink-2">
+        Loading conversation…
+      </p>
+    )
+  }
+
+  return (
+    <div className="space-y-4 p-4 sm:p-5">
+     <div
+  ref={historyContainer}
+  onScroll={event => {
+    const pane = event.currentTarget
+    followBottom.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 24
+  }}
+  aria-label="Conversation history"
+        className="max-h-[45dvh] min-h-40 space-y-3 overflow-y-auto overscroll-contain rounded-2xl bg-paper-2 p-4"
+      >
+        {nextCursor && (
+          <button
+            type="button"
+            disabled={loadingOlder}
+            onClick={() => void loadOlder()}
+            className="mx-auto block text-sm font-semibold underline disabled:opacity-50"
+          >
+            {loadingOlder
+              ? 'Loading…'
+              : 'Load older messages'}
+          </button>
+        )}
+
+        {messages.length === 0 && (
+          <p className="py-8 text-center text-sm text-ink-2">
+            No messages yet. Start the conversation below.
+          </p>
+        )}
+
+        {messages.map(message => {
+          const ownSide = message.side === side
+
+          return (
+           <div
+                key={message.id}
+                data-message-sequence={message.sequence}
+                className={`flex ${
+                ownSide ? 'justify-end' : 'justify-start'
+              }`}
+            >
+              <div
+                className={`max-w-[85%] rounded-2xl px-4 py-3 ${
+                  ownSide
+                    ? 'bg-mint text-ink'
+                    : 'border border-ink/10 bg-card text-ink'
+                }`}
+              >
+                <p className="mb-1 text-xs font-semibold">
+                  {ownSide
+                    ? side === 'STUDENT'
+                      ? 'You'
+                      : 'Club'
+                    : side === 'STUDENT'
+                      ? history.data?.club.name
+                      : history.data?.studentDisplayName ??
+                        'Student'}
+                </p>
+
+                <p
+                  dir="auto"
+                  className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]"
+                >
+                  {message.body}
+                </p>
+
+                <time
+                  dateTime={message.createdAt}
+                  className="mt-2 block text-xs text-ink-2"
+                >
+                  {new Date(
+                    message.createdAt,
+                  ).toLocaleString()}
+                </time>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
+      {actionError && (
+        <p role="alert" className="text-sm text-[#8a1f47]">
+          {actionError}
+        </p>
+      )}
+
+      {history.data.readOnly ? (
+        <p role="status" className="text-sm text-ink-2">
+          This conversation is read-only.
+        </p>
+      ) : (
+        <form
+          className="space-y-2"
+          onSubmit={event => {
+            event.preventDefault()
+            void submitMessage()
+          }}
+        >
+          <textarea
+            aria-label="Message"
+            value={draft}
+            disabled={sending || pending !== null}
+            onChange={event => {
+              setDraft(event.target.value)
+              setActionError(null)
+            }}
+            placeholder="Write your message…"
+            rows={3}
+            dir="auto"
+            className="w-full resize-y rounded-2xl border border-ink/20 bg-card p-3 text-sm text-ink"
+          />
+
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs text-ink-2">
+              {Array.from(draft).length}/4000
+            </span>
+
+            <button
+              type="submit"
+              disabled={
+                sending ||
+                !draft.trim() ||
+                Array.from(draft).length > 4000
+              }
+              className="rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {sending
+                ? 'Sending…'
+                : pending
+                  ? 'Retry message'
+                  : 'Send message'}
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}

@@ -52,7 +52,7 @@ import {
 import {
   toFeedEvent,
 } from '../utils/toFeedEvent'
-
+import ClubMessagingModal from '../components/ClubMessagingModal'
 type ApiClub = {
   id: string
   name: string
@@ -328,6 +328,12 @@ const [eventsRetry, setEventsRetry] =
 
 const [selectedEventId, setSelectedEventId] =
   useState<string | null>(null)
+
+  const [messagingTarget, setMessagingTarget] =
+  useState<{
+    clubId: string
+    accessToken: string
+  } | null>(null)
 
 const [membershipAvailability, setMembershipAvailability] =
   useState<MembershipAvailability | null>(null)
@@ -1547,22 +1553,44 @@ if (
       </p>
     )}
 
-    {club.contactEmail && (
+   {club.status === 'ACTIVE' && (
+  <button
+    type="button"
+    onClick={() => {
+      if (!isSignedIn || !accessToken) {
+        onSignIn()
+        return
+      }
 
-      <a
-        href={`mailto:${club.contactEmail}`}
-        className="mt-3 block w-full rounded-full border border-white/30 px-6 py-3 text-center text-sm font-semibold transition hover:bg-white/10"
-      >
-        Contact the club
-      </a>
-
-    )}
+      setMessagingTarget({
+        clubId,
+        accessToken,
+      })
+    }}
+    className="mt-3 block w-full rounded-full border border-white/30 px-6 py-3 text-center text-sm font-semibold transition hover:bg-white/10"
+  >
+    Contact the club
+  </button>
+)}
 
     
 
   </div>
 </aside>
       </div>
+
+      {messagingTarget &&
+  accessToken &&
+  messagingTarget.accessToken === accessToken &&
+  messagingTarget.clubId === clubId &&
+  club.status === 'ACTIVE' && (
+    <ClubMessagingModal
+      accessToken={accessToken}
+      clubId={clubId}
+      clubName={club.name}
+      onClose={() => setMessagingTarget(null)}
+    />
+  )}
 <EventModal
   event={
     upcomingEvents.find(

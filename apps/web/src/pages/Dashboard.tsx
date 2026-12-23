@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { UserRound } from 'lucide-react'
+import {
+  UserRound,
+  Bell,
+  Mail,
+} from 'lucide-react'
 
 import type { SignedInAccount } from './SignIn'
 
@@ -20,6 +24,14 @@ import StudentBoardNominations from '../components/StudentBoardNominations'
 import StudentEventRegistrations from '../components/StudentEventRegistrations'
 
 import DashboardNotifications from '../components/DashboardNotifications'
+
+import DashboardMessages from '../components/DashboardMessages'
+import { EventApiError } from '../api/events'
+import { clearMessagingScope } from '../api/messagingPending'
+
+import {
+  useMessagingUnreadCount,
+} from '../hooks/useMessagingResources'
 
 import StudentEventInvitations from '../components/StudentEventInvitations'
 
@@ -98,6 +110,91 @@ export default function Dashboard({
   const notifications =
   useEventNotifications(accessToken)
 
+const messaging = useMessagingUnreadCount(
+  accessToken,
+  { side: 'STUDENT' },
+)
+
+const messagingDenied = messaging.cause instanceof EventApiError &&
+  (messaging.cause.status === 401 || messaging.cause.status === 403)
+
+const [communicationPanel, setCommunicationPanel] =
+  useState<{
+    accessToken: string
+    mode: 'notifications' | 'messages'
+  }>({
+    accessToken,
+    mode: 'notifications',
+  })
+
+const panelMode =
+  communicationPanel.accessToken === accessToken
+    ? communicationPanel.mode
+    : 'notifications'
+
+const notificationFace = useRef<HTMLDivElement>(null)
+const messageFace = useRef<HTMLDivElement>(null)
+const notificationSnapshot = useRef<HTMLDivElement>(null)
+const messageSnapshot = useRef<HTMLDivElement>(null)
+const snapshotTimer = useRef<number | undefined>(undefined)
+
+function clearPanelSnapshots() {
+  window.clearTimeout(snapshotTimer.current)
+  notificationSnapshot.current?.replaceChildren()
+  messageSnapshot.current?.replaceChildren()
+}
+
+useLayoutEffect(() => {
+  const notificationHost = notificationSnapshot.current
+  const messageHost = messageSnapshot.current
+  return () => {
+    window.clearTimeout(snapshotTimer.current)
+    notificationHost?.replaceChildren()
+    messageHost?.replaceChildren()
+  }
+}, [account.id, accessToken])
+
+useLayoutEffect(() => {
+  if (!messagingDenied) return
+  window.clearTimeout(snapshotTimer.current)
+  messageSnapshot.current?.replaceChildren()
+  clearMessagingScope(accessToken, 'STUDENT')
+}, [messagingDenied, accessToken])
+
+function changeCommunicationPanel(mode: 'notifications' | 'messages') {
+  if (mode === panelMode) return
+  clearPanelSnapshots()
+  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const face = panelMode === 'notifications'
+      ? notificationFace.current : messageFace.current
+    const host = panelMode === 'notifications'
+      ? notificationSnapshot.current : messageSnapshot.current
+    const content = face?.firstElementChild
+    if (content && host) {
+      // Paint-only copy: the live component still unmounts immediately.
+      const copy = content.cloneNode(true) as HTMLElement
+      for (const element of [copy, ...copy.querySelectorAll('[id], [name], [autofocus]')]) {
+        element.removeAttribute('id')
+        element.removeAttribute('name')
+        element.removeAttribute('autofocus')
+      }
+      for (const control of copy.querySelectorAll('textarea, input, select')) {
+        const placeholder = document.createElement('div')
+        placeholder.className = control.className
+        placeholder.style.height = `${control.getBoundingClientRect().height}px`
+        control.replaceWith(placeholder)
+      }
+      host.replaceChildren(copy)
+      snapshotTimer.current = window.setTimeout(clearPanelSnapshots, 500)
+    }
+  }
+  setCommunicationPanel({ accessToken, mode })
+}
+
+function switchCommunicationPanel() {
+  changeCommunicationPanel(panelMode === 'notifications' ? 'messages' : 'notifications')
+}
+
   const eventStats =
     eventRegistrations !== null
       ? getStudentEventStats(eventRegistrations)
@@ -139,9 +236,11 @@ useEffect(() => {
 
   if (!section) return
 
-  handledNotificationRequest.current = notificationNavigationRequest
+ handledNotificationRequest.current = notificationNavigationRequest
 
-  changeFilter('ALL')
+changeCommunicationPanel('notifications')
+
+changeFilter('ALL')
 
   section.scrollIntoView({
     behavior: 'instant',
@@ -417,31 +516,145 @@ useEffect(() => {
 
         </div>
 
-        {/* Right column: original Notifications sidebar */}
+    {/* Right column: Notifications and Messages */}
 
- <aside
+<aside
   ref={notificationsSectionRef}
   id="dashboard-notifications"
   className="min-w-0 scroll-mt-24 lg:sticky lg:top-24 lg:self-start"
 >
-  <DashboardNotifications
-    key={`notifications:${account.id}`}
-    accessToken={accessToken}
-    notifications={notifications}
-    context={{ mode: 'student' }}
-    onTargetChanged={refreshEvents}
-    onOpenDetails={notification => {
-      setSelectedNotification({
-        accountId: account.id,
-        notification,
-      })
+  <div className="mb-3 flex justify-end">
+    <button
+      type="button"
+      onClick={switchCommunicationPanel}
+      aria-label={
+        panelMode === 'notifications'
+          ? 'Show messages'
+          : 'Show notifications'
+      }
+      aria-controls="dashboard-communication-panel"
+      className="relative flex items-center gap-3 rounded-full border border-ink/15 bg-card px-4 py-2.5 shadow-sm transition hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+    >
+      <span className="relative">
+        <Bell
+          size={20}
+          aria-hidden="true"
+          className={
+            panelMode === 'notifications'
+              ? 'text-ink'
+              : 'text-ink-2/60'
+          }
+        />
 
-      window.scrollTo({
-        top: 0,
-        behavior: 'instant',
-      })
-    }}
-  />
+        {notifications.unreadCount !== null &&
+          notifications.unreadCount > 0 && (
+            <span
+              aria-label={`${notifications.unreadCount} unread notifications`}
+              className="absolute -right-2 -top-2 rounded-full bg-rose px-1 text-[10px] font-bold text-ink"
+            >
+              {notifications.unreadCount > 99
+                ? '99+'
+                : notifications.unreadCount}
+            </span>
+          )}
+      </span>
+
+      <span
+        aria-hidden="true"
+        className="h-5 w-px bg-ink/15"
+      />
+
+      <span className="relative">
+        <Mail
+          size={20}
+          aria-hidden="true"
+          className={
+            panelMode === 'messages'
+              ? 'text-ink'
+              : 'text-ink-2/60'
+          }
+        />
+
+        {messaging.unreadCount !== null &&
+          messaging.unreadCount > 0 && (
+            <span
+              aria-label={`${messaging.unreadCount} unread messages`}
+              className="absolute -right-2 -top-2 rounded-full bg-mint px-1 text-[10px] font-bold text-ink"
+            >
+              {messaging.unreadCount > 99
+                ? '99+'
+                : messaging.unreadCount}
+            </span>
+          )}
+      </span>
+    </button>
+  </div>
+
+  <div
+    id="dashboard-communication-panel"
+    className="min-w-0 [perspective:1200px]"
+  >
+    <div
+      className="relative grid min-w-0 transition-transform duration-500 ease-in-out motion-reduce:transition-none [transform-style:preserve-3d]"
+      style={{
+        transform:
+          panelMode === 'messages'
+            ? 'rotateY(180deg)'
+            : 'rotateY(0deg)',
+      }}
+    >
+      <div
+        ref={notificationFace}
+        aria-hidden={panelMode !== 'notifications'}
+        inert={panelMode !== 'notifications'}
+        className="col-start-1 row-start-1 min-w-0 [backface-visibility:hidden]"
+      >
+        {panelMode === 'notifications' && (
+          <DashboardNotifications
+            key={`notifications:${account.id}`}
+            accessToken={accessToken}
+            notifications={notifications}
+            context={{ mode: 'student' }}
+            onTargetChanged={refreshEvents}
+            onOpenDetails={notification => {
+              setSelectedNotification({
+                accountId: account.id,
+                notification,
+              })
+
+              window.scrollTo({
+                top: 0,
+                behavior: 'instant',
+              })
+            }}
+          />
+        )}
+        <div ref={notificationSnapshot} inert aria-hidden="true" className="empty:hidden pointer-events-none" />
+      </div>
+
+      <div
+        ref={messageFace}
+        aria-hidden={panelMode !== 'messages'}
+        inert={panelMode !== 'messages'}
+        className="col-start-1 row-start-1 min-w-0 [backface-visibility:hidden] [transform:rotateY(180deg)]"
+      >
+        {panelMode === 'messages' && messagingDenied && (
+          <p role="alert" className="p-5 text-sm text-[#8a1f47]">{messaging.error}</p>
+        )}
+        {panelMode === 'messages' && !messagingDenied && (
+          <DashboardMessages
+            key={JSON.stringify([
+              account.id,
+              accessToken,
+            ])}
+            accessToken={accessToken}
+            onChanged={messaging.refresh}
+          />
+        )}
+        <div ref={messageSnapshot} inert aria-hidden="true" className="empty:hidden pointer-events-none" />
+      </div>
+    </div>
+  </div>
 </aside>
 
       </div>

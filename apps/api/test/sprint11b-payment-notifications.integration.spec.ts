@@ -313,6 +313,64 @@ it('reconciles a captured older failure without overwriting the newer live attem
   await memberKinds(f, 'PAYMENT_FAILED', 'PAYMENT_RECONCILIATION_REQUIRED');
   await checkPayment(f, 'PAYMENT_RECONCILIATION_REQUIRED');
 });
+describe('Sprint 11D membership financial history', () => {
+  it('retains the older late capture when the newer retry fails and the application expires', async () => {
+    const f = await membership();
+    await callback(f.attempt, 'FAILED');
+    const next = await f.initiate();
+    await callback(f.attempt, 'SUCCEEDED');
+    await callback(next, 'FAILED');
+    expect((await attemptById(f.attempt)).status).toBe('LATE_SUCCESS_REFUND_REQUIRED');
+    expect((await attemptById(next)).status).toBe('FAILED');
+    const deadline = time(-60);
+    await db.membershipApplication.update({
+      where: { id: f.id },
+      data: {
+        submittedAt: new Date(deadline.getTime() - 14 * 1440 * minute),
+        originalDeadlineAt: deadline,
+        paymentDeadlineAt: deadline,
+      },
+    });
+    await reconcileApplicationById(db, f.id);
+    expect((await application(f.id)).status).toBe('EXPIRED');
+    const service = app.get(MembershipApplicationsService);
+    const before = await attemptById(f.attempt);
+    const dashboard = await service.getStudentMemberships(f.account);
+    const item = dashboard.applications.find(row => row.id === f.id);
+    expect(await attemptById(f.attempt)).toEqual(before);
+    expect(item).toBeDefined();
+    // The dashboard needs explicit evidence even if the logical payment was reused.
+    expect(JSON.stringify(item)).toMatch(/LATE_SUCCESS_REFUND_REQUIRED|REFUND_REQUIRED|REFUNDED/);
+  });
+
+  it('preserves the earlier failure in owner details after a successful retry', async () => {
+    const f = await membership();
+    await callback(f.attempt, 'FAILED');
+    const next = await f.initiate();
+    await callback(next, 'SUCCEEDED');
+    const service = app.get(MembershipApplicationsService);
+    const summary = await service.getStudentMemberships(f.account);
+    expect(summary.applications.find(row => row.id === f.id)?.payment?.status).toBe('CONFIRMED');
+    const details = await service.getApplicationStatus(f.account, f.id);
+    expect((await attemptById(f.attempt)).status).toBe('FAILED');
+    expect(JSON.stringify(details)).toContain(f.attempt);
+  });
+
+  it('isolates application history and retry authority by owner without changing the obligation', async () => {
+    const f = await membership();
+    await callback(f.attempt, 'FAILED');
+    const service = app.get(MembershipApplicationsService);
+    const before = await application(f.id);
+    const other = await owner();
+    expect((await service.getStudentMemberships(other)).applications).toEqual([]);
+    await expect(service.getApplicationStatus(other, f.id)).rejects.toThrow();
+    const details = await service.getApplicationStatus(f.account, f.id);
+    expect(details).toMatchObject({ application: { id: f.id, paymentDeadlineAt: before.paymentDeadlineAt,
+      quotedAmount: before.quotedAmount.toFixed(2), kind: before.kind }, canRetry: true });
+    expect(await application(f.id)).toEqual(before);
+  });
+});
+
 it('membership success combines confirmation and activation', async () => {
   const f = await membership();
   await callback(f.attempt, 'SUCCEEDED');

@@ -393,7 +393,6 @@ async cancelCashApplication(
                   { id: 'desc' },
                 ],
 
-                take: 1,
 
                 select: {
                   id: true,
@@ -443,6 +442,12 @@ async cancelCashApplication(
 
         quotedAmount:
           details.quotedAmount.toFixed(2),
+
+        paymentHistory: payments.map(item => ({
+          id: item.id, method: item.method, status: item.status,
+          amount: item.amount.toFixed(2), currency: item.currency,
+          confirmedAt: item.confirmedAt, attempts: item.attempts,
+        })),
 
         payment: payment
           ? {
@@ -605,7 +610,6 @@ async cancelCashApplication(
                 { id: 'desc' },
               ],
 
-              take: 1,
             },
           },
         },
@@ -710,6 +714,16 @@ async cancelCashApplication(
             attempt.processingGraceEndsAt,
         }
       : null,
+
+    paymentHistory: application.payments.map(item => ({
+      id: item.id, method: item.method, status: item.status,
+      amount: item.amount.toFixed(2), currency: item.currency,
+      confirmedAt: item.confirmedAt,
+      attempts: item.attempts.map(attempt => ({
+        id: attempt.id, status: attempt.status,
+        initiatedAt: attempt.initiatedAt, resolvedAt: attempt.resolvedAt,
+      })),
+    })),
 
     membership: application.membership,
 

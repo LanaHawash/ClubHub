@@ -179,7 +179,18 @@ export type MembershipCheckout = {
 
   paymentDeadlineAt: string
 }
+export type MembershipPaymentHistoryItem = {
+  id: string
+  method: PaymentMethod
+  status: PaymentStatus
+  amount: string
+  currency: string
+  confirmedAt: string | null
+  attempts: { id: string; status: PaymentAttemptStatus; initiatedAt?: string; resolvedAt?: string | null }[]
+}
+
 export type ApplicationStatusResponse = {
+  paymentHistory?: MembershipPaymentHistoryItem[]
   checkedAt: string
 
   application: {
@@ -303,6 +314,7 @@ export type StudentMembership = {
 }
 
 export type StudentMembershipApplication = {
+  paymentHistory?: MembershipPaymentHistoryItem[]
   id: string
 
   clubId: string

@@ -16,6 +16,8 @@ import type {
   StudentMembershipApplication,
 } from '../api/membership.types'
 
+import { isVisibleStudentPayment } from '../utils/studentPaymentVisibility'
+
 type Props = {
   applications: StudentMembershipApplication[]
   onClub: (clubId: string) => void
@@ -235,6 +237,8 @@ export default function MembershipApplications({
     }
   }, [currentMonth])
 
+  const paymentApplications = applications.filter(isVisibleStudentPayment)
+
   const earliestMonth = applications.reduce(
     (earliest, application) =>
       Math.min(
@@ -246,7 +250,7 @@ export default function MembershipApplications({
     currentMonth,
   )
 
-  const visibleApplications = applications
+  const visibleApplications = paymentApplications
     .filter(
       application =>
         getMonthIndex(
@@ -258,6 +262,10 @@ export default function MembershipApplications({
         new Date(b.submittedAt).getTime() -
         new Date(a.submittedAt).getTime(),
     )
+
+  const historicalApplications = applications.filter(application =>
+    !isVisibleStudentPayment(application) &&
+    getMonthIndex(new Date(application.submittedAt)) === selectedMonth)
 
   const canGoBack =
     selectedMonth > earliestMonth
@@ -325,6 +333,7 @@ export default function MembershipApplications({
   }, [selectedMonth])
 
   return (
+    <>
     <section className="min-w-0">
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
@@ -492,6 +501,13 @@ export default function MembershipApplications({
                       </p>
                     )}
 
+                  {application.paymentHistory?.filter(item => item.attempts.some(attempt =>
+                    attempt.status === 'LATE_SUCCESS_REFUND_REQUIRED')).map(item => (
+                    <p key={item.id} className="mt-1 text-xs text-ink-2">
+                      {formatAmount(item.amount, item.currency)} · Late capture — refund reconciliation required
+                    </p>
+                  ))}
+
                   {payment?.status === 'REFUND_REQUIRED' && (
                     <p className="mt-1 text-xs text-ink-2">
                       Your payment requires refund
@@ -542,5 +558,23 @@ export default function MembershipApplications({
       </div>
 
     </section>
+    {historicalApplications.length > 0 && (
+      <section className="mt-5 rounded-3xl border border-ink/10 bg-card p-5">
+        <h3 className="font-display text-2xl">Application history</h3>
+        <p className="text-xs text-ink-2">{formatMonth(selectedMonth)}</p>
+        <ul className="divide-y divide-ink/10">
+          {historicalApplications.map(application => (
+            <li key={application.id} className="py-3">
+              <p className="font-semibold">{application.club.name}</p>
+              <p className="text-sm text-ink-2">{getPresentation(application).label} · {formatDateTime(application.submittedAt)}</p>
+              {application.paymentHistory?.flatMap(item => item.attempts.map(attempt => (
+                <p key={attempt.id} className="text-xs text-ink-2">{item.method === 'ONLINE' ? 'Online' : 'In person'} · {attempt.status === 'FAILED' ? 'Unsuccessful' : attempt.status}</p>
+              )))}
+            </li>
+          ))}
+        </ul>
+      </section>
+    )}
+    </>
   )
 }

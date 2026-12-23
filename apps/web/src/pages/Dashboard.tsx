@@ -13,6 +13,7 @@ import MembershipCard from './MembershipCard'
 import MembershipCardModal from '../components/MembershipCardModal'
 
 import MembershipApplications from '../components/MembershipApplications'
+import StudentEventPaymentSummary from '../components/StudentEventPaymentSummary'
 
 import StudentBoardNominations from '../components/StudentBoardNominations'
 
@@ -101,6 +102,8 @@ export default function Dashboard({
     eventRegistrations !== null
       ? getStudentEventStats(eventRegistrations)
       : null
+
+  const [paymentSelection, setPaymentSelection] = useState<{ id: string } | null>(null)
 
   const [cardId, setCardId] =
     useState<string | null>(null)
@@ -392,7 +395,17 @@ useEffect(() => {
             />
           )}
 
+          {eventRegistrations && (
+            <StudentEventPaymentSummary
+              key={account.id}
+              accessToken={accessToken}
+              registrations={eventRegistrations}
+              onOpen={id => setPaymentSelection({ id })}
+            />
+          )}
+
           <StudentEventRegistrations
+            paymentSelection={paymentSelection}
             accessToken={accessToken}
             registrations={eventRegistrations}
             loading={eventsLoading}

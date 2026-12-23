@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import {
   CalendarDays,
@@ -47,6 +47,7 @@ type Props = {
   onEvents: () => void
 
   onClub: (clubId: string) => void
+  paymentSelection?: { id: string } | null
 }
 
 const filters: {
@@ -79,6 +80,7 @@ export default function StudentEventRegistrations({
   onRefresh,
   onEvents,
   onClub,
+  paymentSelection,
 }: Props) {
   const [filter, setFilter] =
     useState<StudentEventFilter>('UPCOMING')
@@ -86,13 +88,20 @@ export default function StudentEventRegistrations({
   const [selectedId, setSelectedId] =
     useState<string | null>(null)
 
+  useEffect(() => {
+    if (!paymentSelection) return
+    setFilter('ALL')
+    setSelectedId(paymentSelection.id)
+    document.getElementById('student-event-registrations')?.scrollIntoView({ block: 'start' })
+  }, [paymentSelection])
+
   const events = filterStudentEvents(
     registrations ?? [],
     filter,
   )
 
   return (
-    <section>
+    <section id="student-event-registrations" className="scroll-mt-24">
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
 
@@ -248,6 +257,7 @@ export default function StudentEventRegistrations({
                     key={JSON.stringify([accessToken, id, registration.generation])}
                     accessToken={accessToken}
                     registrationId={id}
+                    initialPaymentOpen={paymentSelection?.id === id}
                     onChanged={onRefresh}
                   />
                 </div>

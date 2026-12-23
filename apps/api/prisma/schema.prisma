@@ -1199,6 +1199,7 @@ model ClubMembershipSettings {
   club   Club   @relation(fields: [clubId], references: [id], onDelete: Restrict)
 
   registrationMode MembershipRegistrationMode @default(ALWAYS_OPEN)
+registrationModeEffectiveAt DateTime @default(now()) @db.Timestamptz(6)
 
   pendingFirstTimeFee Decimal @db.Decimal(10, 2)
   pendingRenewalFee   Decimal @db.Decimal(10, 2)
@@ -1565,4 +1566,9 @@ model Certificate {
 
   @@index([issuedByAccountId])
   @@index([issuedAt])
+}
+
+model ReminderActivation {
+  key         String   @id @db.VarChar(100)
+  activatedAt DateTime @default(now()) @db.Timestamptz(6)
 }

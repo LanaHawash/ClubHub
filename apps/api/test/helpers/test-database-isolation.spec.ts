@@ -234,14 +234,11 @@ describe('Test database isolation safety', () => {
     );
   });
 
-  it('includes all forty-tow reviewed application tables', () => {
-    expect(
-  TEST_APPLICATION_TABLES,
-).toHaveLength(42);
-
-expect(TEST_APPLICATION_TABLES).toContain('Attendance');
-
-expect(TEST_APPLICATION_TABLES).toContain('Certificate');
+  it('includes all 43 reviewed application tables', () => {
+    expect(TEST_APPLICATION_TABLES).toHaveLength(43);
+    expect(TEST_APPLICATION_TABLES).toContain('Attendance');
+    expect(TEST_APPLICATION_TABLES).toContain('Certificate');
+    expect(TEST_APPLICATION_TABLES).toContain('ReminderActivation');
 
     const sql =
       buildTestCleanupSql();

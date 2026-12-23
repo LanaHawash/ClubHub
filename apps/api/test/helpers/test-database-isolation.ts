@@ -6,7 +6,7 @@ import {
 
 /**
  * Every application table in the migrated
- * Sprint 9H test database.
+ * test database.
  *
  * Never include _prisma_migrations.
  *
@@ -54,6 +54,7 @@ export const TEST_APPLICATION_TABLES = [
   'PaymentProviderEvent',
   'RefreshSession',
   'RefreshTokenHistory',
+  'ReminderActivation',
   'SupervisorProfile',
   'UniversityStudent',
 ] as const;

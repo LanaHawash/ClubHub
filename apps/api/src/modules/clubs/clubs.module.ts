@@ -83,6 +83,7 @@ import {
   BoardNominationsService,
   ClubMembersService,
   ClubFinancesService,
+  ClubEligibilityService,
 ],
 })
 export class ClubsModule {}

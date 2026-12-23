@@ -2291,9 +2291,10 @@ async updateMembershipMode(
           configVersion: dto.configVersion,
         },
         data: {
-          registrationMode: dto.registrationMode,
-          configVersion: { increment: 1 },
-        },
+  registrationMode: dto.registrationMode,
+  registrationModeEffectiveAt: now,
+  configVersion: { increment: 1 },
+},
       });
 
     if (updated.count !== 1) {

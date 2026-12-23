@@ -12,6 +12,12 @@ import {
   persistIndividualNotifications,
 } from './notification-persistence';
 
+import {
+  buildReminderOccurrenceId,
+  getReminderScheduledTime,
+  REMINDER_DAY_MS,
+} from './reminder-timing';
+
 /**
  * Resolve the student account and club name from
  * authoritative membership records.
@@ -463,4 +469,227 @@ export async function notifyMembersOfClubArchive(
     tx,
     notifications,
   );
+}
+
+export type MembershipExpiryReminderMilestone =
+  | 'SEVEN_DAYS'
+  | 'TWENTY_FOUR_HOURS'
+  | 'EXPIRED';
+
+/**
+ * Persists an eligible membership expiry reminder.
+ *
+ * The caller must revalidate membership coverage,
+ * renewal status and timing under membership locks
+ * before invoking this function.
+ */
+export async function notifyMembershipExpiryReminder(
+  tx: Prisma.TransactionClient,
+  membership: Membership,
+  milestone: MembershipExpiryReminderMilestone,
+  occurredAt: Date,
+  renewalAvailable = false,
+): Promise<void> {
+  const context =
+    await resolveMembershipNotificationContext(
+      tx,
+      membership.studentId,
+      membership.clubId,
+    );
+
+  if (!context) {
+    return;
+  }
+
+  const leadTimeMs =
+    milestone === 'SEVEN_DAYS'
+      ? 7 * REMINDER_DAY_MS
+      : milestone === 'TWENTY_FOUR_HOURS'
+        ? REMINDER_DAY_MS
+        : 0;
+
+  const scheduledFor = getReminderScheduledTime(
+    membership.expiresAt,
+    leadTimeMs,
+  );
+
+  const transitionId = buildReminderOccurrenceId({
+    sourceType: 'MEMBERSHIP',
+    sourceId: membership.id,
+    milestone,
+    scheduledFor,
+  });
+
+  let kind: string;
+  let title: string;
+  let body: string;
+
+  switch (milestone) {
+    case 'SEVEN_DAYS':
+      kind = 'MEMBERSHIP_EXPIRING_7_DAYS';
+
+      title = 'Membership expiring soon';
+
+      body =
+        `Your membership in ${context.clubName} ` +
+        'is approaching its expiry date. ' +
+        'Check your membership details for more information.';
+
+      break;
+
+    case 'TWENTY_FOUR_HOURS':
+      kind = 'MEMBERSHIP_EXPIRING_24_HOURS';
+
+      title = 'Membership expiry approaching';
+
+      body =
+        `Your membership in ${context.clubName} ` +
+        'is due to expire within 24 hours.';
+
+      break;
+
+    case 'EXPIRED':
+      kind = 'MEMBERSHIP_EXPIRED';
+
+      if (renewalAvailable) {
+        title =
+          'Membership expired — renewal available';
+
+        body =
+          `Your membership in ${context.clubName} ` +
+          'has expired. Registration is currently open, ' +
+          'and you can renew through the club page.';
+      } else {
+        title = 'Membership expired';
+
+        body =
+          `Your membership in ${context.clubName} ` +
+          'has expired. You can review your membership ' +
+          'record in your membership history.';
+      }
+
+      break;
+  }
+
+  await persistNotification(tx, {
+    recipientAccountId: context.recipientAccountId,
+    category: 'MEMBERSHIP',
+    kind,
+    transitionId,
+    title,
+    body,
+    targetReference: `membership:${membership.id}`,
+    occurredAt,
+  });
+}
+
+/**
+ * Notifies an eligible former member that membership
+ * registration has become available.
+ *
+ * The caller must verify current registration availability,
+ * academic eligibility, membership coverage and pending
+ * applications under the appropriate membership locks.
+ */
+export async function notifyMembershipRenewalAvailable(
+  tx: Prisma.TransactionClient,
+  membership: Membership,
+  opening: {
+    sourceId: string;
+    effectiveAt: Date;
+  },
+  occurredAt: Date,
+): Promise<void> {
+  const context =
+    await resolveMembershipNotificationContext(
+      tx,
+      membership.studentId,
+      membership.clubId,
+    );
+
+  if (!context) {
+    return;
+  }
+
+  const transitionId = buildReminderOccurrenceId({
+    sourceType: 'MEMBERSHIP_REGISTRATION',
+    sourceId: opening.sourceId,
+    milestone: 'RENEWAL_AVAILABLE',
+    scheduledFor: opening.effectiveAt,
+  });
+
+  await persistNotification(tx, {
+    recipientAccountId:
+      context.recipientAccountId,
+
+    category: 'MEMBERSHIP',
+
+    kind: 'MEMBERSHIP_RENEWAL_AVAILABLE',
+
+    transitionId,
+
+    title: 'Membership renewal available',
+
+    body:
+      `Membership registration for ${context.clubName} is now open. You can renew your membership through the club page.`,
+
+    targetReference:
+      `membership:${membership.id}`,
+
+    occurredAt,
+  });
+}
+
+export async function notifyMembershipRenewalClosing(
+  tx: Prisma.TransactionClient,
+  membership: Membership,
+  window: {
+    id: string;
+    closesAt: Date;
+  },
+  occurredAt: Date,
+): Promise<void> {
+  const context =
+    await resolveMembershipNotificationContext(
+      tx,
+      membership.studentId,
+      membership.clubId,
+    );
+
+  if (!context) {
+    return;
+  }
+
+  const scheduledFor = getReminderScheduledTime(
+    window.closesAt,
+    REMINDER_DAY_MS,
+  );
+
+  const transitionId = buildReminderOccurrenceId({
+    sourceType: 'MEMBERSHIP_REGISTRATION',
+    sourceId: window.id,
+    milestone: 'RENEWAL_CLOSING',
+    scheduledFor,
+  });
+
+  await persistNotification(tx, {
+    recipientAccountId: context.recipientAccountId,
+
+    category: 'MEMBERSHIP',
+
+    kind: 'MEMBERSHIP_RENEWAL_CLOSING',
+
+    transitionId,
+
+    title: 'Membership renewal closing soon',
+
+    body:
+      `Membership registration for ${context.clubName} ` +
+      'is scheduled to close within 24 hours. ' +
+      'You can renew your membership through the club page.',
+
+    targetReference: `membership:${membership.id}`,
+
+    occurredAt,
+  });
 }

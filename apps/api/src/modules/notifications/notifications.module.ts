@@ -7,6 +7,17 @@ import { NotificationsController } from './notifications.controller';
 
 import { NotificationsService } from './notifications.service';
 
+import { ReminderExecutionService } from './reminder-execution.service';
+import { ReminderScheduler } from './reminder.scheduler';
+
+import {
+  PaymentReminderProducer,
+} from '../../shared/notifications/payment-reminder.producer';
+
+import { BoardReminderProducer } from '../../shared/notifications/board-reminder.producer';
+
+import { EventReminderProducer } from '../../shared/notifications/event-reminder.producer';
+
 @Module({
   imports: [
     AuthModule,
@@ -15,9 +26,14 @@ import { NotificationsService } from './notifications.service';
   controllers: [
     NotificationsController,
   ],
-  providers: [
-    NotificationsService,
-  ],
+ providers: [
+  NotificationsService,
+  ReminderExecutionService,
+  ReminderScheduler,
+  PaymentReminderProducer,
+  BoardReminderProducer,
+  EventReminderProducer,
+],
   exports: [
     NotificationsService,
   ],

@@ -1688,9 +1688,8 @@ model Announcement {
   previousAnnouncement Announcement? @relation("AnnouncementRepublication", fields: [previousAnnouncementId], references: [id], onDelete: Restrict)
   nextAnnouncement Announcement? @relation("AnnouncementRepublication")
 
-  roleTargets    AnnouncementRoleTarget[]
-  facultyTargets AnnouncementFacultyTarget[]
-  majorTargets   AnnouncementMajorTarget[]
+ facultyTargets AnnouncementFacultyTarget[]
+majorTargets   AnnouncementMajorTarget[]
 
   createdAt DateTime @default(now()) @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @db.Timestamptz(6)
@@ -1700,15 +1699,6 @@ model Announcement {
   @@index([createdByAccountId])
 }
 
-model AnnouncementRoleTarget {
-  announcementId String      @db.Uuid
-  role           AccountRole
-
-  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
-
-  @@id([announcementId, role])
-  @@index([role, announcementId])
-}
 
 model AnnouncementFacultyTarget {
   announcementId String @db.Uuid

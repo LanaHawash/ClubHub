@@ -52,7 +52,6 @@ async function prepare(f: Core) {
     db.announcement.findMany({
       orderBy: { id: 'asc' },
       include: {
-        roleTargets: { orderBy: { role: 'asc' } },
         facultyTargets: { orderBy: { facultyId: 'asc' } },
         majorTargets: { orderBy: { majorId: 'asc' } },
       },

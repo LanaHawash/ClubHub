@@ -36,6 +36,16 @@ type Props = {
   onChanged?: () => void
 }
 
+type HistoryScrollSnapshot = {
+  container: HTMLDivElement
+  scrollHeight: number
+  clientHeight: number
+  scrollTop: number
+  followBottom: boolean
+}
+
+const HISTORY_BOTTOM_THRESHOLD = 24
+
 function mergeMessages(
   ...groups: ClubMessage[][]
 ): ClubMessage[] {
@@ -199,9 +209,10 @@ function ConversationContent({
     acknowledging.current = false
     olderLoadingRef.current = false
     sendingRef.current = false
-    initialScrollCompleted.current = false
+   initialScrollCompleted.current = false
     followBottom.current = true
     anchor.current = null
+    historyScrollSnapshot.current = null
     const attempt = getPendingMessage(accessToken, pendingKey)
     if (attempt) clearPendingMessage(accessToken, pendingKey, attempt)
   }, [history.cause, accessToken, pendingKey])
@@ -233,56 +244,215 @@ function ConversationContent({
     ? firstSequence : null
   const nextCursor = gapCursor ?? historicalCursor ?? prefixCursor
 
-  const historyContainer = useRef<HTMLDivElement>(null)
-  const [latestObserved, setLatestObserved] = useState('0')
-  const followBottom = useRef(true)
-  const initialScrollCompleted = useRef(false)
-  const anchor = useRef<{ sequence: string; offset: number } | null>(null)
-  const newestSequence = messages.at(-1)?.sequence
+ const historyContainer = useRef<HTMLDivElement>(null)
+const [latestObserved, setLatestObserved] = useState('0')
 
-  useLayoutEffect(() => {
-    const container = historyContainer.current
-    if (!container || !history.data || history.error || denial) return
-    if (anchor.current) {
-      const saved = anchor.current
-      const element = container.querySelector(`[data-message-sequence="${saved.sequence}"]`)
-      if (element) {
-        container.scrollTop += element.getBoundingClientRect().top -
-          container.getBoundingClientRect().top - saved.offset
-      }
-      anchor.current = null
-    } else if (!initialScrollCompleted.current || followBottom.current) {
-      container.scrollTop = container.scrollHeight
+const followBottom = useRef(true)
+const initialScrollCompleted = useRef(false)
+
+const anchor = useRef<{
+  sequence: string
+  offset: number
+} | null>(null)
+
+const historyScrollSnapshot =
+  useRef<HistoryScrollSnapshot | null>(null)
+
+const newestSequence = messages.at(-1)?.sequence
+
+function rememberHistoryPosition(
+  container: HTMLDivElement,
+) {
+  const atBottom =
+    container.scrollHeight -
+      container.clientHeight -
+      container.scrollTop <
+    HISTORY_BOTTOM_THRESHOLD
+
+  followBottom.current = atBottom
+
+  historyScrollSnapshot.current = {
+    container,
+    scrollHeight: container.scrollHeight,
+    clientHeight: container.clientHeight,
+    scrollTop: container.scrollTop,
+    followBottom: atBottom,
+  }
+}
+
+useLayoutEffect(() => {
+  const container = historyContainer.current
+
+  if (
+    !container ||
+    !history.data ||
+    history.error ||
+    denial
+  ) {
+    return
+  }
+
+  const previous = historyScrollSnapshot.current
+
+  if (anchor.current) {
+    // Preserve the existing older-message anchor.
+    const saved = anchor.current
+
+    const element = container.querySelector(
+      `[data-message-sequence="${saved.sequence}"]`,
+    )
+
+    if (element) {
+      container.scrollTop +=
+        element.getBoundingClientRect().top -
+        container.getBoundingClientRect().top -
+        saved.offset
     }
-    initialScrollCompleted.current = true
-  }, [messages.length, newestSequence, history.data, history.error, denial, nextCursor])
 
-  useEffect(() => {
-    const container = historyContainer.current
-    if (!container || !history.data || history.error || denial) return
-    // The implicit root clips against both the browser viewport and scroll ancestors.
-    const observer = new IntersectionObserver(entries => {
-      if (document.visibilityState !== 'visible' || !document.hasFocus()) return
+    anchor.current = null
+  } else if (!initialScrollCompleted.current) {
+    // First opening of this conversation.
+    container.scrollTop = container.scrollHeight
+  } else if (previous) {
+    if (previous.container === container) {
+      // Compare the live scroll position against
+      // the previous committed history geometry.
+      //
+      // The browser may have updated scrollTop
+      // before delivering its scroll event.
+      const previousBottom = Math.max(
+        0,
+        previous.scrollHeight -
+          previous.clientHeight,
+      )
+
+      const wasAtBottom =
+        previousBottom - container.scrollTop <
+        HISTORY_BOTTOM_THRESHOLD
+
+      if (wasAtBottom) {
+        container.scrollTop = container.scrollHeight
+      }
+
+      // Otherwise leave the reader's current
+      // scroll position untouched.
+    } else {
+      // An explicit refresh replaced the history
+      // container. Restore its saved position.
+      if (previous.followBottom) {
+        container.scrollTop = container.scrollHeight
+      } else {
+        container.scrollTop = previous.scrollTop
+      }
+    }
+  } else if (followBottom.current) {
+    container.scrollTop = container.scrollHeight
+  }
+
+  initialScrollCompleted.current = true
+
+  rememberHistoryPosition(container)
+}, [
+  messages.length,
+  newestSequence,
+  history.data,
+  history.error,
+  denial,
+  nextCursor,
+])
+
+ useLayoutEffect(() => {
+  const container = historyContainer.current
+
+  if (
+    !container ||
+    !history.data ||
+    history.error ||
+    denial
+  ) {
+    return
+  }
+
+  let active = true
+
+  // The implicit root clips against both the
+  // browser viewport and scroll ancestors.
+  const observer = new IntersectionObserver(
+    entries => {
+      if (
+        !active ||
+        historyContainer.current !== container ||
+        lifetime.current?.signal.aborted ||
+        document.visibilityState !== 'visible' ||
+        !document.hasFocus()
+      ) {
+        return
+      }
+
       for (const entry of entries) {
-        if (!entry.isIntersecting || entry.intersectionRatio < 0.1) continue
-        const sequence = entry.target.getAttribute('data-message-sequence')
-        if (sequence) setLatestObserved(current =>
-          BigInt(sequence) > BigInt(current) ? sequence : current)
+        if (
+          !entry.target.isConnected ||
+          !container.contains(entry.target) ||
+          !entry.isIntersecting ||
+          entry.intersectionRatio < 0.1
+        ) {
+          continue
+        }
+
+        const sequence = entry.target.getAttribute(
+          'data-message-sequence',
+        )
+
+        if (sequence) {
+          setLatestObserved(current =>
+            BigInt(sequence) > BigInt(current)
+              ? sequence
+              : current,
+          )
+        }
       }
-    }, { threshold: 0.1 })
-    function observe() {
-      observer.disconnect()
-      container!.querySelectorAll('[data-message-sequence]').forEach(element => observer.observe(element))
-    }
-    observe()
-    window.addEventListener('focus', observe)
-    document.addEventListener('visibilitychange', observe)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('focus', observe)
-      document.removeEventListener('visibilitychange', observe)
-    }
-  }, [messages.length, newestSequence, history.data, history.error, denial])
+    },
+    { threshold: 0.1 },
+  )
+
+  function observe() {
+    if (!active) return
+
+    observer.disconnect()
+
+    container!
+      .querySelectorAll('[data-message-sequence]')
+      .forEach(element => observer.observe(element))
+  }
+
+  observe()
+
+  window.addEventListener('focus', observe)
+
+  document.addEventListener(
+    'visibilitychange',
+    observe,
+  )
+
+  return () => {
+    active = false
+
+    observer.disconnect()
+
+    window.removeEventListener('focus', observe)
+
+    document.removeEventListener(
+      'visibilitychange',
+      observe,
+    )
+  }
+}, [
+  messages.length,
+  newestSequence,
+  history.data,
+  history.error,
+  denial,
+])
 
   useEffect(() => {
     if (denial || !history.data || history.error) return
@@ -475,12 +645,20 @@ function ConversationContent({
         signal,
       )
 
-      clearPendingMessage(accessToken, pendingKey, attempt)
-      if (signal.aborted) return
+     clearPendingMessage(accessToken, pendingKey, attempt)
+if (signal.aborted) return
 
-      setSentMessages(current =>
-        mergeMessages(current, [message]),
-      )
+// Capture the reader's actual position before
+// the explicit refresh replaces the history pane.
+const container = historyContainer.current
+
+if (container) {
+  rememberHistoryPosition(container)
+}
+
+setSentMessages(current =>
+  mergeMessages(current, [message]),
+)
 
       setDraft('')
       setPending(null)
@@ -548,11 +726,10 @@ function ConversationContent({
       </h3>
     )}
 
-    <div
-      ref={historyContainer}
-      onScroll={event => {
-    const pane = event.currentTarget
-    followBottom.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 24
+   <div
+  ref={historyContainer}
+  onScroll={event => {
+    rememberHistoryPosition(event.currentTarget)
   }}
   aria-label="Conversation history"
         className="max-h-[45dvh] min-h-40 space-y-3 overflow-y-auto overscroll-contain rounded-2xl bg-paper-2 p-4"

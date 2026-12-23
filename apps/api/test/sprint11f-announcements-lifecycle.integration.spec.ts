@@ -19,7 +19,6 @@ it('E draft metadata, visibility, partial edits, replacement of all target types
     nextAnnouncement: null,
     linkUrl: null,
     displayUntil: null,
-    roles: [],
     faculties: [],
     majors: [],
   };
@@ -28,7 +27,7 @@ it('E draft metadata, visibility, partial edits, replacement of all target types
     null,
     f.A,
     f.auth(f.owner.id),
-    f.auth(f.clubUser.id),
+    f.auth(f.admin.id, 'STUDENT'),
     f.auth(f.supervisor.id),
   ])
     expect(
@@ -54,26 +53,23 @@ it('E draft metadata, visibility, partial edits, replacement of all target types
   }
   const audience = {
     targetAll: false,
-    roles: ['STUDENT'],
     facultyIds: [f.faculty.id],
     majorIds: [f.major.id],
   };
   await f.reject('patch', url, { targetAll: false });
-  await f.reject('patch', url, { roles: ['CLUB'] });
+  await f.reject('patch', url, { facultyIds: [f.faculty.id] });
   const specific = (await f.http('patch', url, audience).expect(200)).body;
   expect(specific).toMatchObject({
-    roles: ['STUDENT'],
     faculties: [{ id: f.faculty.id }],
     majors: [{ id: f.major.id }],
   });
   await f.reject('patch', url, { title: 'bad', targetAll: true });
-  await f.reject('patch', url, { roles: [], facultyIds: [], majorIds: [] });
+  await f.reject('patch', url, { facultyIds: [], majorIds: [] });
   expect(
     (
       await f
         .http('patch', url, {
           targetAll: true,
-          roles: [],
           facultyIds: [],
           majorIds: [],
         })
@@ -83,8 +79,7 @@ it('E draft metadata, visibility, partial edits, replacement of all target types
   await f.http('patch', url, audience).expect(200);
   await f.http('delete', url).expect(204);
   expect(
-    (await f.db.announcementRoleTarget.count()) +
-      (await f.db.announcementFacultyTarget.count()) +
+    (await f.db.announcementFacultyTarget.count()) +
       (await f.db.announcementMajorTarget.count()),
   ).toBe(0);
   await f.reject('get', url, undefined, 404);
@@ -94,10 +89,13 @@ it('F second dean publishes without changing authorship or audience; published f
   const f = setup(),
     a = await f.create({
       targetAll: false,
-      roles: ['STUDENT'],
       majorIds: [f.major.id],
     }),
     url = manage + '/' + a.id;
+  await f.db.universityStudent.update({
+    where: { id: f.owner.universityStudentId },
+    data: { majorId: f.major.id },
+  });
   const original = (await f.snapshot())[0],
     start = Date.now();
   const result = (await f.http('post', url + '/publish', {}, f.B).expect(200))
@@ -111,7 +109,7 @@ it('F second dean publishes without changing authorship or audience; published f
   expect(Date.parse(result.publishedAt)).toBeGreaterThanOrEqual(start);
   expect(Date.parse(result.publishedAt)).toBeLessThanOrEqual(Date.now());
   expect((await f.snapshot())[0]).toMatchObject({
-    roleTargets: original.roleTargets,
+    facultyTargets: original.facultyTargets,
     majorTargets: original.majorTargets,
   });
   for (const token of [null, f.auth(f.owner.id)])
@@ -124,7 +122,7 @@ it('F second dean publishes without changing authorship or audience; published f
     { category: 'POLICY' },
     { priority: 'IMPORTANT' },
     { linkUrl: 'https://example.org' },
-    { roles: ['CLUB'] },
+    { facultyIds: [f.faculty.id] },
     { displayUntil: future },
   ])
     await f.reject('patch', url, data, 409);
@@ -140,7 +138,6 @@ it('I withdrawal preserves publication and replacement chains, including abandon
       linkUrl: 'https://example.org',
       displayUntil: future,
       targetAll: false,
-      roles: ['CLUB'],
       majorIds: [f.major.id],
       facultyIds: [f.faculty.id],
     }),
@@ -174,7 +171,6 @@ it('I withdrawal preserves publication and replacement chains, including abandon
     priority: d.priority,
     linkUrl: d.linkUrl,
     targetAll: false,
-    roles: d.roles,
     faculties: d.faculties,
     majors: d.majors,
     status: 'DRAFT',

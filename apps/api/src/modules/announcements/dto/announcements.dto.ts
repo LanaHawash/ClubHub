@@ -20,7 +20,6 @@ import {
 } from 'class-validator';
 
 import {
-  AccountRole,
   AnnouncementCategory,
   AnnouncementPriority,
   AnnouncementStatus,
@@ -103,13 +102,6 @@ export class CreateAnnouncementDto {
   @ValidateIf((_object, value) => value !== undefined)
   @IsArray()
   @ArrayUnique()
-  @ArrayMaxSize(4)
-  @IsEnum(AccountRole, { each: true })
-  roles?: AccountRole[];
-
-  @ValidateIf((_object, value) => value !== undefined)
-  @IsArray()
-  @ArrayUnique()
   @ArrayMaxSize(500)
   @IsUUID('all', { each: true })
   facultyIds?: string[];
@@ -180,13 +172,6 @@ export class UpdateAnnouncementDto {
   @ValidateIf((_object, value) => value !== undefined)
   @IsBoolean()
   targetAll?: boolean;
-
-  @ValidateIf((_object, value) => value !== undefined)
-  @IsArray()
-  @ArrayUnique()
-  @ArrayMaxSize(4)
-  @IsEnum(AccountRole, { each: true })
-  roles?: AccountRole[];
 
   @ValidateIf((_object, value) => value !== undefined)
   @IsArray()

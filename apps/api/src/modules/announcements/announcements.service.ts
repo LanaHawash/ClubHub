@@ -27,7 +27,6 @@ import {
 } from './dto/announcements.dto';
 
 const announcementInclude = {
-  roleTargets: true,
 
   facultyTargets: {
     include: {
@@ -169,10 +168,6 @@ export class AnnouncementsService {
     return {
       targetAll: announcement.targetAll,
 
-      roles: announcement.roleTargets.map(
-        (target) => target.role,
-      ),
-
       facultyIds: announcement.facultyTargets.map(
         (target) => target.facultyId,
       ),
@@ -188,7 +183,6 @@ export class AnnouncementsService {
   ): AnnouncementAudience {
     return {
       targetAll: dto.targetAll,
-      roles: dto.roles ?? [],
       facultyIds: dto.facultyIds ?? [],
       majorIds: dto.majorIds ?? [],
     };
@@ -203,9 +197,6 @@ export class AnnouncementsService {
     return {
       targetAll:
         dto.targetAll ?? existing.targetAll,
-
-      roles:
-        dto.roles ?? existing.roles,
 
       facultyIds:
         dto.facultyIds ?? existing.facultyIds,
@@ -300,9 +291,6 @@ export class AnnouncementsService {
     announcementId: string,
     audience: AnnouncementAudience,
   ): Promise<void> {
-    await db.announcementRoleTarget.deleteMany({
-      where: { announcementId },
-    });
 
     await db.announcementFacultyTarget.deleteMany({
       where: { announcementId },
@@ -311,15 +299,6 @@ export class AnnouncementsService {
     await db.announcementMajorTarget.deleteMany({
       where: { announcementId },
     });
-
-    if (audience.roles.length > 0) {
-      await db.announcementRoleTarget.createMany({
-        data: audience.roles.map((role) => ({
-          announcementId,
-          role,
-        })),
-      });
-    }
 
     if (audience.facultyIds.length > 0) {
       await db.announcementFacultyTarget.createMany({
@@ -364,10 +343,6 @@ export class AnnouncementsService {
 
       linkUrl: announcement.linkUrl,
       targetAll: announcement.targetAll,
-
-      roles: announcement.roleTargets.map(
-        (target) => target.role,
-      ),
 
       faculties: announcement.facultyTargets.map(
         (target) => target.faculty,

@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowRight, Clock, MapPin, ChevronLeft,ChevronRight,Megaphone, } from 'lucide-react'
-
+import { ArrowRight, Clock, MapPin, ChevronLeft, ChevronRight } from 'lucide-react'
 import ClubCard from '../components/ClubCard'
 import { scopeLabel } from '../utils/clubPresentation'
 import { useClubEligibility } from '../hooks/useClubEligibility'
@@ -36,13 +35,14 @@ import {
 import {
   useStudentEventQuote,
 } from '../hooks/useStudentEventQuote'
-
+import HomeAnnouncements from '../components/HomeAnnouncements'
 type HomeProps = {
   onSignIn: () => void
   onEvents: () => void
   onClubClick: (clubId: string) => void
   isSignedIn: boolean
   accessToken?: string | null
+  announcementAccessToken?: string | null
 }
 
 
@@ -52,6 +52,7 @@ export default function Home({
   onClubClick,
   isSignedIn,
   accessToken = null,
+  announcementAccessToken = null,
 }: HomeProps) {
   const { clubs, loading: clubsLoading, error: clubsError } = useClubs()
   const clubBadges = useClubEligibility(clubs, accessToken)
@@ -438,54 +439,9 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
     </div>
   </section>
 )}
-    <section className="border-b border-line bg-paper-2/60 py-10">
-    <div className="mx-auto max-w-7xl px-6">
-        <h2 className="mb-4 flex items-center gap-2 font-mono text-xs uppercase tracking-[0.2em] text-ink-2">
-        <Megaphone size={16} aria-hidden="true" />
-        Announcements from the clubs
-        </h2>
-
-        <div  tabIndex={0}
-        aria-label="Club announcements"
-        className="no-scrollbar flex gap-4 overflow-x-auto pb-3 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-plum">
-        <article className="flex min-h-48 w-72 shrink-0 flex-col rounded-2xl bg-butter p-5 sm:w-80">
-            <p className="text-xs font-bold uppercase tracking-wider">
-            Engineering Club
-            </p>
-            <h3 className="mt-3 font-display text-2xl leading-tight">
-            New members welcome
-            </h3>
-            <p className="mt-auto pt-4 text-xs text-ink-2">
-            Sample announcement
-            </p>
-        </article>
-
-        <article className="flex min-h-48 w-72 shrink-0 flex-col rounded-2xl bg-lilac p-5">
-            <p className="text-xs font-bold uppercase tracking-wider">
-            Arts Club
-            </p>
-            <h3 className="mt-3 font-display text-2xl leading-tight">
-            Share your creative ideas
-            </h3>
-            <p className="mt-auto pt-4 text-xs text-ink-2">
-            Sample announcement
-            </p>
-        </article>
-
-        <article className="flex min-h-48 w-72 shrink-0 flex-col rounded-2xl bg-mint p-5">
-            <p className="text-xs font-bold uppercase tracking-wider">
-            Volunteer Club
-            </p>
-            <h3 className="mt-3 font-display text-2xl leading-tight">
-            Make a difference together
-            </h3>
-            <p className="mt-auto pt-4 text-xs text-ink-2">
-            Sample announcement
-            </p>
-        </article>
-        </div>
-    </div>
-    </section>
+    <HomeAnnouncements
+  accessToken={announcementAccessToken}
+/>
     {/* Club discovery section */}
 <section
   id="clubs"

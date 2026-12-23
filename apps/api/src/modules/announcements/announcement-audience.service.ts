@@ -13,7 +13,6 @@ import { PrismaService } from '../../shared/prisma/prisma.service';
 
 export type AnnouncementAudience = {
   targetAll: boolean;
-  roles: AccountRole[];
   facultyIds: string[];
   majorIds: string[];
 };
@@ -34,14 +33,13 @@ export class AnnouncementAudienceService {
     audience: AnnouncementAudience,
     db: Prisma.TransactionClient = this.prisma,
   ): Promise<void> {
-    const hasSpecificTargets =
-      audience.roles.length > 0 ||
+      const hasSpecificTargets =
       audience.facultyIds.length > 0 ||
       audience.majorIds.length > 0;
 
     if (audience.targetAll && hasSpecificTargets) {
       throw new BadRequestException(
-        'Everyone cannot be combined with specific audiences',
+        'All students cannot be combined with specific audiences',
       );
     }
 
@@ -50,10 +48,7 @@ export class AnnouncementAudienceService {
         'At least one announcement audience is required',
       );
     }
-
     if (
-      new Set(audience.roles).size !==
-        audience.roles.length ||
       new Set(
         audience.facultyIds.map((id) => id.toLowerCase()),
       ).size !== audience.facultyIds.length ||
@@ -97,7 +92,7 @@ export class AnnouncementAudienceService {
     }
   }
 
-   async resolveViewer(
+async resolveViewer(
     accountId: string,
     db: Prisma.TransactionClient = this.prisma,
   ): Promise<AnnouncementViewer> {
@@ -146,21 +141,25 @@ export class AnnouncementAudienceService {
   buildAudienceFilter(
     viewer: AnnouncementViewer | null,
   ): Prisma.AnnouncementWhereInput {
-    // Anonymous visitors see all active public announcements.
-    if (!viewer) {
+    // Visitors, supervisors and Deanship see all active public announcements.
+    if (
+      !viewer ||
+      viewer.role === 'SUPERVISOR' ||
+      viewer.role === 'DEANSHIP'
+    ) {
       return {};
+    }
+
+    // Club administrators are students, not standalone club accounts.
+    if (viewer.role !== 'STUDENT') {
+      throw new UnauthorizedException(
+        'Unsupported announcement viewer',
+      );
     }
 
     const conditions: Prisma.AnnouncementWhereInput[] = [
       {
         targetAll: true,
-      },
-      {
-        roleTargets: {
-          some: {
-            role: viewer.role,
-          },
-        },
       },
     ];
 
@@ -188,6 +187,7 @@ export class AnnouncementAudienceService {
       OR: conditions,
     };
   }
+
 
   buildActiveFilter(
     now: Date,

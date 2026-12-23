@@ -224,21 +224,21 @@ useEffect(() => {
           expiresAt: Date.now() + result.expiresIn * 1000,
         })
 
-        if (
-            account.role === 'DEANSHIP' ||
-            account.role === 'SUPERVISOR' ||
-            account.role === 'CLUB'
-          ) {
-          setPage((currentPage) =>
-  currentPage === 'reset'
-    ? 'reset'
-    : account.role === 'DEANSHIP'
-      ? 'admin'
-      : account.role === 'SUPERVISOR'
-        ? 'staff'
-        : 'club-admin'
-)
-          }
+      if (
+  account.role === 'DEANSHIP' ||
+  account.role === 'SUPERVISOR' ||
+  account.role === 'CLUB'
+) {
+  setPage((currentPage) =>
+    currentPage === 'reset'
+      ? 'reset'
+      : account.role === 'DEANSHIP'
+        ? 'admin'
+        : account.role === 'SUPERVISOR'
+          ? 'staff'
+          : 'club-admin'
+  )
+}
       }
     } catch {
       // No valid session exists.
@@ -515,9 +515,9 @@ if (page === 'admin' || page === 'staff') {
             } else if (session?.account.role === 'SUPERVISOR') {
               setPage('staff')
             }
-            else if (session?.account.role === 'CLUB') {
-              setPage('club-admin')
-            } else if (session?.account.role === 'STUDENT') {
+           else if (session?.account.role === 'CLUB') {
+            setPage('club-admin')
+          } else if (session?.account.role === 'STUDENT') {
               setPage('dashboard')
             } else {
               setPage('signin')
@@ -555,6 +555,7 @@ if (page === 'admin' || page === 'staff') {
                 ? session.accessToken
                 : null
             }
+            announcementAccessToken={session?.accessToken ?? null}
           />
         ) : page === 'clubs' ? (
           <Clubs

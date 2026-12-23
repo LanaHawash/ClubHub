@@ -65,7 +65,11 @@ const pairs = [
 it.each(pairs)('K serialized outcome for %s', async (pair) => {
   const f = setup(),
     { service: s, dean: a, b } = f;
-  const targeted = { targetAll: false, roles: ['CLUB'] };
+  const targeted = {
+    targetAll: false,
+    facultyIds: [f.faculty.id],
+    majorIds: [f.major.id],
+  };
   const root =
     pair.startsWith('withdraw') ||
     pair.includes('replace replace') ||
@@ -93,7 +97,6 @@ it.each(pairs)('K serialized outcome for %s', async (pair) => {
         case 'update':
           return s.updateDraft(user, id, {
             title: user,
-            roles: [],
             facultyIds: user === a.id ? [f.faculty.id] : [],
             majorIds: user === b.id ? [f.major.id] : [],
           });
@@ -106,7 +109,6 @@ it.each(pairs)('K serialized outcome for %s', async (pair) => {
   const rows = await f.snapshot(),
     row = rows.find((r) => r.id === id);
   for (const table of [
-    'AnnouncementRoleTarget',
     'AnnouncementMajorTarget',
     'AnnouncementFacultyTarget',
   ]) {
@@ -174,7 +176,8 @@ it.each(pairs)('K serialized outcome for %s', async (pair) => {
       expect(copies[0]).toMatchObject({
         status: 'DRAFT',
         title: root.title,
-        roleTargets: [{ role: 'CLUB' }],
+        facultyTargets: [{ facultyId: f.faculty.id }],
+        majorTargets: [{ majorId: f.major.id }],
         createdByAccountId: x === 'replace' && left === 200 ? a.id : b.id,
       });
   }
@@ -187,9 +190,8 @@ it.each(pairs)('K serialized outcome for %s', async (pair) => {
   expect(row).toMatchObject({
     title,
     content: root.content,
-    roleTargets: title === root.title ? [{ role: 'CLUB' }] : [],
-    facultyTargets: title === a.id ? [{ facultyId: f.faculty.id }] : [],
-    majorTargets: title === b.id ? [{ majorId: f.major.id }] : [],
+    facultyTargets: title !== b.id ? [{ facultyId: f.faculty.id }] : [],
+    majorTargets: title !== a.id ? [{ majorId: f.major.id }] : [],
   });
 });
 it('K history during replacement creation', async () => {
@@ -280,7 +282,7 @@ it('K real foreign key failure rolls back scalar and target changes', async () =
   await expect(
     f.service.updateDraft(f.dean.id, d.id, {
       title: 'changed',
-      roles: ['CLUB'],
+      majorIds: [f.major.id],
       facultyIds: [],
     }),
   ).rejects.toMatchObject({ code: 'P2003' });
@@ -305,32 +307,38 @@ it('K management detail cannot return a draft revision created after demotion', 
   );
   expect([d.title, 403]).toContain(result);
 });
-it('K personalized list cannot match a role revoked before publication', async () => {
-  const f = setup(),
-    actor = await f.staff('DEANSHIP');
-
-  const resolve =
-    f.audience.resolveViewer.bind(f.audience);
-
+it('K ANN-02 viewer affiliation, rows and totals share a snapshot across a move and publication', async () => {
+  const f = setup();
+  const actor = f.other;
+  const profile = await f.db.universityStudent.findUniqueOrThrow({
+    where: { id: actor.universityStudentId },
+  });
+  const old = { targetAll: false, majorIds: [profile.majorId] };
+  const first = await f.publish(old);
+  const current = await f.publish({
+    targetAll: false,
+    facultyIds: [f.faculty.id],
+  });
+  const resolve = f.audience.resolveViewer.bind(f.audience);
   jest
     .spyOn(f.audience, 'resolveViewer')
     .mockImplementationOnce(async (id, db) => {
       const viewer = await resolve(id, db);
-
-      await f.db.account.update({
-        where: { id },
-        data: { role: 'SUPERVISOR' },
+      await f.db.universityStudent.update({
+        where: { id: profile.id },
+        data: { majorId: f.major.id },
       });
-
-      await f.publish({
-        targetAll: false,
-        roles: ['DEANSHIP'],
-      });
-
+      await f.publish(old);
       return viewer;
     });
-
-  expect(
-    (await f.service.listPublic(actor.id, {})).items,
-  ).toEqual([]);
+  const page = await f.service.listPublic(actor.id, { page: 1, limit: 1 });
+  expect(page).toMatchObject({
+    total: 1,
+    hasMore: false,
+    items: [{ id: first.id }],
+  });
+  expect(await f.service.listPublic(actor.id, {})).toMatchObject({
+    total: 1,
+    items: [{ id: current.id }],
+  });
 });

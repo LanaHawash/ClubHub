@@ -69,6 +69,7 @@ it('A nine HTTP routes and cache contract, action bodies cannot set lifecycle fi
   ) => {
     const r = await f.http(method, path, body).expect(status);
     expect(r.headers['cache-control']).toContain('no-store');
+    if (status !== 204) expect(r.text).not.toMatch(/"(roles|roleTargets)"\s*:/);
     return r;
   };
   const {
@@ -147,6 +148,8 @@ it('B all eight management routes reject invalid credentials and unauthorized ro
   const f = setup(),
     d = await f.create();
   await f.assign();
+  await f.assign(f.second, 'SECOND_ADMIN');
+  await f.reject('get', pub, undefined, 401, f.auth(f.clubUser.id, 'CLUB'));
   const disabled = await f.staff('DEANSHIP'),
     stale = f.auth(disabled.id);
   await f.db.account.update({
@@ -164,7 +167,13 @@ it('B all eight management routes reject invalid credentials and unauthorized ro
       stale,
     ])
       await f.reject(method, path, body, 401, header);
-    for (const account of [f.owner, f.supervisor, f.clubUser, f.admin])
+    for (const account of [
+      f.owner,
+      f.supervisor,
+      f.clubUser,
+      f.admin,
+      f.second,
+    ])
       await f.reject(method, path, body, 403, f.auth(account.id, account.role));
   }
   await f.reject('get', pub, undefined, 401, stale);

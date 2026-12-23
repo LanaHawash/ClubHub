@@ -18,7 +18,6 @@ export const TEST_APPLICATION_TABLES = [
   'Announcement',
   'AnnouncementFacultyTarget',
   'AnnouncementMajorTarget',
-  'AnnouncementRoleTarget',
   'Attendance',
   'BoardAppointment',
   'BoardNomination',

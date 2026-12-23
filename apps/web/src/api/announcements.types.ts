@@ -22,24 +22,6 @@ export const ANNOUNCEMENT_CATEGORY_LABELS:
     GENERAL: 'General',
   }
 
-export const ANNOUNCEMENT_ROLES = [
-  'STUDENT',
-  'CLUB',
-  'SUPERVISOR',
-  'DEANSHIP',
-] as const
-
-export type AnnouncementRole =
-  (typeof ANNOUNCEMENT_ROLES)[number]
-
-export const ANNOUNCEMENT_ROLE_LABELS:
-  Record<AnnouncementRole, string> = {
-    STUDENT: 'Students',
-    CLUB: 'Club administrators',
-    SUPERVISOR: 'Supervisors',
-    DEANSHIP: 'Deanship',
-  }
-
 export type AnnouncementPriority =
   | 'NORMAL'
   | 'IMPORTANT'
@@ -85,7 +67,6 @@ export type ManagedAnnouncement =
     effectiveStatus: AnnouncementEffectiveStatus
 
     targetAll: boolean
-    roles: AnnouncementRole[]
     faculties: AnnouncementFaculty[]
     majors: AnnouncementMajor[]
 
@@ -116,7 +97,6 @@ export type AnnouncementDraftInput = {
   displayUntil?: string | null
 
   targetAll: boolean
-  roles?: AnnouncementRole[]
   facultyIds?: string[]
   majorIds?: string[]
 }

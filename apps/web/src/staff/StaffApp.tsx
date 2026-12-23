@@ -8,10 +8,12 @@ import {
   School,
   UserCog,
   Users,
+  Megaphone,
 } from 'lucide-react'
 import ClubsManagementPage from './ClubsManagementPage'
 import ClubManagementDetailPage from './ClubManagementDetailPage'
 import SupervisorsPage from './SupervisorsPage'
+import AnnouncementsManagementPage from './AnnouncementsManagementPage'
 import SupervisorClubsPage from './SupervisorClubsPage'
 import StaffApprovals from './StaffApprovals'
 import DeanshipOverview from './DeanshipOverview'
@@ -37,6 +39,7 @@ type Section =
   | 'approvals'
   | 'clubs'
   | 'supervisors'
+  | 'announcements'
 
 type Props = {
   role: StaffRole
@@ -113,12 +116,17 @@ export default function StaffApp({
     label: isDeanship ? 'Clubs' : 'My clubs',
     Icon: School,
   },
-  ...(isDeanship
+ ...(isDeanship
     ? [
         {
           key: 'supervisors' as const,
           label: 'Supervisors',
           Icon: UserCog,
+        },
+        {
+          key: 'announcements' as const,
+          label: 'Announcements',
+          Icon: Megaphone,
         },
       ]
     : []),
@@ -356,6 +364,11 @@ onClick={() => {
       </button>
     </div>
   </div>
+) : isDeanship && section === 'announcements' ? (
+  <AnnouncementsManagementPage
+    key={JSON.stringify([accountId, accessToken])}
+    accessToken={accessToken}
+  />
 ) : isDeanship && section === 'supervisors' ? (
   <SupervisorsPage accessToken={accessToken} />
 ) : !isDeanship && section === 'clubs' ? (

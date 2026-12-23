@@ -7,13 +7,7 @@ const invalid: Record<string, unknown[]> = {
   category: ['INVALID', 'general', 2, null],
   priority: ['invalid', 'normal', 1, null],
   targetAll: [null, 'true', 'false', 1, 0, [], {}],
-  roles: [
-    null,
-    'CLUB',
-    ['ADMIN'],
-    ['CLUB', 'CLUB'],
-    ['CLUB', 'STUDENT', 'SUPERVISOR', 'DEANSHIP', 'CLUB'],
-  ],
+
   facultyIds: [
     null,
     'bad',
@@ -36,7 +30,7 @@ it.each(Object.keys(invalid))(
       a = await f.create();
     for (const value of invalid[field]) {
       const data = {
-        ...(['roles', 'facultyIds', 'majorIds'].includes(field)
+        ...(['facultyIds', 'majorIds'].includes(field)
           ? { targetAll: false }
           : {}),
         [field]: value,
@@ -55,8 +49,7 @@ it('C rejects empty audience, conflicting targets, repeated and case-equivalent 
   const f = setup();
   for (const data of [
     { targetAll: false },
-    { targetAll: false, roles: [], facultyIds: [], majorIds: [] },
-    { roles: ['CLUB'] },
+    { targetAll: false, facultyIds: [], majorIds: [] },
     { facultyIds: [f.faculty.id] },
     { majorIds: [f.major.id] },
   ])
@@ -89,7 +82,6 @@ it('C every category, Unicode boundaries, trimming and default priority', async 
         title: ' أ ',
         content: '  中文\nمرحبا 🙂  ',
         category,
-        roles: [],
         facultyIds: [],
         majorIds: [],
       })
@@ -206,4 +198,49 @@ it('D direct service rejects embedded controls before URL normalization', async 
   await expect(
     f.create({ linkUrl: 'https://example.org/a\nb' }),
   ).rejects.toMatchObject({ status: 400 });
+});
+
+it('C rejects retired roles even with otherwise valid create and PATCH bodies', async () => {
+  const f = setup(),
+    d = await f.create();
+  for (const roles of [[], ['STUDENT'], ['CLUB'], null, 'DEANSHIP']) {
+    await f.reject('post', manage, { ...draft, roles });
+    await f.reject('patch', manage + '/' + d.id, { title: 'forged', roles });
+  }
+});
+it('C 500 valid targets per dimension, partial changes and explicit clearing', async () => {
+  const f = setup();
+  const make = () =>
+    Array.from({ length: 500 }, () => ({
+      id: randomUUID(),
+      name: randomUUID(),
+    }));
+  const faculties = make(),
+    majors = make().map((m, i) => ({ ...m, facultyId: faculties[i].id }));
+  await f.db.faculty.createMany({ data: faculties });
+  await f.db.major.createMany({ data: majors });
+  const facultyIds = faculties.map((x) => x.id).sort(),
+    majorIds = majors.map((x) => x.id).sort();
+  const created = (
+    await f
+      .http('post', manage, {
+        ...draft,
+        targetAll: false,
+        facultyIds,
+        majorIds,
+      })
+      .expect(201)
+  ).body;
+  const check = (r: typeof created, fac: string[], maj: string[]) => {
+    expect(r.faculties.map((x: { id: string }) => x.id).sort()).toEqual(fac);
+    expect(r.majors.map((x: { id: string }) => x.id).sort()).toEqual(maj);
+    expect(r).not.toHaveProperty('roles');
+  };
+  check(created, facultyIds, majorIds);
+  const patch = async (input: object) =>
+    (await f.http('patch', manage + '/' + created.id, input).expect(200)).body;
+  check(await patch({ title: 'new' }), facultyIds, majorIds);
+  check(await patch({ facultyIds: [] }), [], majorIds);
+  check(await patch({ majorIds: [], facultyIds }), facultyIds, []);
+  check(await patch({ targetAll: true, facultyIds: [] }), [], []);
 });

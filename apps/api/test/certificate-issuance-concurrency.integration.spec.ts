@@ -1,5 +1,6 @@
 import { type INestApplication, InternalServerErrorException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { EventReminderProducer } from '../src/shared/notifications/event-reminder.producer';
 import { Prisma } from '../src/generated/prisma/client';
 import { ClubAdminAssignmentsService } from '../src/modules/clubs/club-admin-assignments.service';
 import { CertificateChromiumRendererService } from '../src/modules/events/certificate-chromium-renderer.service';
@@ -87,6 +88,30 @@ describe('Certificate issuance between preparation and commit', () => {
     }
     return rows;
   }
+
+  it('prompts the administrator before issuance and notifies each student exactly once after commit', async () => {
+    const { id, attendee, second } = await ready();
+    const db = app.get(PrismaService);
+    const run = () => app.get(EventReminderProducer).processBatches(db, {
+      now: new Date(), activationWatermark: new Date(Date.now() - 24 * 3600000),
+    });
+    const notices = () => db.eventNotification.findMany({
+      where: { eventId: id, category: 'CERTIFICATE' },
+    });
+    await run();
+    const before = await notices();
+    expect(before).toEqual([expect.objectContaining({
+      kind: 'EVENT_CERTIFICATES_READY', recipientAccountId: f.admin.account.id,
+    })]);
+    await issue(id);
+    await verifyBatch(id, [attendee.id, second.id]);
+    const committed = await notices();
+    await issue(id);
+    await run();
+    expect((await notices()).map(row => row.id).sort()).toEqual(committed.map(row => row.id).sort());
+    expect(committed.filter(row => row.kind !== 'EVENT_CERTIFICATES_READY')
+      .map(row => row.recipientAccountId).sort()).toEqual(f.students.slice(0, 2).sort());
+  });
 
   it('commits only the winning documents when two prepared batches finish in reverse order', async () => {
     const { id, attendee, second } = await ready();

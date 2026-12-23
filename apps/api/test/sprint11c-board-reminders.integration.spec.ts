@@ -246,3 +246,43 @@ it('reschedules term warning once for a changed inclusive end date', async () =>
     Array(2).fill('BOARD_TERM_ENDING_7_DAYS'),
   );
 });
+
+it('rolls back a failing board candidate and commits the next eligible candidate', async () => {
+  const a = await fixture(),
+    b = await fixture();
+  const first = await a.term(0, 30),
+    second = await b.term(0, 30);
+  const [bad, good] = first.id < second.id ? [a, b] : [b, a];
+  const producer = new BoardReminderProducer();
+  // Inject a failure after the real insert, inside the candidate transaction.
+  const internal = producer as unknown as {
+    processAppointment: (
+      tx: unknown,
+      id: string,
+      context: unknown,
+    ) => Promise<void>;
+  };
+  const original = internal.processAppointment.bind(producer);
+  const broken = [first.id, second.id].sort()[0];
+  const mock = jest
+    .spyOn(internal, 'processAppointment')
+    .mockImplementation(async (tx, id, ctx) => {
+      await original(tx, id, ctx);
+      if (id === broken) throw new Error('controlled rollback');
+    });
+  try {
+    await expect(
+      producer.processBatches(a.db, {
+        now: new Date(),
+        activationWatermark: hour(-240),
+      }),
+    ).rejects.toThrow(/1 .*reminder candidates failed/);
+    expect(await bad.rows()).toEqual([]);
+    expect(await good.rows()).toHaveLength(1);
+  } finally {
+    mock.mockRestore();
+  }
+  await bad.run();
+  expect(await bad.rows()).toHaveLength(1);
+  expect(await good.rows()).toHaveLength(1);
+});

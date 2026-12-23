@@ -5,7 +5,7 @@ import { lockEventWithClubs, getEventTransactionTime } from '../events/event-loc
 import { getConfirmedParticipantRecipients, getEventPrimaryAdminRecipients } from '../events/event-notification-recipients';
 import { getMaterialWithdrawalRecipients } from '../events/event-material-withdrawal-recipients';
 import { resolveEventExpenseConclusion } from '../events/event-expense-conclusion';
-import { evaluateEventExpenseWindow } from '../events/event-expense-window';
+import { EVENT_EXPENSE_WINDOW_HOURS, evaluateEventExpenseWindow } from '../events/event-expense-window';
 import { isAttendanceEnabled } from '../events/event-attendance-eligibility';
 import { eventNotificationEventTarget } from '../events/event-notification-targets';
 import { persistNotifications } from './notification-persistence';
@@ -18,13 +18,26 @@ export class EventReminderProducer implements ReminderProducer {
   private readonly logger = new Logger(EventReminderProducer.name);
 
   async processBatches(prisma: PrismaService, context: ReminderExecutionContext): Promise<void> {
+    const expenseLookback = new Date(
+      context.now.getTime() - EVENT_EXPENSE_WINDOW_HOURS * 60 * 60 * 1000,
+    );
+    // Date-only conclusions are local midnight after the stored calendar day.
+    // Widen the UTC candidate range by two days; the authoritative resolver
+    // and expense window below determine the exact eligibility under lock.
+    const dateLookback = new Date(expenseLookback.getTime() - 2 * REMINDER_DAY_MS);
+    const dateUpperBound = new Date(context.now.getTime() + REMINDER_DAY_MS);
     let cursor: string | undefined;
     let failures = 0;
     for (;;) {
       const rows = await prisma.event.findMany({
         where: { status: 'PUBLISHED', cancelledAt: null, legacyHistorical: false, OR: [
           { startsAt: { gt: context.now, lte: new Date(context.now.getTime() + REMINDER_DAY_MS) } },
-          { endsAt: { gte: new Date(context.now.getTime() - 7 * REMINDER_DAY_MS), lte: context.now }, expensesFiledAt: null },
+          { expensesFiledAt: null, OR: [
+            { endsAt: { gte: expenseLookback, lte: context.now } },
+            { endsAt: null, endDate: { gte: dateLookback, lte: dateUpperBound } },
+            { endsAt: null, endDate: null, startsAt: { gte: expenseLookback, lte: context.now } },
+            { endsAt: null, endDate: null, startsAt: null, startDate: { gte: dateLookback, lte: dateUpperBound } },
+          ] },
           { issuesCertificate: true, startsAt: { lte: context.now }, certificatesIssuedAt: null },
         ] },
         orderBy: { id: 'asc' }, take: 100,

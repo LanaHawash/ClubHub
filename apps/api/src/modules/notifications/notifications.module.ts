@@ -2,13 +2,16 @@ import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 
 import { AuthModule } from '../auth/auth.module';
+import { ClubsModule } from '../clubs/clubs.module';
 
 import { NotificationsController } from './notifications.controller';
 
 import { NotificationsService } from './notifications.service';
 
 import { ReminderExecutionService } from './reminder-execution.service';
-import { ReminderScheduler } from './reminder.scheduler';
+import { ReminderScheduler, REMINDER_PRODUCERS } from './reminder.scheduler';
+import { MembershipReminderProducer } from '../../shared/notifications/membership-reminder.producer';
+import type { ReminderProducer } from '../../shared/notifications/reminder-producer';
 
 import {
   PaymentReminderProducer,
@@ -21,6 +24,7 @@ import { EventReminderProducer } from '../../shared/notifications/event-reminder
 @Module({
   imports: [
     AuthModule,
+    ClubsModule,
     JwtModule.register({}),
   ],
   controllers: [
@@ -33,6 +37,17 @@ import { EventReminderProducer } from '../../shared/notifications/event-reminder
   PaymentReminderProducer,
   BoardReminderProducer,
   EventReminderProducer,
+  MembershipReminderProducer,
+  {
+    provide: REMINDER_PRODUCERS,
+    inject: [MembershipReminderProducer, PaymentReminderProducer, BoardReminderProducer, EventReminderProducer],
+    useFactory: (
+      membership: MembershipReminderProducer,
+      payment: PaymentReminderProducer,
+      board: BoardReminderProducer,
+      event: EventReminderProducer,
+    ): readonly ReminderProducer[] => [membership, payment, board, event],
+  },
 ],
   exports: [
     NotificationsService,

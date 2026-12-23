@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
@@ -13,6 +14,8 @@ import type {
   ReminderProducer,
 } from '../../shared/notifications/reminder-producer';
 
+export const REMINDER_PRODUCERS = Symbol('REMINDER_PRODUCERS');
+
 @Injectable()
 export class ReminderScheduler
   implements OnApplicationBootstrap, OnModuleDestroy
@@ -23,8 +26,6 @@ export class ReminderScheduler
 
   private readonly intervalMs = 60_000;
 
-  private readonly producers: readonly ReminderProducer[] = [];
-
   private timer: NodeJS.Timeout | null = null;
 
   private activeRun: Promise<void> | null = null;
@@ -34,6 +35,8 @@ export class ReminderScheduler
   constructor(
     private readonly config: ConfigService,
     private readonly execution: ReminderExecutionService,
+    @Inject(REMINDER_PRODUCERS)
+    private readonly producers: readonly ReminderProducer[] = [],
   ) {}
 
   onApplicationBootstrap(): void {

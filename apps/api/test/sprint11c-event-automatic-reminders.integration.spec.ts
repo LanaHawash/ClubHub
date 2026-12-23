@@ -1,4 +1,11 @@
 import { hour, reminderSuite } from './helpers/reminder-integration';
+import {
+  getLocalBoardDate,
+  addBoardCalendarDays,
+} from '../src/shared/membership/board-term';
+import { resolveEventExpenseConclusion } from '../src/shared/events/event-expense-conclusion';
+import { evaluateEventExpenseWindow } from '../src/shared/events/event-expense-window';
+import * as eventLock from '../src/shared/events/event-lock';
 import { EventFinancesService } from '../src/modules/events/event-finances.service';
 import { eventData } from './helpers/notification-fixtures';
 import { EventReminderProducer } from '../src/shared/notifications/event-reminder.producer';
@@ -335,5 +342,231 @@ it.each(['present', 'absent', 'issued', 'disabled admin'])(
         where: { registrationId: f.registration.id },
       }),
     ).toBe(0);
+  },
+);
+
+it('rolls back a failing event candidate and commits the next eligible candidate', async () => {
+  const a = await fixture(),
+    b = await fixture();
+  const first = a.event,
+    second = b.event;
+  const [bad, good] = first.id < second.id ? [a, b] : [b, a];
+  const producer = new EventReminderProducer();
+  // Inject a failure after the real insert, inside the candidate transaction.
+  const internal = producer as unknown as {
+    processEvent: (tx: unknown, id: string, context: unknown) => Promise<void>;
+  };
+  const original = internal.processEvent.bind(producer);
+  const broken = [first.id, second.id].sort()[0];
+  const mock = jest
+    .spyOn(internal, 'processEvent')
+    .mockImplementation(async (tx, id, ctx) => {
+      await original(tx, id, ctx);
+      if (id === broken) throw new Error('controlled rollback');
+    });
+  try {
+    await expect(
+      producer.processBatches(a.db, {
+        now: new Date(),
+        activationWatermark: hour(-240),
+      }),
+    ).rejects.toThrow(/1 .*reminder candidates failed/);
+    expect(await bad.rows()).toEqual([]);
+    expect(await good.rows()).toHaveLength(1);
+  } finally {
+    mock.mockRestore();
+  }
+  await bad.run();
+  expect(await bad.rows()).toHaveLength(1);
+  expect(await good.rows()).toHaveLength(1);
+});
+it.each(['endDate', 'startDate'])(
+  'uses Hebron midnight after %s, rechecks changed dates and deduplicates',
+  async (source) => {
+    const f = await fixture(-200, false, null);
+    await f.assign();
+    const day = (n: number) =>
+      addBoardCalendarDays(getLocalBoardDate(new Date()), n);
+    const dates = (n: number) =>
+      source === 'endDate'
+        ? { startDate: day(-10), endDate: day(n) }
+        : { startsAt: null, startDate: day(n), endDate: null };
+    await f.change(dates(-8));
+    await f.run();
+    expect(await f.rows()).toEqual([]);
+    await f.change(dates(-6));
+    await f.run();
+    expect(await f.rows()).toEqual([]);
+    await f.change(dates(-7));
+    const summary = await f.module
+      .get(EventFinancesService)
+      .getFinances(f.eventId, f.admin.id);
+    expect(summary.expenseWindow.canFileExpenses).toBe(true);
+    await Promise.all([f.run(), f.run()]);
+    await f.run();
+    expect(await f.rows()).toEqual([f.expected(expense)]);
+  },
+);
+it('prioritizes exact end over conflicting calendar end, then calendar end over start', async () => {
+  const f = await fixture(-152, false, -140);
+  await f.assign();
+  await f.change({
+    endDate: addBoardCalendarDays(getLocalBoardDate(new Date()), -7),
+  });
+  await f.run();
+  expect(await f.rows()).toEqual([]);
+  await f.change({
+    endsAt: null,
+    endDate: addBoardCalendarDays(getLocalBoardDate(new Date()), -5),
+  });
+  await f.run();
+  expect(await f.rows()).toEqual([]);
+});
+it.each([
+  [0, 0],
+  [144 * 3600000 - 1, 0],
+  [144 * 3600000, 1],
+  [168 * 3600000 - 1, 1],
+  [168 * 3600000, 0],
+])(
+  'checks locked expense time at %i ms from conclusion',
+  async (elapsed, count) => {
+    const f = await fixture(-180, false, -150);
+    await f.assign();
+    const now = new Date(f.event.endsAt!.getTime() + elapsed);
+    const clock = jest
+      .spyOn(eventLock, 'getEventTransactionTime')
+      .mockResolvedValue(now);
+    try {
+      const state = evaluateEventExpenseWindow(
+        { ...f.event, conclusionAt: f.event.endsAt },
+        now,
+      );
+      expect(state.canFileExpenses).toBe(elapsed < 168 * 3600000);
+      await new EventReminderProducer().processBatches(f.db, {
+        now,
+        activationWatermark: hour(-250),
+      });
+      expect(await f.rows()).toHaveLength(count);
+    } finally {
+      clock.mockRestore();
+    }
+  },
+);
+it.each([
+  ['2024-04-20', '2024-04-20T21:00:00.000Z'],
+  ['2024-10-26', '2024-10-26T22:00:00.000Z'],
+])(
+  'resolves the midnight after Hebron transition day %s',
+  async (date, expected) => {
+    const { db } = await setup();
+    for (const source of ['endDate', 'startDate']) {
+      const conclusion = await resolveEventExpenseConclusion(db, {
+        startsAt: null,
+        endsAt: null,
+        startDate: null,
+        endDate: null,
+        [source]: new Date(date),
+      });
+      expect(conclusion?.toISOString()).toBe(expected);
+      const window = evaluateEventExpenseWindow(
+        {
+          status: 'PUBLISHED',
+          cancelledAt: null,
+          expensesFiledAt: null,
+          conclusionAt: conclusion,
+        },
+        conclusion!,
+      );
+      expect(window.closesAt!.getTime() - conclusion!.getTime()).toBe(
+        168 * 3600000,
+      );
+    }
+  },
+);
+it.each(['captured', 'voluntary', 'completed'])(
+  'checks paid exceptional withdrawal against %s evidence without financial mutations',
+  async (mode) => {
+    const f = await fixture();
+    await f.assign();
+    await f.revise();
+    await f.change({ isFree: false, memberFee: 20, nonMemberFee: 20 });
+    const registrationId = f.registration.id;
+    const registration = await f.db.eventRegistration.update({
+      where: { id: registrationId },
+      data: {
+        paymentStatus: mode === 'completed' ? 'REFUNDED' : 'PAID',
+        amountDue: 20,
+        quotedTier: 'NON_MEMBER',
+        ...(mode === 'completed'
+          ? {
+              status: 'CANCELLED',
+              endReason: 'VOLUNTARY_WITHDRAWAL',
+              cancelledAt: hour(-1),
+            }
+          : {}),
+      },
+    });
+    const payment = await f.db.payment.create({
+      data: {
+        eventRegistrationId: registrationId,
+        eventRegistrationGeneration: 1,
+        method: 'IN_PERSON',
+        provider: 'MANUAL',
+        status: mode === 'completed' ? 'REFUNDED' : 'CONFIRMED',
+        amount: 20,
+        confirmedAt: hour(-250),
+        confirmedByAccountId: f.admin.id,
+      },
+    });
+    if (mode !== 'captured') {
+      const request = await f.db.eventWithdrawalRequest.create({
+        data: {
+          registrationId,
+          generation: 1,
+          requestedById: f.student.id,
+          kind: 'VOLUNTARY',
+          status: mode === 'completed' ? 'COMPLETED' : 'APPROVED',
+          requestedAt: hour(-230),
+          decidedAt: hour(-220),
+          decidedById: f.admin.id,
+          deadlineAt: f.event.registrationDeadlineAt!,
+        },
+      });
+      await f.db.eventRefund.create({
+        data: {
+          paymentId: payment.id,
+          registrationId,
+          generation: 1,
+          withdrawalRequestId: request.id,
+          reason: 'VOLUNTARY',
+          amount: 20,
+          method: 'IN_PERSON',
+          status: mode === 'completed' ? 'COMPLETED' : 'REQUIRED',
+          requestedAt: hour(-220),
+          idempotencyKey: 'event-refund:' + payment.id,
+          ...(mode === 'completed'
+            ? { completedAt: hour(-1), completedById: f.admin.id }
+            : {}),
+        },
+      });
+    }
+    const refunds = () =>
+      f.db.eventRefund.findMany({ where: { registrationId } });
+    const before = await refunds();
+    await f.run();
+    await f.run();
+    expect((await f.rows()).filter((r) => r.kind === withdrawal)).toEqual(
+      mode === 'completed' ? [] : [f.expected(withdrawal, f.student.id)],
+    );
+    expect(await refunds()).toEqual(before);
+    expect(
+      await f.db.payment.findUniqueOrThrow({ where: { id: payment.id } }),
+    ).toEqual(payment);
+    expect(
+      await f.db.eventRegistration.findUniqueOrThrow({
+        where: { id: registrationId },
+      }),
+    ).toEqual(registration);
   },
 );

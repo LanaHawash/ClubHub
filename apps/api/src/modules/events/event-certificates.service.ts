@@ -6,6 +6,9 @@ import {
 
 import { randomUUID } from 'node:crypto';
 
+import { persistIndividualNotifications } from '../../shared/notifications/notification-persistence';
+import { eventNotificationRegistrationTarget } from '../../shared/events/event-notification-targets';
+
 import { isDeepStrictEqual } from 'node:util';
 
 import type {
@@ -1122,6 +1125,28 @@ async issueCertificates(
               accountId,
           },
         });
+
+        if (prepared.certificates.length > 0) {
+          const issuedRegistrations = await tx.eventRegistration.findMany({
+            where: {
+              eventId,
+              id: { in: prepared.certificates.map(certificate => certificate.registrationId) },
+            },
+            select: { id: true, accountId: true },
+          });
+
+          await persistIndividualNotifications(tx, issuedRegistrations.map(registration => ({
+            recipientAccountId: registration.accountId,
+            category: 'CERTIFICATE',
+            kind: 'EVENT_CERTIFICATE_ISSUED',
+            transitionId: `certificate-issued:${registration.id}`,
+            eventId,
+            title: 'Your certificate is available',
+            body: 'Your event certificate has been issued and is available to view.',
+            targetReference: eventNotificationRegistrationTarget(registration.id),
+            occurredAt: prepared.issuedAt,
+          })));
+        }
 
         return {
           eventId,

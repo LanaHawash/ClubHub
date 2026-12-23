@@ -539,11 +539,18 @@ function ConversationContent({
     )
   }
 
-  return (
-    <div className="space-y-4 p-4 sm:p-5">
-     <div
-  ref={historyContainer}
-  onScroll={event => {
+   return (
+  <div className="space-y-4 p-4 sm:p-5">
+
+    {context.side === 'CLUB' && history.data && (
+      <h3 className="mb-4 min-w-0 max-w-full font-display text-2xl [overflow-wrap:anywhere]">
+        {history.data.studentDisplayName || 'Student'}
+      </h3>
+    )}
+
+    <div
+      ref={historyContainer}
+      onScroll={event => {
     const pane = event.currentTarget
     followBottom.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 24
   }}
@@ -587,16 +594,16 @@ function ConversationContent({
                     : 'border border-ink/10 bg-card text-ink'
                 }`}
               >
-                <p className="mb-1 text-xs font-semibold">
-                  {ownSide
-                    ? side === 'STUDENT'
-                      ? 'You'
-                      : 'Club'
-                    : side === 'STUDENT'
-                      ? history.data?.club.name
-                      : history.data?.studentDisplayName ??
-                        'Student'}
-                </p>
+               <p className="mb-1 min-w-0 max-w-full text-xs font-semibold [overflow-wrap:anywhere]">
+  {ownSide
+    ? side === 'STUDENT'
+      ? 'You'
+      : 'Club'
+    : side === 'STUDENT'
+      ? history.data?.club.name
+      : history.data?.studentDisplayName ??
+        'Student'}
+</p>
 
                 <p
                   dir="auto"

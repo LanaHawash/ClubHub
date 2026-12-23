@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Mail, Users, X } from 'lucide-react'
-
+import { Check, Users, X } from 'lucide-react'
 import {
   acceptEventInvitation,
   declineEventInvitation,
@@ -25,12 +24,15 @@ import {
   formatEventDeadline,
 } from '../utils/eventDates'
 
-import { Btn, Chip, Empty, PageHead } from './EventAdminUI'
+import { Btn, Chip, PageHead } from './EventAdminUI'
 import { cx, inputCls } from '../utils/uiStyles'
-
+import ClubAdminMessages from '../components/ClubAdminMessages'
 type Props = {
   accessToken: string
   clubId: string
+  messagingAccessDenied: boolean
+  onMessagingChanged: () => void
+  notifications: ReturnType<typeof useEventNotifications>
 }
 
 const statusStyle = {
@@ -48,10 +50,12 @@ const statusLabel = {
 export default function ClubAdminInbox({
   accessToken,
   clubId,
+  messagingAccessDenied,
+  onMessagingChanged,
+  notifications,
 }: Props) {
 
-  const notifications =
-  useEventNotifications(accessToken)
+
   const [invitations, setInvitations] =
     useState<EventInvitation[]>([])
 
@@ -262,7 +266,7 @@ export default function ClubAdminInbox({
   return (
     <>
       <PageHead
-        eyebrow="Messages"
+        eyebrow="Communication"
         title="Inbox"
         sub={
           pendingCount > 0
@@ -271,13 +275,13 @@ export default function ClubAdminInbox({
         }
       />
 
-      <div className="mb-6">
+      <section className="mb-8">
   <EventRevisionInbox
     key={JSON.stringify([accessToken, clubId])}
     accessToken={accessToken}
     clubId={clubId}
   />
-</div>
+</section>
 
      <section className="mb-8">
   <DashboardNotifications
@@ -710,24 +714,28 @@ export default function ClubAdminInbox({
         </section>
       )}
 
-      {/* Original Figma student messages section.
-          Student messaging API will be connected separately. */}
+    <section>
+  <h2 className="mb-3 font-display text-2xl">
+    From students
+  </h2>
 
-      <section>
-        <h2 className="mb-3 font-display text-2xl">
-          From students
-        </h2>
-
-        <Empty
-          title="Student messages"
-          body="Student messages will appear here when club messaging is connected."
-          action={
-            <span className="inline-grid size-12 place-items-center rounded-full bg-rose-soft">
-              <Mail size={22} />
-            </span>
-          }
-        />
-      </section>
+ {messagingAccessDenied ? (
+  <div
+    role="alert"
+    className="rounded-2xl border border-rose/30 bg-card p-5"
+  >
+    <p className="text-sm font-semibold text-[#6e1630]">
+      You no longer have access to this club's student messages.
+    </p>
+  </div>
+) : (
+  <ClubAdminMessages
+    accessToken={accessToken}
+    clubId={clubId}
+    onChanged={onMessagingChanged}
+  />
+)}
+</section>
     </>
   )
 }

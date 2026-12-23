@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import {
   ArrowLeft,
+  Bell,
   Building2,
   CalendarDays,
   CreditCard,
@@ -23,8 +24,10 @@ import type {
 } from '../api/events.types'
 
 import { useRequestState } from '../hooks/useRequestState'
-
-
+import { EventApiError } from '../api/events'
+import { clearMessagingScope } from '../api/messagingPending'
+import { useMessagingUnreadCount } from '../hooks/useMessagingResources'
+import { useEventNotifications } from '../hooks/useEventNotifications'
 type Club = {
   id: string
   name: string
@@ -211,6 +214,46 @@ useEffect(() => {
 
 const club = overview?.club
 
+const messaging = useMessagingUnreadCount(
+  accessToken,
+  { side: 'CLUB', clubId },
+  Boolean(club) && !error,
+)
+const notifications = useEventNotifications(accessToken)
+
+const [messagingDenied, setMessagingDenied] =
+  useState(false)
+
+const messagingAuthorizationFailure =
+  messaging.cause instanceof EventApiError &&
+  (messaging.cause.status === 401 ||
+    messaging.cause.status === 403)
+
+const messagingAuthorizationConfirmed =
+  !messaging.loading &&
+  !messaging.error &&
+  messaging.unreadCount !== null
+
+const messagingAccessDenied =
+  messagingDenied || messagingAuthorizationFailure
+
+useLayoutEffect(() => {
+  if (messagingAuthorizationFailure) {
+    clearMessagingScope(accessToken, 'CLUB', clubId)
+    setMessagingDenied(true)
+    return
+  }
+
+  if (messagingAuthorizationConfirmed) {
+    setMessagingDenied(false)
+  }
+}, [
+  accessToken,
+  clubId,
+  messagingAuthorizationFailure,
+  messagingAuthorizationConfirmed,
+])
+
   const initials = club
     ? getClubInitials(club.name).slice(0, 3)
     : 'CH'
@@ -285,6 +328,9 @@ if (section === 'messages') {
       key={`${clubId}:${accessToken}`}
       accessToken={accessToken}
       clubId={clubId}
+      messagingAccessDenied={messagingAccessDenied}
+      onMessagingChanged={messaging.refresh}
+      notifications={notifications}
     />
   )
 }
@@ -420,7 +466,37 @@ onOpenEvent={eventId => {
   setSelectedEventId(null)
   setSection(key)
 }} aria-current={active ? 'page' : undefined} className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-semibold transition ${active ? 'bg-ink text-paper' : 'hover:bg-ink/10'}`}>
-                  <Icon size={17} aria-hidden="true" /> {label}
+<Icon size={17} aria-hidden="true" />
+{label}
+
+{key === 'messages' &&
+  !messagingAccessDenied &&
+  messaging.unreadCount !== null &&
+  messaging.unreadCount > 0 && (
+    <span
+      aria-label={`${messaging.unreadCount} unread student messages`}
+      className="ml-auto rounded-full bg-rose-soft px-2 py-0.5 text-xs font-bold text-[#6e1630]"
+    >
+      {messaging.unreadCount > 99
+        ? '99+'
+        : messaging.unreadCount}
+    </span>
+  )}
+
+{key === 'messages' &&
+  notifications.unreadCount !== null &&
+  notifications.unreadCount > 0 && (
+    <span
+      aria-label={`${notifications.unreadCount} unread notifications`}
+      className="inline-flex items-center gap-1 rounded-full bg-mint px-2 py-0.5 text-xs font-bold text-[#16342a]"
+    >
+      <Bell size={12} aria-hidden="true" />
+
+      {notifications.unreadCount > 99
+        ? '99+'
+        : notifications.unreadCount}
+    </span>
+  )}
                 </button>
               )
             })}

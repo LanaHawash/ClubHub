@@ -102,7 +102,7 @@ async function fixture(t: TestContext, width = 1280) {
   const state = {
     latest: history(),
     older: new Map<string, ReturnType<typeof history>>(),
-    rows: [row],
+    rows: [row] as (typeof row & { studentDisplayName?: string | null })[],
     total: 1,
     listStatus: 200,
     createStatus: 201,

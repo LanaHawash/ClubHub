@@ -2,6 +2,7 @@ import { StrictMode } from 'react'
 import { setMessagingSession } from '../src/api/messagingPending'
 import { createRoot } from 'react-dom/client'
 import Dashboard from '../src/pages/Dashboard'
+import ClubAdminDashboard from '../src/staff/ClubAdminDashboard'
 import ClubPage from '../src/pages/ClubPage'
 import MessagingConversation from '../src/components/MessagingConversation'
 import '../src/index.css'
@@ -20,7 +21,16 @@ Object.assign(window, {
     // As in App, a navigation alone does not terminate the session.
     setMessagingSession(id ? accessToken : null, id || null)
     const content =
-      view === 'dashboard' ? (
+      view === 'admin' ? (
+        <ClubAdminDashboard
+          accessToken={accessToken}
+          clubId={clubId}
+          onBack={() =>
+            (window as any).show('dashboard', id, clubId, 0, accessToken)
+          }
+          onSignOut={() => (window as any).show('closed', '', clubId, 0)}
+        />
+      ) : view === 'dashboard' ? (
         <Dashboard
           key={id}
           account={{

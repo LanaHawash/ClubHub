@@ -234,8 +234,11 @@ describe('Test database isolation safety', () => {
     );
   });
 
-  it('includes all 43 reviewed application tables', () => {
-    expect(TEST_APPLICATION_TABLES).toHaveLength(43);
+  it('includes all 46 reviewed application tables', () => {
+    expect(TEST_APPLICATION_TABLES).toHaveLength(46);
+    expect(TEST_APPLICATION_TABLES).toContain('ClubConversation');
+    expect(TEST_APPLICATION_TABLES).toContain('ClubConversationReadState');
+    expect(TEST_APPLICATION_TABLES).toContain('ClubMessage');
     expect(TEST_APPLICATION_TABLES).toContain('Attendance');
     expect(TEST_APPLICATION_TABLES).toContain('Certificate');
     expect(TEST_APPLICATION_TABLES).toContain('ReminderActivation');

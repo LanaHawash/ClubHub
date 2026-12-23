@@ -1620,14 +1620,15 @@ model ClubMessage {
 }
 
 model ClubConversationReadState {
-  conversationId String   @db.Uuid
-  accountId      String   @db.Uuid
-  lastReadSequence BigInt @default(0)
-  updatedAt      DateTime @updatedAt @db.Timestamptz(6)
+  conversationId   String          @db.Uuid
+  accountId        String          @db.Uuid
+  side             ClubMessageSide
+  lastReadSequence BigInt          @default(0)
+  updatedAt        DateTime        @updatedAt @db.Timestamptz(6)
 
   conversation ClubConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
-  account Account @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  account      Account          @relation(fields: [accountId], references: [id], onDelete: Restrict)
 
-  @@id([conversationId, accountId])
+  @@id([conversationId, accountId, side])
   @@index([accountId])
 }

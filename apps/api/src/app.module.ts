@@ -17,7 +17,7 @@ import { SupervisorsModule } from './modules/supervisors/supervisors.module';
 import { LabelsModule } from './modules/labels/labels.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
-
+import { MessagesModule } from './modules/messages/messages.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -40,6 +40,7 @@ StudentsModule,
 PaymentsModule,
     EventsModule,
     NotificationsModule,
+    MessagesModule,
   ],
 
   controllers: [AppController],

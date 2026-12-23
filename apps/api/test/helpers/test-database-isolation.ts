@@ -15,6 +15,10 @@ import {
  */
 export const TEST_APPLICATION_TABLES = [
   'Account',
+  'Announcement',
+  'AnnouncementFacultyTarget',
+  'AnnouncementMajorTarget',
+  'AnnouncementRoleTarget',
   'Attendance',
   'BoardAppointment',
   'BoardNomination',

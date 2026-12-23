@@ -23,7 +23,7 @@ export const message = (
   body = 'hello',
   clientMessageId: string = randomUUID(),
 ) => ({ ...student, body, clientMessageId });
-export function messagingSuite() {
+export function messagingSuite(configure?: (app: INestApplication) => void) {
   jest.setTimeout(60000);
   let app: INestApplication;
   beforeAll(async () => {
@@ -42,6 +42,7 @@ export function messagingSuite() {
       }),
     );
     await assertConnectedTestDatabase(app.get(PrismaService));
+    configure?.(app);
     await app.init();
   });
   afterAll(async () => {

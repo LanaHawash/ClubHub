@@ -18,6 +18,7 @@ import { LabelsModule } from './modules/labels/labels.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { MessagesModule } from './modules/messages/messages.module';
+import { AnnouncementsModule } from './modules/announcements/announcements.module';
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
@@ -41,6 +42,7 @@ PaymentsModule,
     EventsModule,
     NotificationsModule,
     MessagesModule,
+    AnnouncementsModule,
   ],
 
   controllers: [AppController],

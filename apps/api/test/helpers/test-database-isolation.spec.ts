@@ -234,8 +234,14 @@ describe('Test database isolation safety', () => {
     );
   });
 
-  it('includes all 46 reviewed application tables', () => {
-    expect(TEST_APPLICATION_TABLES).toHaveLength(46);
+  it('includes all 50 reviewed application tables', () => {
+    expect(TEST_APPLICATION_TABLES).toHaveLength(50);
+    for (const table of [
+      'Announcement',
+      'AnnouncementFacultyTarget',
+      'AnnouncementMajorTarget',
+      'AnnouncementRoleTarget',
+    ]) expect(TEST_APPLICATION_TABLES).toContain(table);
     expect(TEST_APPLICATION_TABLES).toContain('ClubConversation');
     expect(TEST_APPLICATION_TABLES).toContain('ClubConversationReadState');
     expect(TEST_APPLICATION_TABLES).toContain('ClubMessage');

@@ -128,6 +128,27 @@ enum MembershipFeeVersionPurpose {
   BOARD_ONBOARDING
 }
 
+enum AnnouncementStatus {
+  DRAFT
+  PUBLISHED
+  WITHDRAWN
+}
+
+enum AnnouncementPriority {
+  NORMAL
+  IMPORTANT
+}
+
+enum AnnouncementCategory {
+  ACADEMIC_CALENDAR
+  POLICY
+  REGISTRATION
+  OPPORTUNITIES
+  OPERATIONS
+  STAFF_INSTRUCTIONS
+  GENERAL
+}
+
 model Faculty {
   id             String                 @id @default(uuid()) @db.Uuid
   name           String                 @unique @db.VarChar(150)
@@ -137,6 +158,7 @@ model Faculty {
   eligibleEvents EventEligibleFaculty[]
   createdAt      DateTime               @default(now()) @db.Timestamptz(6)
   updatedAt      DateTime               @updatedAt @db.Timestamptz(6)
+  announcementTargets AnnouncementFacultyTarget[]
 }
 
 model Major {
@@ -149,7 +171,7 @@ model Major {
   eligibleEvents     EventEligibleMajor[]
   createdAt          DateTime             @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime             @updatedAt @db.Timestamptz(6)
-
+announcementTargets AnnouncementMajorTarget[]
   @@unique([facultyId, name])
 }
 
@@ -228,6 +250,10 @@ model Account {
   boardNominations            BoardNomination[]     @relation("BoardNominatedBy")
   createdAt                   DateTime              @default(now()) @db.Timestamptz(6)
   updatedAt                   DateTime              @updatedAt @db.Timestamptz(6)
+
+  createdAnnouncements   Announcement[] @relation("AnnouncementCreatedBy")
+publishedAnnouncements Announcement[] @relation("AnnouncementPublishedBy")
+withdrawnAnnouncements Announcement[] @relation("AnnouncementWithdrawnBy")
 }
 
 model EmailVerification {
@@ -1631,4 +1657,77 @@ model ClubConversationReadState {
 
   @@id([conversationId, accountId, side])
   @@index([accountId])
+}
+
+
+model Announcement {
+  id          String               @id @default(uuid()) @db.Uuid
+  title       String               @db.VarChar(200)
+  content     String               @db.Text
+  category    AnnouncementCategory
+  priority    AnnouncementPriority @default(NORMAL)
+  status      AnnouncementStatus   @default(DRAFT)
+  linkUrl     String?              @db.Text
+
+  targetAll Boolean @default(false)
+
+  createdByAccountId String  @db.Uuid
+  createdBy Account @relation("AnnouncementCreatedBy", fields: [createdByAccountId], references: [id], onDelete: Restrict)
+
+  publishedByAccountId String? @db.Uuid
+  publishedBy Account? @relation("AnnouncementPublishedBy", fields: [publishedByAccountId], references: [id], onDelete: Restrict)
+
+  withdrawnByAccountId String? @db.Uuid
+  withdrawnBy Account? @relation("AnnouncementWithdrawnBy", fields: [withdrawnByAccountId], references: [id], onDelete: Restrict)
+
+  publishedAt  DateTime? @db.Timestamptz(6)
+  displayUntil DateTime? @db.Timestamptz(6)
+  withdrawnAt  DateTime? @db.Timestamptz(6)
+
+  previousAnnouncementId String? @unique @db.Uuid
+  previousAnnouncement Announcement? @relation("AnnouncementRepublication", fields: [previousAnnouncementId], references: [id], onDelete: Restrict)
+  nextAnnouncement Announcement? @relation("AnnouncementRepublication")
+
+  roleTargets    AnnouncementRoleTarget[]
+  facultyTargets AnnouncementFacultyTarget[]
+  majorTargets   AnnouncementMajorTarget[]
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  @@index([status, publishedAt, id])
+  @@index([status, displayUntil])
+  @@index([createdByAccountId])
+}
+
+model AnnouncementRoleTarget {
+  announcementId String      @db.Uuid
+  role           AccountRole
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+
+  @@id([announcementId, role])
+  @@index([role, announcementId])
+}
+
+model AnnouncementFacultyTarget {
+  announcementId String @db.Uuid
+  facultyId      String @db.Uuid
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  faculty Faculty @relation(fields: [facultyId], references: [id], onDelete: Restrict)
+
+  @@id([announcementId, facultyId])
+  @@index([facultyId, announcementId])
+}
+
+model AnnouncementMajorTarget {
+  announcementId String @db.Uuid
+  majorId        String @db.Uuid
+
+  announcement Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  major Major @relation(fields: [majorId], references: [id], onDelete: Restrict)
+
+  @@id([announcementId, majorId])
+  @@index([majorId, announcementId])
 }

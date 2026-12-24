@@ -1,9 +1,7 @@
 import {
-  BadRequestException,
   ConflictException,
   Injectable,
   InternalServerErrorException,
-  ForbiddenException
 } from '@nestjs/common';
 
 import {
@@ -41,14 +39,6 @@ import type {
   StudentCvDraftResponse,
   StudentCvSources,
 } from './student-cv.types';
-
-import {
-  lockStudentCvSources,
-} from './student-cv-source-lock';
-
-import {
-  withEventTransactionRetry,
-} from '../../shared/events/event-transaction-retry';
 
 const FORBIDDEN_STORED_JSON_KEYS =
   new Set<string>([
@@ -183,51 +173,6 @@ private async validateStoredContent(
     };
   }
 
-  private validateVerifiedSelections(
-    content: StudentCvContent,
-    sources: StudentCvSources,
-  ): void {
-    const sections = [
-      'memberships',
-      'boardAppointments',
-      'eventAttendances',
-      'certificates',
-    ] as const;
-
-    const unavailableSelections: {
-      section: typeof sections[number];
-      sourceId: string;
-    }[] = [];
-
-    for (const section of sections) {
-      const availableIds = new Set(
-        sources[section].map(
-          source => source.sourceId,
-        ),
-      );
-
-      for (
-        const selection of
-        content.verifiedSelections[section]
-      ) {
-        if (!availableIds.has(selection.sourceId)) {
-          unavailableSelections.push({
-            section,
-            sourceId: selection.sourceId,
-          });
-        }
-      }
-    }
-
-    if (unavailableSelections.length > 0) {
-      throw new BadRequestException({
-        code: 'STUDENT_CV_SOURCE_UNAVAILABLE',
-        message:
-          'One or more selected verified experiences are unavailable.',
-        unavailableSelections,
-      });
-    }
-  }
 
   async getSources(
     accountId: string,
@@ -329,16 +274,15 @@ private isDraftStudentUniqueConflict(
   );
 }
 
-async saveDraft(
-  accountId: string,
-  dto: SaveStudentCvDto,
-): Promise<StudentCvDraftResponse> {
-  const content = JSON.parse(
-    JSON.stringify(dto.content),
-  ) as Prisma.InputJsonObject;
+  async saveDraft(
+    accountId: string,
+    dto: SaveStudentCvDto,
+  ): Promise<StudentCvDraftResponse> {
+    const content = JSON.parse(
+      JSON.stringify(dto.content),
+    ) as Prisma.InputJsonObject;
 
-  return withEventTransactionRetry(() =>
-    this.prisma.$transaction(
+    return this.prisma.$transaction(
       async tx => {
         const studentId =
           await this.sources.getStudentId(
@@ -374,55 +318,6 @@ async saveDraft(
               'The CV draft version limit has been reached.',
           });
         }
-
-        // Initial validation.
-
-        const initialSources =
-          await this.sources.getSources(
-            accountId,
-            tx,
-          );
-
-        this.validateVerifiedSelections(
-          dto.content,
-          initialSources,
-        );
-
-        // Protect selected authoritative evidence.
-
-        await lockStudentCvSources(
-          tx,
-          accountId,
-          studentId,
-          dto.content,
-        );
-
-        // Recheck authorization after acquiring locks.
-
-        const lockedStudentId =
-          await this.sources.getStudentId(
-            accountId,
-            tx,
-          );
-
-        if (lockedStudentId !== studentId) {
-          throw new ForbiddenException(
-            'An active student account is required.',
-          );
-        }
-
-        // Revalidate using the latest committed evidence.
-
-        const lockedSources =
-          await this.sources.getSources(
-            accountId,
-            tx,
-          );
-
-        this.validateVerifiedSelections(
-          dto.content,
-          lockedSources,
-        );
 
         if (dto.version === 0) {
           let created: StoredDraft;
@@ -493,7 +388,6 @@ async saveDraft(
         isolationLevel:
           Prisma.TransactionIsolationLevel.ReadCommitted,
       },
-    ),
-  );
-}
+    );
+  }
 }

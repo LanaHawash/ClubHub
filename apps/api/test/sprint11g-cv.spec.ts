@@ -6,8 +6,6 @@ import { SaveStudentCvDto } from '../src/modules/student-cv/dto/save-student-cv.
 import { createEmptyStudentCvContent as empty } from '../src/modules/student-cv/student-cv.types';
 import { StudentCvService } from '../src/modules/student-cv/student-cv.service';
 import { Prisma } from '../src/generated/prisma/client';
-import * as sourceLocks from
-  '../src/modules/student-cv/student-cv-source-lock';
 function valid(content: unknown) {
   return (
     validateSync(plainToInstance(SaveStudentCvDto, { version: 0, content }), {
@@ -276,43 +274,33 @@ it(
       },
     };
 
-    const lock = jest
-      .spyOn(sourceLocks, 'lockStudentCvSources')
-      .mockResolvedValue(undefined);
+    const getSources = jest.fn();
 
-    try {
-      const cv = new StudentCvService(
+    const cv = new StudentCvService(
+      {
+        $transaction: async (
+          operation: (
+            transaction: typeof tx,
+          ) => Promise<unknown>,
+        ) => operation(tx),
+      } as never,
+
+      {
+        getStudentId: async () => studentId,
+        getSources,
+      } as never,
+    );
+
+    await expect(
+      cv.saveDraft(
+        randomUUID(),
         {
-          $transaction: async (
-            operation: (
-              transaction: typeof tx,
-            ) => Promise<unknown>,
-          ) => operation(tx),
-        } as never,
+          version: 0,
+          content: empty(),
+        },
+      ),
+    ).rejects.toBe(error);
 
-        {
-          getStudentId: async () => studentId,
-
-          getSources: async () => ({
-            ...empty().verifiedSelections,
-            warnings: [],
-          }),
-        } as never,
-      );
-
-      await expect(
-        cv.saveDraft(
-          randomUUID(),
-          {
-            version: 0,
-            content: empty(),
-          },
-        ),
-      ).rejects.toBe(error);
-
-      expect(lock).toHaveBeenCalledTimes(1);
-    } finally {
-      lock.mockRestore();
-    }
+    expect(getSources).not.toHaveBeenCalled();
   },
 );

@@ -15,47 +15,41 @@ function valid(content: unknown) {
     }).length === 0
   );
 }
-const person = (fields: object) => ({ ...empty(), personalDetails: fields });
-const manual = (fields: object) => ({
+const person = (fields: object) => ({
   ...empty(),
-  manualSections: { ...empty().manualSections, ...fields },
+  personalDetails: fields,
 });
-const job = () => ({ id: randomUUID(), title: 'QA', ongoing: false });
-const school = () => ({
+
+const reusable = (fields: object) => ({
+  ...empty(),
+  ...fields,
+});
+
+const project = () => ({
   id: randomUUID(),
-  institution: 'Uni',
-  qualification: 'BA',
+  title: 'University Software Project',
   ongoing: false,
 });
-const cert = () => ({ id: randomUUID(), title: 'Award' });
-const selection = () => ({ sourceId: randomUUID() });
-const selected = (key: string, value: unknown) => ({
-  ...empty(),
-  verifiedSelections: { ...empty().verifiedSelections, [key]: value },
-});
+
 describe('CV wire boundaries', () => {
-  for (const [section, make, limits] of [
+   for (const [section, make, limits] of [
     [
       'projects',
-      job,
-      { title: 150, organization: 200, location: 150, description: 2000 },
-    ],
-    [
-      'education',
-      school,
+      project,
       {
-        institution: 200,
-        qualification: 150,
-        fieldOfStudy: 150,
+        title: 150,
         description: 2000,
+        projectUrl: 2048,
       },
     ],
     [
-      'certifications',
-      cert,
-      { title: 150, issuer: 200, description: 2000, credentialUrl: 2048 },
+      'languages',
+      () => ({ name: 'en' }),
+      {
+        name: 100,
+        proficiency: 100,
+      },
     ],
-    ['languages', () => ({ name: 'en' }), { name: 100, proficiency: 100 }],
     [
       'personalDetails',
       () => ({}),
@@ -67,7 +61,6 @@ describe('CV wire boundaries', () => {
         githubUrl: 2048,
       },
     ],
-    ['memberships', selection, { description: 2000 }],
     ['skills', () => ({}), { skill: 100 }],
   ] as const) {
     for (const [field, n] of Object.entries(limits)) {
@@ -75,21 +68,29 @@ describe('CV wire boundaries', () => {
         const prefix =
           field === 'linkedInUrl'
             ? 'https://linkedin.com/in/'
-           : field === 'githubUrl'
-  ? 'https://github.com/student?ref='
+            : field === 'githubUrl'
+              ? 'https://github.com/student?ref='
               : field.endsWith('Url')
                 ? 'https://example.org/'
                 : '';
+
         for (const size of [n, n + 1]) {
-          const value = prefix.padEnd(size, 'x'),
-            row = { ...make(), [field]: value };
+          const value = prefix.padEnd(size, 'x');
+
+          const row = {
+            ...make(),
+            [field]: value,
+          };
+
           expect(
             valid(
               section === 'personalDetails'
                 ? person(row)
-                : section === 'memberships'
-                  ? selected(section, [row])
-                  : manual({ [section]: [section === 'skills' ? value : row] }),
+                : reusable({
+                    [section]: [
+                      section === 'skills' ? value : row,
+                    ],
+                  }),
             ),
           ).toBe(size === n);
         }
@@ -107,42 +108,99 @@ describe('CV wire boundaries', () => {
     expect(valid(person({ contactEmail: email }))).toBe(true);
     expect(valid(person({ contactEmail: email + 's' }))).toBe(false);
   });
-  for (const key of Object.keys(empty().manualSections)) {
+   for (const key of [
+    'projects',
+    'skills',
+    'languages',
+  ] as const) {
     it(key + ' capacity and malformed elements', () => {
       const n = key === 'languages' ? 20 : 50;
-      const rows = Array.from({ length: n + 1 }, (_, i) =>
-        key === 'languages'
-          ? { name: String(i) }
-          : key === 'skills'
-            ? String(i)
-            : key === 'education'
-              ? school()
-              : key === 'certifications'
-                ? cert()
-                : job(),
+
+      const rows = Array.from(
+        { length: n + 1 },
+        (_, i) =>
+          key === 'languages'
+            ? { name: String(i) }
+            : key === 'skills'
+              ? String(i)
+              : project(),
       );
-      expect(valid(manual({ [key]: rows.slice(1) }))).toBe(true);
-      for (const value of [rows, [null], [[]], {}, null])
-        expect(valid(manual({ [key]: value }))).toBe(false);
-    });
-  }
-  for (const key of Object.keys(empty().verifiedSelections)) {
-    it(key + ' capacity, ownership fields and normalized duplicates', () => {
-      const rows = Array.from({ length: 101 }, selection);
-      expect(valid(selected(key, rows.slice(1)))).toBe(true);
+
+      expect(
+        valid(reusable({ [key]: rows.slice(1) })),
+      ).toBe(true);
+
       for (const value of [
         rows,
         [null],
         [[]],
         {},
-        [rows[0], { sourceId: rows[0].sourceId.toUpperCase() }],
-        ...['title', 'startDate', 'studentId'].map((k) => [
-          { ...selection(), [k]: 'forged' },
-        ]),
-      ])
-        expect(valid(selected(key, value))).toBe(false);
+        null,
+      ]) {
+        expect(
+          valid(reusable({ [key]: value })),
+        ).toBe(false);
+      }
     });
   }
+
+  it.each([
+    'verifiedSelections',
+    'manualSections',
+    'memberships',
+    'boardAppointments',
+    'eventAttendances',
+    'certificates',
+    'generatedCv',
+    'excludedSources',
+    'template',
+  ])('rejects persistent non-reusable field %s', (key) => {
+    expect(
+      valid(reusable({ [key]: [] })),
+    ).toBe(false);
+  });
+
+  it('rejects normalized duplicate project IDs', () => {
+    const row = project();
+
+    expect(
+      valid(
+        reusable({
+          projects: [
+            row,
+            {
+              ...row,
+              id: row.id.toUpperCase(),
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
+  });
+
+  it.each([
+    'studentId',
+    'accountId',
+    'sourceId',
+    'origin',
+    'verified',
+    'organization',
+    'location',
+  ])('rejects unauthorized project field %s', (key) => {
+    expect(
+      valid(
+        reusable({
+          projects: [
+            {
+              ...project(),
+              [key]: 'forged',
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it.each([
     'https:///',
     'https://[bad',
@@ -215,28 +273,33 @@ describe('CV wire boundaries', () => {
   }
 
   expect(
-    valid(manual({ skills: ['é', 'e\u0301'] })),
+    valid(reusable({ skills: ['é', 'e\u0301'] })),
   ).toBe(true);
 
   expect(
-    valid(manual({
+    valid(reusable({
       languages: [{ name: 'É' }, { name: 'é' }],
     })),
   ).toBe(false);
 });
-  it('rejects invalid certification and education dates', () => {
+    it('rejects invalid graduation and academic project dates', () => {
     expect(
       valid(
-        manual({ certifications: [{ ...cert(), issuedDate: '2025-02-29' }] }),
+        reusable({
+          education: {
+            graduationDate: '2025-02-29',
+          },
+        }),
       ),
     ).toBe(false);
-    for (const ongoing of [true, false])
+
+    for (const ongoing of [true, false]) {
       expect(
         valid(
-          manual({
-            education: [
+          reusable({
+            projects: [
               {
-                ...school(),
+                ...project(),
                 ongoing,
                 startDate: '2025-01-01',
                 endDate: '2024-12-31',
@@ -245,6 +308,7 @@ describe('CV wire boundaries', () => {
           }),
         ),
       ).toBe(false);
+    }
   });
 });
 it(

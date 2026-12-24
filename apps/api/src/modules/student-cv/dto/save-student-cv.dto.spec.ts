@@ -25,8 +25,7 @@ function createRequest() {
 function createExperience() {
   return {
     id: UUID,
-    title: 'Software Developer',
-    organization: 'University Club',
+    title: 'University Software Project',
     startDate: '2025-01-01',
     endDate: '2026-01-01',
     ongoing: false,
@@ -84,22 +83,25 @@ describe('Student CV DTO validation', () => {
       ).resolves.toBeDefined();
     });
 
-    it('accepts valid verified selections', async () => {
-      const request = createRequest();
+   it('accepts valid reusable education details', async () => {
+  const request = createRequest();
 
-      request.content.verifiedSelections.memberships = [
-        { sourceId: UUID },
-      ];
+  request.content.education = {
+    gpa: 85,
+    gpaScale: 100,
+    graduationDate: '2027-06-30',
+    graduationStatus: 'EXPECTED',
+  };
 
-      await expect(
-        validateSave(request),
-      ).resolves.toBeDefined();
-    });
+  await expect(
+    validateSave(request),
+  ).resolves.toBeDefined();
+});
 
     it('accepts valid manual experience', async () => {
       const request = createRequest();
 
-      request.content.manualSections.workExperience = [
+      request.content.projects = [
         createExperience(),
       ];
 
@@ -114,7 +116,7 @@ describe('Student CV DTO validation', () => {
       request.content.personalDetails.summary =
         'طالبة هندسة الحاسوب\nComputer engineering student';
 
-      request.content.manualSections.skills = [
+      request.content.skills = [
         'Java',
         'البرمجة',
       ];
@@ -128,9 +130,9 @@ describe('Student CV DTO validation', () => {
       const first = createEmptyStudentCvContent();
       const second = createEmptyStudentCvContent();
 
-      first.manualSections.skills.push('Java');
+      first.skills.push('Java');
 
-      expect(second.manualSections.skills).toEqual([]);
+      expect(second.skills).toEqual([]);
     });
   });
 
@@ -182,13 +184,14 @@ describe('Student CV DTO validation', () => {
 
   describe('Schema version', () => {
     it.each([
-      0,
-      2,
-      -1,
-      1.5,
-      '1',
-      null,
-    ])('rejects schema version %p', async (schemaVersion) => {
+  0,
+  1,
+  3,
+  -1,
+  1.5,
+  '2',
+  null,
+])('rejects schema version %p', async (schemaVersion) => {
       const request = createRequest();
 
       await expect(
@@ -221,11 +224,13 @@ describe('Student CV DTO validation', () => {
     });
 
     it.each([
-      'personalDetails',
-      'verifiedSelections',
-      'manualSections',
-      'schemaVersion',
-    ])('rejects missing content field %s', async (field) => {
+  'personalDetails',
+  'education',
+  'projects',
+  'skills',
+  'languages',
+  'schemaVersion',
+])('rejects missing content field %s', async (field) => {
       const request = createRequest();
 
       const content: Record<string, unknown> = {
@@ -243,27 +248,24 @@ describe('Student CV DTO validation', () => {
     });
 
     it.each([
-      null,
-      123,
-      true,
-      'invalid',
-      [],
-    ])('rejects malformed nested entry %p', async (entry) => {
-      const request = createRequest();
+  null,
+  123,
+  true,
+  'invalid',
+  [],
+])('rejects malformed project entry %p', async (entry) => {
+  const request = createRequest();
 
-      await expect(
-        validateSave({
-          ...request,
-          content: {
-            ...request.content,
-            verifiedSelections: {
-              ...request.content.verifiedSelections,
-              memberships: [entry],
-            },
-          },
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
+  await expect(
+    validateSave({
+      ...request,
+      content: {
+        ...request.content,
+        projects: [entry],
+      },
+    }),
+  ).rejects.toBeInstanceOf(BadRequestException);
+});
   });
 
   describe('Unauthorized properties', () => {
@@ -281,35 +283,29 @@ describe('Student CV DTO validation', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it.each([
-      'clubName',
-      'position',
-      'verified',
-      'origin',
-      'membershipNumber',
-      'certificateNumber',
-      'finalized',
-    ])('rejects fabricated verified property %s', async (field) => {
-      const request = createRequest();
+   it.each([
+  'verifiedSelections',
+  'manualSections',
+  'memberships',
+  'boardAppointments',
+  'eventAttendances',
+  'certificates',
+  'generatedCv',
+  'excludedSources',
+  'template',
+])('rejects non-reusable content property %s', async (field) => {
+  const request = createRequest();
 
-      await expect(
-        validateSave({
-          ...request,
-          content: {
-            ...request.content,
-            verifiedSelections: {
-              ...request.content.verifiedSelections,
-              memberships: [
-                {
-                  sourceId: UUID,
-                  [field]: 'fabricated',
-                },
-              ],
-            },
-          },
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
+  await expect(
+    validateSave({
+      ...request,
+      content: {
+        ...request.content,
+        [field]: [],
+      },
+    }),
+  ).rejects.toBeInstanceOf(BadRequestException);
+});
 
     it('rejects an editable official full name', async () => {
       const request = createRequest();
@@ -328,70 +324,71 @@ describe('Student CV DTO validation', () => {
     });
   });
 
-  describe('UUID validation', () => {
-    it.each([
-      '',
-      'invalid-uuid',
-      '123',
-      null,
-      123,
-      {},
-      [],
-    ])('rejects invalid source ID %p', async (sourceId) => {
-      const request = createRequest();
+ describe('UUID validation', () => {
+  it.each([
+    '',
+    'invalid-uuid',
+    '123',
+    null,
+    123,
+    {},
+    [],
+  ])('rejects invalid project ID %p', async (id) => {
+    const request = createRequest();
 
-      await expect(
-        validateSave({
-          ...request,
-          content: {
-            ...request.content,
-            verifiedSelections: {
-              ...request.content.verifiedSelections,
-              memberships: [{ sourceId }],
+    await expect(
+      validateSave({
+        ...request,
+        content: {
+          ...request.content,
+          projects: [
+            {
+              ...createExperience(),
+              id,
             },
-          },
-        }),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('normalizes uppercase UUIDs', async () => {
-      const request = createRequest();
-
-      request.content.verifiedSelections.memberships = [
-        { sourceId: ` ${UUID.toUpperCase()} ` },
-      ];
-
-      const result = await validateSave(request);
-
-      expect(
-        result.content.verifiedSelections.memberships[0].sourceId,
-      ).toBe(UUID);
-    });
+          ],
+        },
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('normalizes uppercase project UUIDs', async () => {
+    const request = createRequest();
+
+    request.content.projects = [
+      {
+        ...createExperience(),
+        id: ` ${UUID.toUpperCase()} `,
+      },
+    ];
+
+    const result = await validateSave(request);
+
+    expect(result.content.projects[0].id).toBe(UUID);
+  });
+});
+
   describe('Duplicate prevention', () => {
-    it.each([
-      'memberships',
-      'boardAppointments',
-      'eventAttendances',
-      'certificates',
-    ] as const)('rejects duplicate %s', async (section) => {
-      const request = createRequest();
+    it('rejects normalized duplicate project IDs', async () => {
+  const request = createRequest();
 
-      request.content.verifiedSelections[section] = [
-        { sourceId: UUID },
-        { sourceId: UUID.toUpperCase() },
-      ];
+  request.content.projects = [
+    createExperience(),
+    {
+      ...createExperience(),
+      id: UUID.toUpperCase(),
+    },
+  ];
 
-      await expect(
-        validateSave(request),
-      ).rejects.toBeInstanceOf(BadRequestException);
-    });
+  await expect(
+    validateSave(request),
+  ).rejects.toBeInstanceOf(BadRequestException);
+});
 
     it('rejects duplicate manual entries', async () => {
       const request = createRequest();
 
-      request.content.manualSections.workExperience = [
+      request.content.projects = [
         createExperience(),
         createExperience(),
       ];
@@ -404,7 +401,7 @@ describe('Student CV DTO validation', () => {
     it('rejects normalized duplicate skills', async () => {
       const request = createRequest();
 
-      request.content.manualSections.skills = [
+      request.content.skills = [
         'Java',
         ' java ',
       ];
@@ -417,7 +414,7 @@ describe('Student CV DTO validation', () => {
     it('rejects normalized duplicate languages', async () => {
       const request = createRequest();
 
-      request.content.manualSections.languages = [
+      request.content.languages = [
         { name: 'English' },
         { name: ' english ' },
       ];
@@ -427,6 +424,99 @@ describe('Student CV DTO validation', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
+
+  describe('GPA validation', () => {
+  it.each([
+    [0, 4],
+    [3.5, 4],
+    [4, 4],
+    [85, 100],
+    [100, 100],
+    [8.5, 10],
+  ])('accepts GPA %p on scale %p', async (gpa, gpaScale) => {
+    const request = createRequest();
+
+    request.content.education = {
+      gpa,
+      gpaScale,
+    };
+
+    await expect(
+      validateSave(request),
+    ).resolves.toBeDefined();
+  });
+
+  it.each([
+    { gpa: -1, gpaScale: 4 },
+    { gpa: 5, gpaScale: 4 },
+    { gpa: 0, gpaScale: 0 },
+    { gpa: 3, gpaScale: -4 },
+    { gpa: 3 },
+    { gpaScale: 4 },
+    { gpa: '3.5', gpaScale: 4 },
+    { gpa: 3.5, gpaScale: '4' },
+    { gpa: null, gpaScale: 4 },
+    { gpa: 3.5, gpaScale: null },
+    { gpa: NaN, gpaScale: 4 },
+    { gpa: 3.5, gpaScale: Infinity },
+    { gpa: true, gpaScale: 4 },
+  ])('rejects invalid education GPA %p', async (education) => {
+    const request = createRequest();
+
+    await expect(
+      validateSave({
+        ...request,
+        content: {
+          ...request.content,
+          education,
+        },
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('Graduation information', () => {
+  it.each([
+    'EXPECTED',
+    'GRADUATED',
+  ] as const)('accepts graduation status %s', async (graduationStatus) => {
+    const request = createRequest();
+
+    request.content.education = {
+      graduationStatus,
+      graduationDate: '2027-06-30',
+    };
+
+    await expect(
+      validateSave(request),
+    ).resolves.toBeDefined();
+  });
+
+  it.each([
+    { graduationStatus: 'INVALID' },
+    { graduationStatus: null },
+    { graduationStatus: 123 },
+    { graduationDate: '2027-02-29' },
+    { graduationDate: '2027-13-01' },
+    { graduationDate: 'invalid' },
+    { graduationDate: null },
+    { majorName: 'Forged major' },
+    { facultyName: 'Forged faculty' },
+    { universityName: 'Forged university' },
+  ])('rejects invalid graduation information %p', async (education) => {
+    const request = createRequest();
+
+    await expect(
+      validateSave({
+        ...request,
+        content: {
+          ...request.content,
+          education,
+        },
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
 
   describe('Calendar dates', () => {
     it.each([
@@ -444,7 +534,7 @@ describe('Student CV DTO validation', () => {
     ])('rejects invalid date %s', async (startDate) => {
       const request = createRequest();
 
-      request.content.manualSections.workExperience = [
+      request.content.projects = [
         {
           ...createExperience(),
           startDate,
@@ -459,7 +549,7 @@ describe('Student CV DTO validation', () => {
     it('accepts a valid leap day', async () => {
       const request = createRequest();
 
-      request.content.manualSections.workExperience = [
+      request.content.projects = [
         {
           ...createExperience(),
           startDate: '2024-02-29',
@@ -474,7 +564,7 @@ describe('Student CV DTO validation', () => {
     it('rejects reversed dates', async () => {
       const request = createRequest();
 
-      request.content.manualSections.workExperience = [
+      request.content.projects = [
         {
           ...createExperience(),
           startDate: '2026-01-01',
@@ -490,7 +580,7 @@ describe('Student CV DTO validation', () => {
     it('rejects an ongoing experience with an end date', async () => {
       const request = createRequest();
 
-      request.content.manualSections.workExperience = [
+      request.content.projects = [
         {
           ...createExperience(),
           ongoing: true,
@@ -505,7 +595,7 @@ describe('Student CV DTO validation', () => {
     it('accepts an ongoing experience without an end date', async () => {
       const request = createRequest();
 
-      request.content.manualSections.workExperience = [
+      request.content.projects = [
         {
           id: UUID,
           title: 'Developer',
@@ -573,6 +663,54 @@ describe('Student CV DTO validation', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
     });
   });
+  describe('Academic project links', () => {
+  it.each([
+    'https://github.com/student/project',
+    'https://example.com/project-demo',
+    'http://example.com/project',
+  ])('accepts safe project URL %s', async (projectUrl) => {
+    const request = createRequest();
+
+    request.content.projects = [
+      {
+        ...createExperience(),
+        projectUrl,
+      },
+    ];
+
+    await expect(
+      validateSave(request),
+    ).resolves.toBeDefined();
+  });
+
+  it.each([
+    'javascript:alert(1)',
+    'ftp://example.com',
+    '/relative/project',
+    'https://user:password@example.com',
+    'https://',
+    '',
+    null,
+    123,
+  ])('rejects unsafe project URL %p', async (projectUrl) => {
+    const request = createRequest();
+
+    await expect(
+      validateSave({
+        ...request,
+        content: {
+          ...request.content,
+          projects: [
+            {
+              ...createExperience(),
+              projectUrl,
+            },
+          ],
+        },
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
 
   describe('Optional fields and text limits', () => {
     it.each([
@@ -649,7 +787,7 @@ describe('Student CV DTO validation', () => {
     it('accepts the maximum number of skills', async () => {
       const request = createRequest();
 
-      request.content.manualSections.skills =
+      request.content.skills =
         Array.from(
           { length: STUDENT_CV_LIMITS.skills },
           (_, index) => `Skill ${index}`,
@@ -663,7 +801,7 @@ describe('Student CV DTO validation', () => {
     it('rejects too many skills', async () => {
       const request = createRequest();
 
-      request.content.manualSections.skills =
+      request.content.skills =
         Array.from(
           { length: STUDENT_CV_LIMITS.skills + 1 },
           (_, index) => `Skill ${index}`,
@@ -677,7 +815,7 @@ describe('Student CV DTO validation', () => {
     it('rejects too many languages', async () => {
       const request = createRequest();
 
-      request.content.manualSections.languages =
+      request.content.languages =
         Array.from(
           { length: STUDENT_CV_LIMITS.languages + 1 },
           (_, index) => ({
@@ -726,7 +864,7 @@ describe('Student CV DTO validation', () => {
     it('rejects invalid nested document content', async () => {
       const content = createEmptyStudentCvContent();
 
-      content.manualSections.skills = [
+      content.skills = [
         'Java',
         'java',
       ];

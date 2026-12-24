@@ -8,7 +8,9 @@ import {
   IsBoolean,
   IsDefined,
   IsEmail,
-  IsInt,
+   IsInt,
+  IsIn,
+  IsNumber,
   IsObject,
   IsString,
   IsUUID,
@@ -33,12 +35,8 @@ import {
 import type {
   StudentCvContent,
   StudentCvPersonalDetails,
-  StudentCvVerifiedSelection,
-  StudentCvVerifiedSelections,
-  StudentCvManualExperience,
-  StudentCvManualEducation,
-  StudentCvManualCertification,
-  StudentCvManualSections,
+  StudentCvEducationDetails,
+  StudentCvAcademicProject,
   StudentCvLanguage,
   StudentCvSaveRequest,
 } from '../student-cv.types';
@@ -161,18 +159,6 @@ function isSafeWebUrl(
 function entryId(value: unknown): unknown {
   if (value && typeof value === 'object' && 'id' in value) {
     return value.id;
-  }
-
-  return value;
-}
-
-function sourceId(value: unknown): unknown {
-  if (
-    value &&
-    typeof value === 'object' &&
-    'sourceId' in value
-  ) {
-    return value.sourceId;
   }
 
   return value;
@@ -398,10 +384,6 @@ const GITHUB_RESERVED_PROFILE_ROUTES =
   name: 'studentCvGithubUrl',
   async: false,
 })
-@ValidatorConstraint({
-  name: 'studentCvGithubUrl',
-  async: false,
-})
 export class StudentCvGithubUrlConstraint
   implements ValidatorConstraintInterface
 {
@@ -450,6 +432,50 @@ export class StudentCvGithubUrlConstraint
 
   defaultMessage(): string {
     return 'GitHub URL must be a valid HTTPS profile URL.';
+  }
+}
+@ValidatorConstraint({
+  name: 'studentCvGpaRange',
+  async: false,
+})
+export class StudentCvGpaRangeConstraint
+  implements ValidatorConstraintInterface
+{
+  validate(
+    _value: unknown,
+    args: ValidationArguments,
+  ): boolean {
+    const education = args.object as {
+      gpa?: unknown;
+      gpaScale?: unknown;
+    };
+
+    const { gpa, gpaScale } = education;
+
+    if (
+      gpa === undefined &&
+      gpaScale === undefined
+    ) {
+      return true;
+    }
+
+    return (
+      typeof gpa === 'number' &&
+      typeof gpaScale === 'number' &&
+      Number.isFinite(gpa) &&
+      Number.isFinite(gpaScale) &&
+      gpaScale > 0 &&
+      gpa >= 0 &&
+      gpa <= gpaScale
+    );
+  }
+
+  defaultMessage(): string {
+    return (
+      'GPA and GPA scale must be provided together, ' +
+      'with a positive scale and a GPA between zero ' +
+      'and the scale.'
+    );
   }
 }
 
@@ -509,66 +535,47 @@ export class StudentCvPersonalDetailsDto
   summary?: string;
 }
 
-// Verified selections
+// Reusable education details
 
-export class StudentCvVerifiedSelectionDto
-  implements StudentCvVerifiedSelection
+export class StudentCvEducationDetailsDto
+  implements StudentCvEducationDetails
 {
-  @IsDefined()
-  @Transform(({ value }) => normalizeUuid(value))
-  @IsUUID()
-  sourceId: string;
+  @ValidateIf(
+    (object, value) =>
+      value !== undefined ||
+      object.gpaScale !== undefined,
+  )
+  @IsNumber({
+    allowNaN: false,
+    allowInfinity: false,
+  })
+  @Min(0)
+  @Validate(StudentCvGpaRangeConstraint)
+  gpa?: number;
+
+  @ValidateIf(
+    (object, value) =>
+      value !== undefined ||
+      object.gpa !== undefined,
+  )
+  @IsNumber({
+    allowNaN: false,
+    allowInfinity: false,
+  })
+  @Validate(StudentCvGpaRangeConstraint)
+  gpaScale?: number;
 
   @ValidateIf((_object, value) => value !== undefined)
-  @Transform(({ value }) => trimText(value))
- @IsString()
+  @IsString()
   @Validate(StudentCvDocumentTextConstraint)
-  @MinLength(1)
-  @MaxLength(LIMITS.description)
-  @Matches(/^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/u)
-  description?: string;
+  @Validate(StudentCvCalendarDateConstraint)
+  graduationDate?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsString()
+  @IsIn(['EXPECTED', 'GRADUATED'])
+  graduationStatus?: 'EXPECTED' | 'GRADUATED';
 }
-
-export class StudentCvVerifiedSelectionsDto
-  implements StudentCvVerifiedSelections
-{
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.verifiedSelectionsPerSection)
-  @ArrayUnique(sourceId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvVerifiedSelectionDto)
-  memberships: StudentCvVerifiedSelectionDto[];
-
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.verifiedSelectionsPerSection)
-  @ArrayUnique(sourceId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvVerifiedSelectionDto)
-  boardAppointments: StudentCvVerifiedSelectionDto[];
-
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.verifiedSelectionsPerSection)
-  @ArrayUnique(sourceId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvVerifiedSelectionDto)
-  eventAttendances: StudentCvVerifiedSelectionDto[];
-
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.verifiedSelectionsPerSection)
-  @ArrayUnique(sourceId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvVerifiedSelectionDto)
-  certificates: StudentCvVerifiedSelectionDto[];
-}
-
 // Shared manual-entry fields
 
 export class StudentCvManualEntryDto {
@@ -608,15 +615,15 @@ export class StudentCvDatedManualEntryDto
   ongoing: boolean;
 }
 
-// Manual experiences
+// Reusable academic projects
 
-export class StudentCvManualExperienceDto
+export class StudentCvAcademicProjectDto
   extends StudentCvDatedManualEntryDto
-  implements StudentCvManualExperience
+  implements StudentCvAcademicProject
 {
   @IsDefined()
   @Transform(({ value }) => trimText(value))
- @IsString()
+  @IsString()
   @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.title)
@@ -625,94 +632,11 @@ export class StudentCvManualExperienceDto
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
- @IsString()
-  @Validate(StudentCvDocumentTextConstraint)
-  @MinLength(1)
-  @MaxLength(LIMITS.organization)
-  @Matches(/^[^\u0000-\u001F\u007F]+$/u)
-  organization?: string;
-
-  @ValidateIf((_object, value) => value !== undefined)
-  @Transform(({ value }) => trimText(value))
- @IsString()
-  @Validate(StudentCvDocumentTextConstraint)
-  @MinLength(1)
-  @MaxLength(LIMITS.location)
-  @Matches(/^[^\u0000-\u001F\u007F]+$/u)
-  location?: string;
-}
-
-// Manual education
-
-export class StudentCvManualEducationDto
-  extends StudentCvDatedManualEntryDto
-  implements StudentCvManualEducation
-{
-  @IsDefined()
-  @Transform(({ value }) => trimText(value))
- @IsString()
-  @Validate(StudentCvDocumentTextConstraint)
-  @MinLength(1)
-  @MaxLength(LIMITS.organization)
-  @Matches(/^[^\u0000-\u001F\u007F]+$/u)
-  institution: string;
-
-  @IsDefined()
-  @Transform(({ value }) => trimText(value))
- @IsString()
-  @Validate(StudentCvDocumentTextConstraint)
-  @MinLength(1)
-  @MaxLength(LIMITS.title)
-  @Matches(/^[^\u0000-\u001F\u007F]+$/u)
-  qualification: string;
-
-  @ValidateIf((_object, value) => value !== undefined)
-  @Transform(({ value }) => trimText(value))
- @IsString()
-  @Validate(StudentCvDocumentTextConstraint)
-  @MinLength(1)
-  @MaxLength(LIMITS.title)
-  @Matches(/^[^\u0000-\u001F\u007F]+$/u)
-  fieldOfStudy?: string;
-}
-
-// Manual certifications
-
-export class StudentCvManualCertificationDto
-  extends StudentCvManualEntryDto
-  implements StudentCvManualCertification
-{
-  @IsDefined()
-  @Transform(({ value }) => trimText(value))
- @IsString()
-  @Validate(StudentCvDocumentTextConstraint)
-  @MinLength(1)
-  @MaxLength(LIMITS.title)
-  @Matches(/^[^\u0000-\u001F\u007F]+$/u)
-  title: string;
-
-  @ValidateIf((_object, value) => value !== undefined)
-  @Transform(({ value }) => trimText(value))
- @IsString()
-  @Validate(StudentCvDocumentTextConstraint)
-  @MinLength(1)
-  @MaxLength(LIMITS.organization)
-  @Matches(/^[^\u0000-\u001F\u007F]+$/u)
-  issuer?: string;
-
-  @ValidateIf((_object, value) => value !== undefined)
- @IsString()
-  @Validate(StudentCvDocumentTextConstraint)
-  @Validate(StudentCvCalendarDateConstraint)
-  issuedDate?: string;
-
-  @ValidateIf((_object, value) => value !== undefined)
-  @Transform(({ value }) => trimText(value))
- @IsString()
+  @IsString()
   @Validate(StudentCvDocumentTextConstraint)
   @MaxLength(LIMITS.url)
   @Validate(StudentCvWebUrlConstraint)
-  credentialUrl?: string;
+  projectUrl?: string;
 }
 
 // Languages
@@ -739,19 +663,27 @@ export class StudentCvLanguageDto
   proficiency?: string;
 }
 
-// Manual sections
+// Complete reusable student information
 
-export class StudentCvManualSectionsDto
-  implements StudentCvManualSections
+export class StudentCvContentDto
+  implements StudentCvContent
 {
   @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.manualEntriesPerSection)
-  @ArrayUnique(entryId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvManualEducationDto)
-  education: StudentCvManualEducationDto[];
+  @IsInt()
+  @Equals(STUDENT_CV_SCHEMA_VERSION)
+  schemaVersion: typeof STUDENT_CV_SCHEMA_VERSION;
+
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => StudentCvPersonalDetailsDto)
+  personalDetails: StudentCvPersonalDetailsDto;
+
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => StudentCvEducationDetailsDto)
+  education: StudentCvEducationDetailsDto;
 
   @IsDefined()
   @IsArray()
@@ -759,53 +691,8 @@ export class StudentCvManualSectionsDto
   @ArrayUnique(entryId)
   @IsObject({ each: true })
   @ValidateNested({ each: true })
-  @Type(() => StudentCvManualExperienceDto)
-  workExperience: StudentCvManualExperienceDto[];
-
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.manualEntriesPerSection)
-  @ArrayUnique(entryId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvManualExperienceDto)
-  projects: StudentCvManualExperienceDto[];
-
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.manualEntriesPerSection)
-  @ArrayUnique(entryId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvManualExperienceDto)
-  leadership: StudentCvManualExperienceDto[];
-
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.manualEntriesPerSection)
-  @ArrayUnique(entryId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvManualExperienceDto)
-  extracurricular: StudentCvManualExperienceDto[];
-
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.manualEntriesPerSection)
-  @ArrayUnique(entryId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvManualExperienceDto)
-  activities: StudentCvManualExperienceDto[];
-
-  @IsDefined()
-  @IsArray()
-  @ArrayMaxSize(LIMITS.manualEntriesPerSection)
-  @ArrayUnique(entryId)
-  @IsObject({ each: true })
-  @ValidateNested({ each: true })
-  @Type(() => StudentCvManualCertificationDto)
-  certifications: StudentCvManualCertificationDto[];
+  @Type(() => StudentCvAcademicProjectDto)
+  projects: StudentCvAcademicProjectDto[];
 
   @IsDefined()
   @IsArray()
@@ -815,7 +702,7 @@ export class StudentCvManualSectionsDto
       ? value.map(trimText)
       : value,
   )
-    @IsString({ each: true })
+  @IsString({ each: true })
   @Validate(
     StudentCvDocumentTextConstraint,
     { each: true },
@@ -837,35 +724,6 @@ export class StudentCvManualSectionsDto
   @ValidateNested({ each: true })
   @Type(() => StudentCvLanguageDto)
   languages: StudentCvLanguageDto[];
-}
-
-// Complete editable CV content
-
-export class StudentCvContentDto
-  implements StudentCvContent
-{
-  @IsDefined()
-  @IsInt()
-  @Equals(STUDENT_CV_SCHEMA_VERSION)
-  schemaVersion: typeof STUDENT_CV_SCHEMA_VERSION;
-
-  @IsDefined()
-  @IsObject()
-  @ValidateNested()
-  @Type(() => StudentCvPersonalDetailsDto)
-  personalDetails: StudentCvPersonalDetailsDto;
-
-  @IsDefined()
-  @IsObject()
-  @ValidateNested()
-  @Type(() => StudentCvVerifiedSelectionsDto)
-  verifiedSelections: StudentCvVerifiedSelectionsDto;
-
-  @IsDefined()
-  @IsObject()
-  @ValidateNested()
-  @Type(() => StudentCvManualSectionsDto)
-  manualSections: StudentCvManualSectionsDto;
 }
 
 // Save request

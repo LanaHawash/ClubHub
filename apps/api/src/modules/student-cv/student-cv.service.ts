@@ -108,8 +108,8 @@ export class StudentCvService {
   private versionConflict(): never {
     throw new ConflictException({
       code: 'STUDENT_CV_VERSION_CONFLICT',
-      message:
-        'Your CV draft has changed. Reload the latest version before saving.',
+     message:
+  'Your reusable CV information has changed. Reload the latest version before saving.',
     });
   }
 
@@ -133,7 +133,7 @@ private async validateStoredContent(
     containsForbiddenStoredJsonKeys(content)
   ) {
     throw new InternalServerErrorException(
-      'The stored CV draft is invalid.',
+     'The stored reusable CV information is invalid.',
     );
   }
 
@@ -150,8 +150,7 @@ private async validateStoredContent(
 
   if (errors.length > 0) {
     throw new InternalServerErrorException(
-      'The stored CV draft is invalid.',
-    );
+'The stored reusable CV information is invalid.',    );
   }
 
   return dto;
@@ -315,7 +314,7 @@ private isDraftStudentUniqueConflict(
           throw new ConflictException({
             code: 'STUDENT_CV_VERSION_LIMIT',
             message:
-              'The CV draft version limit has been reached.',
+                'The reusable CV information version limit has been reached.',
           });
         }
 

@@ -1,4 +1,4 @@
-export const STUDENT_CV_SCHEMA_VERSION = 1;
+export const STUDENT_CV_SCHEMA_VERSION = 2;
 
 export const STUDENT_CV_LIMITS = {
   contactEmail: 255,
@@ -12,7 +12,6 @@ export const STUDENT_CV_LIMITS = {
   skill: 100,
   language: 100,
   proficiency: 100,
-  verifiedSelectionsPerSection: 100,
   manualEntriesPerSection: 50,
   skills: 50,
   languages: 20,
@@ -32,8 +31,7 @@ export type StudentCvExperienceOrigin =
 export type StudentCvParticipationType =
   | 'ATTENDEE'
   | 'ORGANIZER';
-
-// Editable draft content
+// Reusable student information
 
 export interface StudentCvPersonalDetails {
   contactEmail?: string;
@@ -44,47 +42,21 @@ export interface StudentCvPersonalDetails {
   summary?: string;
 }
 
-export interface StudentCvVerifiedSelection {
-  sourceId: string;
-  description?: string;
+export interface StudentCvEducationDetails {
+  gpa?: number;
+  gpaScale?: number;
+  graduationDate?: string;
+  graduationStatus?: 'EXPECTED' | 'GRADUATED';
 }
 
-export interface StudentCvVerifiedSelections {
-  memberships: StudentCvVerifiedSelection[];
-  boardAppointments: StudentCvVerifiedSelection[];
-  eventAttendances: StudentCvVerifiedSelection[];
-  certificates: StudentCvVerifiedSelection[];
-}
-
-export interface StudentCvManualExperience {
+export interface StudentCvAcademicProject {
   id: string;
   title: string;
-  organization?: string;
-  location?: string;
   startDate?: string;
   endDate?: string;
   ongoing: boolean;
   description?: string;
-}
-
-export interface StudentCvManualEducation {
-  id: string;
-  institution: string;
-  qualification: string;
-  fieldOfStudy?: string;
-  startDate?: string;
-  endDate?: string;
-  ongoing: boolean;
-  description?: string;
-}
-
-export interface StudentCvManualCertification {
-  id: string;
-  title: string;
-  issuer?: string;
-  issuedDate?: string;
-  credentialUrl?: string;
-  description?: string;
+  projectUrl?: string;
 }
 
 export interface StudentCvLanguage {
@@ -92,25 +64,14 @@ export interface StudentCvLanguage {
   proficiency?: string;
 }
 
-export interface StudentCvManualSections {
-  education: StudentCvManualEducation[];
-  workExperience: StudentCvManualExperience[];
-  projects: StudentCvManualExperience[];
-  leadership: StudentCvManualExperience[];
-  extracurricular: StudentCvManualExperience[];
-  activities: StudentCvManualExperience[];
-  certifications: StudentCvManualCertification[];
-  skills: string[];
-  languages: StudentCvLanguage[];
-}
-
 export interface StudentCvContent {
   schemaVersion: typeof STUDENT_CV_SCHEMA_VERSION;
   personalDetails: StudentCvPersonalDetails;
-  verifiedSelections: StudentCvVerifiedSelections;
-  manualSections: StudentCvManualSections;
+  education: StudentCvEducationDetails;
+  projects: StudentCvAcademicProject[];
+  skills: string[];
+  languages: StudentCvLanguage[];
 }
-
 // Draft persistence contracts
 
 export interface StudentCvSaveRequest {
@@ -266,8 +227,7 @@ export interface StudentCvPreviewResponse {
   unavailableSelections: StudentCvUnavailableSelection[];
   canExport: boolean;
 }
-
-// Empty draft factory
+// Empty reusable information factory
 
 export function createEmptyStudentCvContent(): StudentCvContent {
   return {
@@ -275,23 +235,12 @@ export function createEmptyStudentCvContent(): StudentCvContent {
 
     personalDetails: {},
 
-    verifiedSelections: {
-      memberships: [],
-      boardAppointments: [],
-      eventAttendances: [],
-      certificates: [],
-    },
+    education: {},
 
-    manualSections: {
-      education: [],
-      workExperience: [],
-      projects: [],
-      leadership: [],
-      extracurricular: [],
-      activities: [],
-      certifications: [],
-      skills: [],
-      languages: [],
-    },
+    projects: [],
+
+    skills: [],
+
+    languages: [],
   };
 }

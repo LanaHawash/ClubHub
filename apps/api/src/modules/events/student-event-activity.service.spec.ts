@@ -61,7 +61,13 @@ function subject(row?: object) {
   };
   const service = new StudentEventActivityService(prisma as unknown as PrismaService);
   const read = (query: Query = {}) => service.getOwnActivity(accountId, query);
-  return { read, findMany, transaction: prisma.$transaction };
+ return {
+  read,
+  findMany,
+  transaction: prisma.$transaction,
+  readCvSources: () =>
+    service.getOwnVerifiedAttendanceSources(accountId),
+};
 }
 
 async function item(row: object) {
@@ -201,4 +207,169 @@ describe('Student event activity projection', () => {
       status: 409, response: { code: 'EVENT_ACTIVITY_INCONSISTENT' },
     });
   });
+});
+describe('Historical CV event descriptions', () => {
+  const description =
+    'Original verified workshop description';
+
+  function historicalRegistration(
+    secondDescription: string | undefined,
+    conflictingTitle = false,
+  ) {
+    const publishedAt =
+      new Date('2026-01-01T10:00:00Z');
+
+    const decidedAt =
+      new Date('2026-01-01T09:00:00Z');
+
+    const snapshot = {
+      eventId,
+      revision: 3,
+      title: event.title,
+      category: event.category,
+      description,
+      startsAt: event.startsAt.toISOString(),
+      endsAt: event.endsAt.toISOString(),
+      startDate: null,
+      endDate: null,
+    };
+
+    const secondSnapshot = {
+      ...snapshot,
+      title: conflictingTitle
+        ? 'Conflicting historical title'
+        : snapshot.title,
+      description: secondDescription,
+    };
+
+    const approvals = [
+      {
+        round: 1,
+        proposalSnapshot: snapshot,
+      },
+      {
+        round: 2,
+        proposalSnapshot: secondSnapshot,
+      },
+    ].flatMap(round =>
+      ['DEANSHIP', 'SUPERVISOR'].map(
+        reviewerType => ({
+          ...round,
+          reviewerType,
+          revision: 3,
+          status: 'APPROVED',
+          decidedAt,
+          supersededAt: null,
+        }),
+      ),
+    );
+
+    return registration(
+      {
+        registeredRevision: 3,
+        attendanceRecords: [record],
+      },
+      {
+        ...frozen(),
+        revision: 4,
+        publishedAt,
+        title: 'Updated event title',
+        description: 'Updated live description',
+        approvals,
+        eventRevisions: [
+          {
+            baseRevision: 3,
+            proposedRevision: 4,
+            snapshot: {
+              ...snapshot,
+              revision: 4,
+              title: 'Updated event title',
+            },
+          },
+        ],
+      },
+    );
+  }
+
+  it('preserves a consistent historical description', async () => {
+    const sources = await subject(
+      historicalRegistration(description),
+    ).readCvSources();
+
+    expect(sources).toHaveLength(1);
+
+    expect(sources[0]).toMatchObject({
+      sourceId: record.id,
+      registrationId: id,
+      eventTitle: event.title,
+      eventDescription: description,
+    });
+  });
+
+  it('retains attendance when a historical description is missing', async () => {
+    const sources = await subject(
+      historicalRegistration(undefined),
+    ).readCvSources();
+
+    expect(sources).toHaveLength(1);
+
+    expect(sources[0]).toMatchObject({
+      sourceId: record.id,
+      eventTitle: event.title,
+      eventDescription: null,
+    });
+  });
+
+  it('retains attendance when historical descriptions conflict', async () => {
+    const sources = await subject(
+      historicalRegistration(
+        'Different historical description',
+      ),
+    ).readCvSources();
+
+    expect(sources).toHaveLength(1);
+
+    expect(sources[0]).toMatchObject({
+      sourceId: record.id,
+      eventTitle: event.title,
+      eventDescription: null,
+    });
+  });
+
+  it('still rejects conflicting authoritative historical information', async () => {
+    const sources = await subject(
+      historicalRegistration(description, true),
+    ).readCvSources();
+
+    expect(sources).toEqual([]);
+  });
+
+  it('does not expose descriptions in the existing activity response', async () => {
+  const row = historicalRegistration(description);
+
+  const result = await item({
+    ...row,
+    attendanceRecords: [],
+    event: {
+      ...row.event,
+      attendanceFinalizedAt: null,
+      attendanceFinalizationSnapshot: null,
+    },
+  });
+
+  expect(result.historicalEvents).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        revision: 3,
+        title: event.title,
+      }),
+    ]),
+  );
+
+  for (const historical of result.historicalEvents) {
+    expect(historical).not.toHaveProperty(
+      'description',
+    );
+  }
+});
 });

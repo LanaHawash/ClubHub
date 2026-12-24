@@ -180,7 +180,33 @@ export interface StudentCvSources {
   certificates: StudentCvCertificateSource[];
   warnings: StudentCvSourceWarning[];
 }
+// Professional achievement categorization
 
+export type StudentCvProfessionalCategory =
+  | 'LEADERSHIP'
+  | 'ORGANIZATIONAL_EXPERIENCE'
+  | 'PROFESSIONAL_DEVELOPMENT'
+  | 'COMPETITIONS'
+  | 'VOLUNTEER_EXPERIENCE'
+  | 'COMMUNITY_ENGAGEMENT'
+  | 'EXTRACURRICULAR_ACTIVITIES';
+
+export type StudentCvCategorizedAchievement =
+  | {
+      kind: 'BOARD_APPOINTMENT';
+      category: 'LEADERSHIP';
+      evidence: StudentCvBoardAppointmentSource;
+    }
+  | {
+      kind: 'MEMBERSHIP';
+      category: 'EXTRACURRICULAR_ACTIVITIES';
+      evidence: StudentCvMembershipSource;
+    }
+  | {
+      kind: 'EVENT_ACHIEVEMENT';
+      category: StudentCvProfessionalCategory;
+      evidence: StudentCvEventAchievement;
+    };
 // Resolved document contracts
 
 export interface StudentCvResolvedPersonalDetails {

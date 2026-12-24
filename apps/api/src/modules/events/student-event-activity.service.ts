@@ -1407,20 +1407,42 @@ const snapshot =
       return null;
     }
 
-    const first = candidates[0];
+   const {
+  description: firstDescription,
+  ...firstEvidence
+} = candidates[0];
 
-    if (
-      !candidates.every(
-        candidate =>
-          isDeepStrictEqual(candidate, first),
-      )
-    ) {
-      return null;
-    }
+if (
+  !candidates.every(candidate => {
+    const {
+      description,
+      ...evidence
+    } = candidate;
 
-    return first;
+    return isDeepStrictEqual(
+      evidence,
+      firstEvidence,
+    );
+  })
+) {
+  return null;
+}
+
+const descriptionConsistent =
+  firstDescription !== undefined &&
+  candidates.every(
+    candidate =>
+      candidate.description === firstDescription,
+  );
+
+return {
+  ...firstEvidence,
+
+  ...(descriptionConsistent
+    ? { description: firstDescription }
+    : {}),
+};
   }
-
     private historicalEvents(
     registration: ActivityRegistration,
     history: ActivityTransitionDto[],

@@ -22,6 +22,9 @@ import { CertificatePdfService } from '../src/modules/events/certificate-pdf.ser
 import {
   consolidateStudentCvEventAchievements,
 } from '../src/modules/student-cv/student-cv-achievements';
+import {
+  categorizeStudentCvAchievements,
+} from '../src/modules/student-cv/student-cv-categorization';
 jest.setTimeout(60000);
 let app: INestApplication,
   p: PrismaService,
@@ -462,6 +465,66 @@ describe('membership and leadership', () => {
 });
 
 describe('verified attendance and issuance', () => {
+    it('categorizes verified event evidence without duplicating certificates', async () => {
+    const { cert } = await earned();
+
+    const result = await get();
+
+    const categorized =
+      categorizeStudentCvAchievements(result);
+
+    const events = categorized.filter(
+      item => item.kind === 'EVENT_ACHIEVEMENT',
+    );
+
+    expect(events).toHaveLength(1);
+
+    expect(events[0]).toMatchObject({
+      kind: 'EVENT_ACHIEVEMENT',
+      evidence: {
+        registrationId: cert.registrationId,
+        attendanceSourceId: cert.attendanceId,
+        participationType: 'ATTENDEE',
+        certificate: {
+          sourceId: cert.id,
+          issuedAt: cert.issuedAt.toISOString(),
+        },
+      },
+    });
+
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('prioritizes verified organizer participation during categorization', async () => {
+    const { adminCert } = await earned();
+
+    const result =
+      await cv.getSources(f.admin.account.id);
+
+    const categorized =
+      categorizeStudentCvAchievements(result);
+
+    const events = categorized.filter(
+      item => item.kind === 'EVENT_ACHIEVEMENT',
+    );
+
+    expect(events).toHaveLength(1);
+
+    expect(events[0]).toMatchObject({
+      kind: 'EVENT_ACHIEVEMENT',
+      category: 'ORGANIZATIONAL_EXPERIENCE',
+      evidence: {
+        registrationId: adminCert.registrationId,
+        attendanceSourceId: adminCert.attendanceId,
+        participationType: 'ORGANIZER',
+        certificate: {
+          sourceId: adminCert.id,
+        },
+      },
+    });
+
+    expect(result.warnings).toEqual([]);
+  });
     it('consolidates verified attendance and certificates by registration identity', async () => {
     const a = await earned();
     const b = await earned();

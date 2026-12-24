@@ -41,6 +41,51 @@ import type {
   StudentCvSources,
 } from './student-cv.types';
 
+const FORBIDDEN_STORED_JSON_KEYS =
+  new Set<string>([
+    '__proto__',
+    'constructor',
+    'prototype',
+  ]);
+
+function containsForbiddenStoredJsonKeys(
+  value: unknown,
+): boolean {
+  if (Array.isArray(value)) {
+    return value.some(
+      containsForbiddenStoredJsonKeys,
+    );
+  }
+
+  if (
+    value === null ||
+    typeof value !== 'object'
+  ) {
+    return false;
+  }
+
+  for (const key of Object.keys(value)) {
+    if (
+      FORBIDDEN_STORED_JSON_KEYS.has(key)
+    ) {
+      return true;
+    }
+
+    const nestedValue =
+      (value as Record<string, unknown>)[key];
+
+    if (
+      containsForbiddenStoredJsonKeys(
+        nestedValue,
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 const draftSelect = {
   content: true,
   version: true,
@@ -79,38 +124,39 @@ export class StudentCvService {
     };
   }
 
-  private async validateStoredContent(
-    content: Prisma.JsonValue,
-  ): Promise<StudentCvContent> {
-    if (
-      !content ||
-      typeof content !== 'object' ||
-      Array.isArray(content)
-    ) {
-      throw new InternalServerErrorException(
-        'The stored CV draft is invalid.',
-      );
-    }
-
-    const dto = plainToInstance(
-      StudentCvContentDto,
-      content,
+private async validateStoredContent(
+  content: Prisma.JsonValue,
+): Promise<StudentCvContent> {
+  if (
+    !content ||
+    typeof content !== 'object' ||
+    Array.isArray(content) ||
+    containsForbiddenStoredJsonKeys(content)
+  ) {
+    throw new InternalServerErrorException(
+      'The stored CV draft is invalid.',
     );
-
-    const errors = await validate(dto, {
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      forbidUnknownValues: true,
-    });
-
-    if (errors.length > 0) {
-      throw new InternalServerErrorException(
-        'The stored CV draft is invalid.',
-      );
-    }
-
-    return dto;
   }
+
+  const dto = plainToInstance(
+    StudentCvContentDto,
+    content,
+  );
+
+  const errors = await validate(dto, {
+    whitelist: true,
+    forbidNonWhitelisted: true,
+    forbidUnknownValues: true,
+  });
+
+  if (errors.length > 0) {
+    throw new InternalServerErrorException(
+      'The stored CV draft is invalid.',
+    );
+  }
+
+  return dto;
+}
 
   private async toDraftResponse(
     draft: StoredDraft,

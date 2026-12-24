@@ -45,6 +45,53 @@ import type {
 
 const LIMITS = STUDENT_CV_LIMITS;
 
+function isValidDocumentText(
+  value: unknown,
+): value is string {
+  if (typeof value !== 'string') {
+    return false;
+  }
+
+  for (const character of value) {
+    const codePoint = character.codePointAt(0)!;
+
+    const validXmlCharacter =
+      codePoint === 0x09 ||
+      codePoint === 0x0a ||
+      codePoint === 0x0d ||
+      (
+        codePoint >= 0x20 &&
+        codePoint <= 0xd7ff
+      ) ||
+      (
+        codePoint >= 0xe000 &&
+        codePoint <= 0xfffd
+      ) ||
+      (
+        codePoint >= 0x10000 &&
+        codePoint <= 0x10ffff
+      );
+
+    if (!validXmlCharacter) {
+      return false;
+    }
+
+    const isNonCharacter =
+      (
+        codePoint >= 0xfdd0 &&
+        codePoint <= 0xfdef
+      ) ||
+      (codePoint & 0xffff) === 0xfffe ||
+      (codePoint & 0xffff) === 0xffff;
+
+    if (isNonCharacter) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 // Shared validation helpers
 
 function trimText(value: unknown): unknown {
@@ -82,10 +129,12 @@ function isSafeWebUrl(
 ): boolean {
   if (
     typeof value !== 'string' ||
+    !isValidDocumentText(value) ||
     value.length === 0 ||
     value.length > LIMITS.url ||
     /[\s\u0000-\u001F\u007F\\]/u.test(value) ||
-    !/^https?:\/\//i.test(value)
+    !/^https?:\/\/[^/]/i.test(value) ||
+    /%(?![0-9a-fA-F]{2})/.test(value)
   ) {
     return false;
   }
@@ -148,6 +197,22 @@ function languageName(value: unknown): unknown {
 }
 
 // Custom validators
+
+@ValidatorConstraint({
+  name: 'studentCvDocumentText',
+  async: false,
+})
+export class StudentCvDocumentTextConstraint
+  implements ValidatorConstraintInterface
+{
+  validate(value: unknown): boolean {
+    return isValidDocumentText(value);
+  }
+
+  defaultMessage(): string {
+    return 'Text contains invalid Unicode or unsupported document characters.';
+  }
+}
 
 @ValidatorConstraint({
   name: 'studentCvCalendarDate',
@@ -255,21 +320,84 @@ export class StudentCvLinkedInUrlConstraint
 
     const url = new URL(value);
 
-    return (
-      (
-        url.hostname === 'linkedin.com' ||
-        url.hostname.endsWith('.linkedin.com')
-      ) &&
-      !url.port &&
-      /^\/in\/[a-zA-Z0-9_%.-]+\/?$/.test(url.pathname)
-    );
+    const validHost =
+      url.hostname === 'linkedin.com' ||
+      url.hostname.endsWith('.linkedin.com');
+
+    if (!validHost || url.port) {
+      return false;
+    }
+
+    const match =
+      /^\/in\/([^/]+)\/?$/.exec(url.pathname);
+
+    if (!match) {
+      return false;
+    }
+
+    try {
+      const profileName =
+        decodeURIComponent(match[1]);
+
+      return (
+        isValidDocumentText(profileName) &&
+        /^[\p{L}\p{M}\p{N}_.-]+$/u.test(
+          profileName,
+        ) &&
+        profileName !== '.' &&
+        profileName !== '..'
+      );
+    } catch {
+      return false;
+    }
   }
 
   defaultMessage(): string {
     return 'LinkedIn URL must be a valid HTTPS personal profile URL.';
   }
 }
-
+const GITHUB_RESERVED_PROFILE_ROUTES =
+  new Set<string>([
+    'about',
+    'account',
+    'apps',
+    'blog',
+    'business',
+    'collections',
+    'contact',
+    'customer-stories',
+    'dashboard',
+    'enterprise',
+    'events',
+    'explore',
+    'features',
+    'gist',
+    'issues',
+    'join',
+    'login',
+    'logout',
+    'marketplace',
+    'new',
+    'notifications',
+    'organizations',
+    'orgs',
+    'pricing',
+    'pulls',
+    'search',
+    'security',
+    'sessions',
+    'settings',
+    'signup',
+    'site',
+    'sponsors',
+    'topics',
+    'trending',
+    'users',
+  ]);
+@ValidatorConstraint({
+  name: 'studentCvGithubUrl',
+  async: false,
+})
 @ValidatorConstraint({
   name: 'studentCvGithubUrl',
   async: false,
@@ -287,13 +415,36 @@ export class StudentCvGithubUrlConstraint
 
     const url = new URL(value);
 
-    return (
-      (
-        url.hostname === 'github.com' ||
-        url.hostname === 'www.github.com'
-      ) &&
-      !url.port &&
-      /^\/[a-zA-Z0-9-]+\/?$/.test(url.pathname)
+    const validHost =
+      url.hostname === 'github.com' ||
+      url.hostname === 'www.github.com';
+
+    if (!validHost || url.port) {
+      return false;
+    }
+
+    const match =
+      /^\/([a-zA-Z0-9-]+)\/?$/.exec(
+        url.pathname,
+      );
+
+    if (!match) {
+      return false;
+    }
+
+    const username = match[1];
+
+    if (
+      username.length > 39 ||
+      username.startsWith('-') ||
+      username.endsWith('-') ||
+      username.includes('--')
+    ) {
+      return false;
+    }
+
+    return !GITHUB_RESERVED_PROFILE_ROUTES.has(
+      username.toLowerCase(),
     );
   }
 
@@ -309,14 +460,16 @@ export class StudentCvPersonalDetailsDto
 {
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @IsEmail()
   @MaxLength(LIMITS.contactEmail)
   contactEmail?: string;
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.phone)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -324,28 +477,32 @@ export class StudentCvPersonalDetailsDto
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MaxLength(LIMITS.url)
   @Validate(StudentCvLinkedInUrlConstraint)
   linkedInUrl?: string;
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MaxLength(LIMITS.url)
   @Validate(StudentCvWebUrlConstraint)
   portfolioUrl?: string;
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MaxLength(LIMITS.url)
   @Validate(StudentCvGithubUrlConstraint)
   githubUrl?: string;
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.summary)
   @Matches(/^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/u)
@@ -364,7 +521,8 @@ export class StudentCvVerifiedSelectionDto
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.description)
   @Matches(/^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/u)
@@ -421,7 +579,8 @@ export class StudentCvManualEntryDto {
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.description)
   @Matches(/^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/u)
@@ -432,12 +591,14 @@ export class StudentCvDatedManualEntryDto
   extends StudentCvManualEntryDto
 {
   @ValidateIf((_object, value) => value !== undefined)
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @Validate(StudentCvCalendarDateConstraint)
   startDate?: string;
 
   @ValidateIf((_object, value) => value !== undefined)
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @Validate(StudentCvCalendarDateConstraint)
   endDate?: string;
 
@@ -455,7 +616,8 @@ export class StudentCvManualExperienceDto
 {
   @IsDefined()
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.title)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -463,7 +625,8 @@ export class StudentCvManualExperienceDto
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.organization)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -471,7 +634,8 @@ export class StudentCvManualExperienceDto
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.location)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -486,7 +650,8 @@ export class StudentCvManualEducationDto
 {
   @IsDefined()
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.organization)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -494,7 +659,8 @@ export class StudentCvManualEducationDto
 
   @IsDefined()
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.title)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -502,7 +668,8 @@ export class StudentCvManualEducationDto
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.title)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -517,7 +684,8 @@ export class StudentCvManualCertificationDto
 {
   @IsDefined()
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.title)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -525,20 +693,23 @@ export class StudentCvManualCertificationDto
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.organization)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
   issuer?: string;
 
   @ValidateIf((_object, value) => value !== undefined)
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @Validate(StudentCvCalendarDateConstraint)
   issuedDate?: string;
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MaxLength(LIMITS.url)
   @Validate(StudentCvWebUrlConstraint)
   credentialUrl?: string;
@@ -551,7 +722,8 @@ export class StudentCvLanguageDto
 {
   @IsDefined()
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.language)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -559,7 +731,8 @@ export class StudentCvLanguageDto
 
   @ValidateIf((_object, value) => value !== undefined)
   @Transform(({ value }) => trimText(value))
-  @IsString()
+ @IsString()
+  @Validate(StudentCvDocumentTextConstraint)
   @MinLength(1)
   @MaxLength(LIMITS.proficiency)
   @Matches(/^[^\u0000-\u001F\u007F]+$/u)
@@ -642,7 +815,11 @@ export class StudentCvManualSectionsDto
       ? value.map(trimText)
       : value,
   )
-  @IsString({ each: true })
+    @IsString({ each: true })
+  @Validate(
+    StudentCvDocumentTextConstraint,
+    { each: true },
+  )
   @MinLength(1, { each: true })
   @MaxLength(LIMITS.skill, { each: true })
   @Matches(

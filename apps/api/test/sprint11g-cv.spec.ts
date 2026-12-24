@@ -76,8 +76,8 @@ describe('CV wire boundaries', () => {
         const prefix =
           field === 'linkedInUrl'
             ? 'https://linkedin.com/in/'
-            : field === 'githubUrl'
-              ? 'https://github.com/'
+           : field === 'githubUrl'
+  ? 'https://github.com/student?ref='
               : field.endsWith('Url')
                 ? 'https://example.org/'
                 : '';
@@ -159,10 +159,35 @@ describe('CV wire boundaries', () => {
     'rejects malformed or encoded separator in profile %s',
     (linkedInUrl) => expect(valid(person({ linkedInUrl }))).toBe(false),
   );
-  it('rejects reserved GitHub sign-in route as a profile', () =>
-    expect(valid(person({ githubUrl: 'https://github.com/login' }))).toBe(
-      false,
-    ));
+ it('validates GitHub profile usernames and reserved routes', () => {
+  for (const username of [
+    'student',
+    'student-developer',
+    'a'.repeat(39),
+  ]) {
+    expect(
+      valid(person({
+        githubUrl: `https://github.com/${username}`,
+      })),
+    ).toBe(true);
+  }
+
+  for (const username of [
+    'a'.repeat(40),
+    '-student',
+    'student-',
+    'student--developer',
+    'login',
+    'LOGIN',
+    'settings',
+  ]) {
+    expect(
+      valid(person({
+        githubUrl: `https://github.com/${username}`,
+      })),
+    ).toBe(false);
+  }
+});
   it.each(['\u0000', '\u000b', '\u007f'])('rejects embedded control %j', (x) =>
     expect(valid(person({ summary: 'x' + x + 'z' }))).toBe(false),
   );
@@ -170,13 +195,36 @@ describe('CV wire boundaries', () => {
     'rejects unpaired surrogate %j before JSONB persistence',
     (summary) => expect(valid(person({ summary }))).toBe(false),
   );
-  it('distinguishes XML export hardening from current JSON rules', () => {
-    expect(valid(person({ summary: '\ufffe\uffff' }))).toBe(true);
-    expect(valid(manual({ skills: ['é', 'e\u0301'] }))).toBe(true);
-    expect(valid(manual({ languages: [{ name: 'É' }, { name: 'é' }] }))).toBe(
-      false,
-    );
-  });
+  it('enforces document-compatible Unicode while preserving multilingual text', () => {
+  for (const summary of [
+    '\ufffe',
+    '\uffff',
+    '\ufffe\uffff',
+    '\ufdd0',
+  ]) {
+    expect(valid(person({ summary }))).toBe(false);
+  }
+
+  for (const summary of [
+    'Software engineering student',
+    'طالبة هندسة الحاسوب',
+    'Développeuse',
+    'Student 👩‍💻',
+    '𐐀',
+  ]) {
+    expect(valid(person({ summary }))).toBe(true);
+  }
+
+  expect(
+    valid(manual({ skills: ['é', 'e\u0301'] })),
+  ).toBe(true);
+
+  expect(
+    valid(manual({
+      languages: [{ name: 'É' }, { name: 'é' }],
+    })),
+  ).toBe(false);
+});
   it('rejects invalid certification and education dates', () => {
     expect(
       valid(

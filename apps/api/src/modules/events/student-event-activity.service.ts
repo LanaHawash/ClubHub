@@ -80,8 +80,9 @@ const activityRegistrationSelect = {
 
   event: {
     select: {
-      id: true,
+     id: true,
       title: true,
+      description: true,
       category: true,
       status: true,
       revision: true,
@@ -225,9 +226,13 @@ interface ActivityPage {
   ids: string[];
 }
 
+interface HistoricalEventContext extends ActivityHistoricalEventDto {
+  description?: string;
+}
+
 interface ValidatedCertificate {
   reference: ActivityCertificateDto;
-  event: ActivityHistoricalEventDto;
+  event: HistoricalEventContext;
 }
 
 @Injectable()
@@ -1039,8 +1044,8 @@ const snapshot =
     eventId: string,
     revision: number,
     source: ActivityHistoricalEventDto['source'],
-  ): ActivityHistoricalEventDto | null {
-    const snapshot = this.object(value);
+  ): HistoricalEventContext | null {
+  const snapshot = this.object(value);
 
     if (
       !snapshot ||
@@ -1105,7 +1110,13 @@ const snapshot =
     return {
       revision,
 
-      title: snapshot.title,
+           title: snapshot.title,
+
+      ...(source !== 'CERTIFICATE' &&
+      typeof snapshot.description === 'string' &&
+      snapshot.description.trim().length > 0
+        ? { description: snapshot.description }
+        : {}),
 
       category,
 
@@ -1280,7 +1291,7 @@ const snapshot =
     private initialPublication(
     registration: ActivityRegistration,
     revision: number,
-  ): ActivityHistoricalEventDto | null {
+  ): HistoricalEventContext | null {
     const event = registration.event;
 
     if (
@@ -1308,8 +1319,8 @@ const snapshot =
       ),
     ].sort((left, right) => right - left);
 
-    const candidates:
-      ActivityHistoricalEventDto[] = [];
+   const candidates:
+  HistoricalEventContext[] = [];
 
     const publicationTime =
       event.publishedAt.getTime();
@@ -1415,7 +1426,7 @@ const snapshot =
     history: ActivityTransitionDto[],
     certificate: ValidatedCertificate | null,
     additionalRevision?: number,
-  ): ActivityHistoricalEventDto[] {
+  ): HistoricalEventContext[] {
     const event = registration.event;
 
     const referenced = new Set<number>();
@@ -1438,8 +1449,8 @@ const snapshot =
 if (additionalRevision !== undefined) {
   referenced.add(additionalRevision);
 }
-    const result =
-      new Map<number, ActivityHistoricalEventDto>();
+   const result =
+  new Map<number, HistoricalEventContext>();
 
     /*
      * Follow applied revisions backwards from the
@@ -1519,11 +1530,22 @@ if (additionalRevision !== undefined) {
 
 
        if (certificate) {
-         result.set(
-        certificate.event.revision,
-        certificate.event,
-      );
-    }
+  const historical = result.get(
+    certificate.event.revision,
+  );
+
+  result.set(
+    certificate.event.revision,
+    {
+      ...certificate.event,
+      ...(historical?.description !== undefined &&
+      historical.title === certificate.event.title &&
+      historical.category === certificate.event.category
+        ? { description: historical.description }
+        : {}),
+    },
+  );
+}
 
     return [...result.values()].sort(
       (left, right) =>
@@ -1621,11 +1643,14 @@ if (additionalRevision !== undefined) {
       withdrawals:
         this.withdrawals(registration),
 
-      historicalEvents: this.historicalEvents(
-        registration,
-        history,
-        certificate,
-      ),
+     historicalEvents: this.historicalEvents(
+  registration,
+  history,
+  certificate,
+).map((historical) => {
+  const { description, ...activity } = historical;
+  return activity;
+}),
     };
   }
 
@@ -1818,11 +1843,17 @@ async getOwnVerifiedAttendanceSources(
             this.invalidActivity();
           }
 
-          sources.push({
+                   sources.push({
             sourceId: record.id,
             registrationId: registration.id,
             kind: 'EVENT_ATTENDANCE',
             eventTitle: title,
+            eventCategory: historical
+              ? historical.category
+              : event.category,
+           eventDescription: historical
+            ? historical.description ?? null
+            : event.description,
             clubName: event.club.name,
             participationType:
               attendance.participationType,

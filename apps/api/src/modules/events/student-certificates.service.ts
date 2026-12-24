@@ -19,6 +19,7 @@ import {
   StudentEventActivityService,
 } from './student-event-activity.service';
 import {
+  EventCategory,
   Prisma,
 } from '../../generated/prisma/client';
 
@@ -415,7 +416,8 @@ async getOwnVerifiedCertificateSources(
             sourceId: detail.id,
             registrationId: certificate.registrationId,
             kind: 'CERTIFICATE',
-            eventTitle: detail.event.title,
+           eventTitle: detail.event.title,
+            eventCategory: detail.event.category as EventCategory,
             clubName: detail.primaryClub.name,
             participationType:
               detail.participationType,

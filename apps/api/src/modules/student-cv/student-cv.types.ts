@@ -1,3 +1,4 @@
+import type { EventCategory } from '../../generated/prisma/client';
 export const STUDENT_CV_SCHEMA_VERSION = 2;
 
 export const STUDENT_CV_LIMITS = {
@@ -122,6 +123,8 @@ export interface StudentCvEventAttendanceSource {
   registrationId: string;
   kind: 'EVENT_ATTENDANCE';
   eventTitle: string;
+  eventCategory: EventCategory;
+  eventDescription: string | null;
   clubName: string;
   participationType: StudentCvParticipationType;
   startDate: string;
@@ -133,6 +136,7 @@ export interface StudentCvCertificateSource {
   registrationId: string;
   kind: 'CERTIFICATE';
   eventTitle: string;
+  eventCategory: EventCategory;
   clubName: string;
   participationType: StudentCvParticipationType;
   issuedAt: string;

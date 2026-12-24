@@ -510,8 +510,10 @@ describe('verified attendance and issuance', () => {
             registrationId: c.registrationId,
             kind: 'EVENT_ATTENDANCE',
             clubName: f.primary.name,
-            eventTitle: a.event.title,
-            participationType: role,
+           eventTitle: a.event.title,
+eventCategory: a.event.category,
+eventDescription: a.event.description,
+participationType: role,
             startDate: a.event.startDate!.toISOString().slice(0, 10),
             endDate: a.event.endDate!.toISOString().slice(0, 10),
           }))
@@ -521,11 +523,12 @@ describe('verified attendance and issuance', () => {
         [...certs]
           .sort((x, y) => +y.issuedAt - +x.issuedAt || y.id.localeCompare(x.id))
          .map((c) => ({
-  sourceId: c.id,
-  registrationId: c.registrationId,
-  kind: 'CERTIFICATE',
+            sourceId: c.id,
+            registrationId: c.registrationId,
+            kind: 'CERTIFICATE',
             clubName: f.primary.name,
-            eventTitle: a.event.title,
+           eventTitle: a.event.title,
+            eventCategory: a.event.category,
             participationType: role,
             issuedAt: c.issuedAt.toISOString(),
           })),
@@ -833,6 +836,7 @@ await put(reusable).expect(200);
       data: {
         revision: event.revision + 1,
         title: 'Changed',
+        description: 'New description that must not appear in historical evidence',
         startDate: new Date('2030-01-01'),
         endDate: new Date('2030-01-02'),
       },
@@ -844,6 +848,8 @@ await put(reusable).expect(200);
       {
         sourceId: cert.attendanceId,
         eventTitle: event.title,
+        eventCategory: event.category,
+        eventDescription: null,
         startDate: event.startDate!.toISOString().slice(0, 10),
       },
     ]);
@@ -856,6 +862,7 @@ await put(reusable).expect(200);
       eventId: id,
       revision: 2,
       title: event.title,
+      description: 'Original verified workshop description',
       category: event.category,
       startsAt: event.startsAt!.toISOString(),
       endsAt: event.endsAt!.toISOString(),
@@ -878,15 +885,100 @@ await put(reusable).expect(200);
     }
     await p.event.update({
       where: { id },
-      data: { revision: 3, title: 'New' },
+      data: {
+        revision: 3,
+        title: 'New',
+        description: 'Updated description',
+      },
     });
     expect((await get()).eventAttendances).toMatchObject([
       {
         eventTitle: event.title,
+        eventCategory: event.category,
+        eventDescription: snapshot.description,
         startDate: snapshot.startDate,
         endDate: snapshot.endDate,
       },
     ]);
+  });
+    it('preserves verified historical descriptions alongside certificate evidence', async () => {
+    const { id, event, cert } = await earned();
+
+    const historicalDescription =
+      'Original verified technical workshop description';
+
+    const snapshot = {
+      eventId: id,
+      revision: event.revision,
+      title: event.title,
+      category: event.category,
+      description: historicalDescription,
+      startsAt: event.startsAt!.toISOString(),
+      endsAt: event.endsAt!.toISOString(),
+      startDate: event.startDate!.toISOString().slice(0, 10),
+      endDate: event.endDate!.toISOString().slice(0, 10),
+    };
+
+    await p.eventRevision.create({
+      data: {
+        eventId: id,
+        baseRevision: event.revision - 1,
+        proposedRevision: event.revision,
+        round: 1,
+        createdById: f.admin.account.id,
+        state: 'APPLIED',
+        snapshot,
+      },
+    });
+
+    await p.eventRevision.create({
+      data: {
+        eventId: id,
+        baseRevision: event.revision,
+        proposedRevision: event.revision + 1,
+        round: 1,
+        createdById: f.admin.account.id,
+        state: 'APPLIED',
+        snapshot: {
+          ...snapshot,
+          revision: event.revision + 1,
+          title: 'Updated event',
+          description: 'Updated event description',
+        },
+      },
+    });
+
+    await p.event.update({
+      where: { id },
+      data: {
+        revision: event.revision + 1,
+        title: 'Updated event',
+        description: 'Updated event description',
+      },
+    });
+
+    const result = await get();
+
+    expect(result.eventAttendances).toMatchObject([
+      {
+        sourceId: cert.attendanceId,
+        registrationId: cert.registrationId,
+        eventTitle: event.title,
+        eventCategory: event.category,
+        eventDescription: historicalDescription,
+      },
+    ]);
+
+    expect(result.certificates).toMatchObject([
+      {
+        sourceId: cert.id,
+        registrationId: cert.registrationId,
+        eventTitle: event.title,
+        eventCategory: event.category,
+      },
+    ]);
+
+    expect(result.warnings).toEqual([]);
   });
   it('retains legacy issuance and rejects a missing participant as a source', async () => {
     const { cert, id } = await earned();

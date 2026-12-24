@@ -19,7 +19,9 @@ import {
   type StudentCvSaveRequest,
 } from '../src/modules/student-cv/student-cv.types';
 import { CertificatePdfService } from '../src/modules/events/certificate-pdf.service';
-
+import {
+  consolidateStudentCvEventAchievements,
+} from '../src/modules/student-cv/student-cv-achievements';
 jest.setTimeout(60000);
 let app: INestApplication,
   p: PrismaService,
@@ -460,6 +462,80 @@ describe('membership and leadership', () => {
 });
 
 describe('verified attendance and issuance', () => {
+    it('consolidates verified attendance and certificates by registration identity', async () => {
+    const a = await earned();
+    const b = await earned();
+
+    const result = await get();
+
+    const achievements =
+      consolidateStudentCvEventAchievements(
+        result.eventAttendances,
+        result.certificates,
+      );
+
+    expect(achievements).toHaveLength(2);
+
+    expect(
+      achievements.map((item) => item.registrationId).sort(),
+    ).toEqual(
+      [a.cert.registrationId, b.cert.registrationId].sort(),
+    );
+
+    for (const { cert, event } of [a, b]) {
+      expect(achievements).toContainEqual({
+        registrationId: cert.registrationId,
+
+        eventTitle: event.title,
+        eventCategory: event.category,
+        eventDescription: event.description,
+
+        clubName: f.primary.name,
+        participationType: 'ATTENDEE',
+
+        startDate: event.startDate!.toISOString().slice(0, 10),
+        endDate: event.endDate!.toISOString().slice(0, 10),
+
+        attendanceSourceId: cert.attendanceId,
+
+        certificate: {
+          sourceId: cert.id,
+          issuedAt: cert.issuedAt.toISOString(),
+        },
+      });
+    }
+
+    expect(result.warnings).toEqual([]);
+  });
+    it('consolidates finalized attendance without requiring certificate issuance', async () => {
+    const { id, attendee, event } = await f.fixture();
+
+    await f.mark(id, attendee.id).expect(200);
+    await f.finalize(id);
+
+    const result = await get();
+
+    expect(result.certificates).toEqual([]);
+
+    const achievements =
+      consolidateStudentCvEventAchievements(
+        result.eventAttendances,
+        result.certificates,
+      );
+
+    expect(achievements).toHaveLength(1);
+
+    expect(achievements[0]).toMatchObject({
+      registrationId: attendee.id,
+      eventTitle: event.title,
+      eventCategory: event.category,
+      eventDescription: event.description,
+      participationType: 'ATTENDEE',
+      certificate: null,
+    });
+
+    expect(result.warnings).toEqual([]);
+  });
   it('combines four ordered, private categories without rendering or mutating records', async () => {
     const a = await earned(),
       b = await earned();

@@ -141,7 +141,25 @@ export interface StudentCvCertificateSource {
   participationType: StudentCvParticipationType;
   issuedAt: string;
 }
+// Consolidated verified event achievements
 
+export interface StudentCvEventAchievement {
+  registrationId: string;
+  eventTitle: string;
+  eventCategory: EventCategory;
+  eventDescription: string | null;
+  clubName: string;
+  participationType: StudentCvParticipationType;
+  startDate: string;
+  endDate: string | null;
+
+  attendanceSourceId: string;
+
+  certificate: {
+    sourceId: string;
+    issuedAt: string;
+  } | null;
+}
 export type StudentCvVerifiedSource =
   | StudentCvMembershipSource
   | StudentCvBoardAppointmentSource

@@ -144,7 +144,12 @@ import {
     EventFinancesService,
     EventInvitationsService,
     EventNotificationsService,
-    EventAttendanceAttemptsService,
+      EventAttendanceAttemptsService,
+  ],
+
+  exports: [
+    StudentEventActivityService,
+    StudentCertificatesService,
   ],
 })
 export class EventsModule {}

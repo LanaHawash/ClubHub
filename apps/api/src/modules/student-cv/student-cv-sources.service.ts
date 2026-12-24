@@ -95,6 +95,11 @@ export class StudentCvSourcesService {
       identity,
     };
   }
+  async getStudentId(accountId: string): Promise<string> {
+  const student = await this.resolveStudent(accountId);
+
+  return student.studentId;
+}
 
   async getUniversityIdentity(
     accountId: string,

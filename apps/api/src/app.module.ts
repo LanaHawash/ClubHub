@@ -5,7 +5,7 @@ import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
 
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-
+import { StudentCvModule } from './modules/student-cv/student-cv.module';
 import { PrismaModule } from './shared/prisma/prisma.module';
 import { UniversityModule } from './modules/university/university.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -41,8 +41,9 @@ StudentsModule,
 PaymentsModule,
     EventsModule,
     NotificationsModule,
-    MessagesModule,
+       MessagesModule,
     AnnouncementsModule,
+    StudentCvModule,
   ],
 
   controllers: [AppController],

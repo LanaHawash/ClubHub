@@ -14,7 +14,10 @@ import { assertConnectedTestDatabase } from './helpers/test-database-safety';
 import { PrismaService } from '../src/shared/prisma/prisma.service';
 import { StudentCvService } from '../src/modules/student-cv/student-cv.service';
 import { StudentCvSourcesService } from '../src/modules/student-cv/student-cv-sources.service';
-import { createEmptyStudentCvContent as empty } from '../src/modules/student-cv/student-cv.types';
+import {
+  createEmptyStudentCvContent as empty,
+  type StudentCvSaveRequest,
+} from '../src/modules/student-cv/student-cv.types';
 import { CertificatePdfService } from '../src/modules/events/certificate-pdf.service';
 
 jest.setTimeout(60000);
@@ -26,9 +29,15 @@ let app: INestApplication,
   me: string,
   sid: string;
 const path = '/students/me/cv';
-const body = (version = 0, summary?: string) => ({
+const body = (
+  version = 0,
+  summary?: string,
+): StudentCvSaveRequest => ({
   version,
-  content: { ...empty(), personalDetails: summary ? { summary } : {} },
+  content: {
+    ...empty(),
+    personalDetails: summary ? { summary } : {},
+  },
 });
 const put = (data: object, token = f.studentToken) =>
   request(app.getHttpServer())
@@ -41,6 +50,12 @@ const draft = (studentId = sid) => ({
   studentId,
   content: JSON.parse(JSON.stringify(empty())),
 });
+const emptySources = () => ({
+  memberships: [],
+  boardAppointments: [],
+  eventAttendances: [],
+  certificates: [],
+});
 const sections = [
   'memberships',
   'boardAppointments',
@@ -48,10 +63,23 @@ const sections = [
   'certificates',
 ] as const;
 type Section = (typeof sections)[number];
-function choose(section: Section, sourceId: string, version = 0) {
+function choose(
+  section: Section,
+  sourceId: string,
+  version = 0,
+) {
   const dto = body(version);
-  dto.content.verifiedSelections[section].push({ sourceId });
-  return dto;
+
+  return {
+    ...dto,
+    content: {
+      ...dto.content,
+      verifiedSelections: {
+        ...emptySources(),
+        [section]: [{ sourceId }],
+      },
+    },
+  };
 }
 async function earned() {
   const r = await f.fixture();
@@ -148,7 +176,7 @@ describe('HTTP and account boundaries', () => {
         majorName: s.major.name,
         facultyName: s.major.faculty.name,
       },
-      ...empty().verifiedSelections,
+      ...emptySources(),
       warnings: [],
     });
     const initial = {
@@ -196,6 +224,56 @@ describe('HTTP and account boundaries', () => {
     }
     expect(await row()).toBeNull();
   });
+
+    it.each([
+    'verifiedSelections',
+    'manualSections',
+    'memberships',
+    'boardAppointments',
+    'eventAttendances',
+    'certificates',
+    'generatedCv',
+    'excludedSources',
+    'template',
+  ])(
+    'rejects persistent non-reusable content %s',
+    async (field) => {
+      const dto = body();
+
+      await put({
+        ...dto,
+        content: {
+          ...dto.content,
+          [field]: [],
+        },
+      }).expect(400);
+
+      expect(await row()).toBeNull();
+    },
+  );
+
+  it('rejects forged authoritative education information', async () => {
+    for (const field of [
+      'universityName',
+      'majorName',
+      'facultyName',
+    ]) {
+      const dto = body();
+
+      await put({
+        ...dto,
+        content: {
+          ...dto.content,
+          education: {
+            [field]: 'forged',
+          },
+        },
+      }).expect(400);
+
+      expect(await row()).toBeNull();
+    }
+  });
+
   it('prevents prototype keys from persisting or changing ownership', async () => {
     const dto = JSON.parse(
       JSON.stringify(body()).replace(
@@ -212,7 +290,7 @@ describe('HTTP and account boundaries', () => {
   });
   it('enforces default body limit before version or persistence', async () => {
     const dto = body();
-    dto.content.manualSections.projects = Array.from({ length: 50 }, () => ({
+    dto.content.projects = Array.from({ length: 50 }, () => ({
       id: randomUUID(),
       title: 'x',
       ongoing: false,
@@ -316,9 +394,7 @@ describe('membership and leadership', () => {
       choose('memberships', future.id),
       choose('boardAppointments', next.id),
     ])
-      await expect(cv.saveDraft(me, dto)).rejects.toMatchObject({
-        status: 400,
-      });
+          await put(dto).expect(400);
     expect(await row()).toBeNull();
   });
   it('does not substitute paid, pending or canceled applications or qualified nominations for earned records', async () => {
@@ -379,7 +455,7 @@ describe('membership and leadership', () => {
       ).rejects.toThrow(/s6_nomination_qualification_check/);
       await p.boardNomination.create({ data: nomination });
     }
-    expect(await get()).toMatchObject(empty().verifiedSelections);
+    expect(await get()).toMatchObject(emptySources());
   });
 });
 
@@ -457,12 +533,7 @@ describe('verified attendance and issuance', () => {
     expect(render).not.toHaveBeenCalled();
     expect(probe).not.toHaveBeenCalled();
     const dto = body();
-    for (const k of sections)
-      dto.content.verifiedSelections[k].push({
-        sourceId: result[k][0].sourceId,
-        description: 'My contribution',
-      });
-    dto.content.manualSections.projects = [
+    dto.content.projects = [
       { id: randomUUID(), title: 'Self-reported', ongoing: false },
     ];
     expect((await put(dto, f.admin.token).expect(200)).body.content).toEqual(
@@ -503,7 +574,7 @@ describe('verified attendance and issuance', () => {
         },
       });
     }
-    expect(await get()).toMatchObject(empty().verifiedSelections);
+    expect(await get()).toMatchObject(emptySources());
     for (const id of [mark.id, a.attendee.id])
       await put(choose('eventAttendances', id)).expect(400);
     await f.finalize(b.id);
@@ -511,8 +582,19 @@ describe('verified attendance and issuance', () => {
       eventAttendances: [{ sourceId: mark.id }],
       certificates: [],
     });
-    await put(choose('certificates', mark.id)).expect(400);
-    await put(choose('eventAttendances', mark.id)).expect(200);
+   await put(
+  choose('certificates', mark.id),
+).expect(400);
+
+await put(
+  choose('eventAttendances', mark.id),
+).expect(400);
+
+expect(await row()).toBeNull();
+
+await put(
+  body(0, 'Reusable student information'),
+).expect(200);
   });
   it.each([
   'generation',
@@ -525,12 +607,9 @@ describe('verified attendance and issuance', () => {
     const valid = await earned();
     const a = await earned();
 
-    const selected = choose(
-      'eventAttendances',
-      a.cert.attendanceId,
-    );
+    const reusable = body(0, 'Computer engineering student');
 
-    await put(selected).expect(200);
+await put(reusable).expect(200);
 
     const prior = await row();
 
@@ -588,43 +667,35 @@ describe('verified attendance and issuance', () => {
 
     await f.get('/students/me/activity').expect(409);
 
-    expect(
-      (
-        await put({
-          ...selected,
-          version: 1,
-        }).expect(400)
-      ).body.code,
-    ).toBe('STUDENT_CV_SOURCE_UNAVAILABLE');
+       expect(await row()).toEqual(prior);
 
     expect(
-      (
-        await put(
-          choose('certificates', a.cert.id, 1),
-        ).expect(400)
-      ).body.code,
-    ).toBe('STUDENT_CV_SOURCE_UNAVAILABLE');
+      (await f.own(path)).body.content,
+    ).toEqual(reusable.content);
+
+    await put(
+      choose('eventAttendances', a.cert.attendanceId, 1),
+    ).expect(400);
+
+    await put(
+      choose('certificates', a.cert.id, 1),
+    ).expect(400);
+
+    await put(
+      choose('eventAttendances', valid.cert.attendanceId, 1),
+    ).expect(400);
 
     expect(await row()).toEqual(prior);
 
-    expect(
-      (await f.own(path)).body.content.verifiedSelections
-        .eventAttendances,
-    ).toEqual([
-      { sourceId: a.cert.attendanceId },
-    ]);
+    const updated = body(1, 'Updated student information');
 
-    await put(body(1, 'Manual experience')).expect(200);
+    await put(updated).expect(200);
 
     expect((await row())?.version).toBe(2);
 
-    await put(
-      choose(
-        'eventAttendances',
-        valid.cert.attendanceId,
-        2,
-      ),
-    ).expect(200);
+    expect(
+      (await f.own(path)).body.content,
+    ).toEqual(updated.content);
   },
 );
  it.each([
@@ -689,22 +760,25 @@ describe('verified attendance and issuance', () => {
       }),
     ]);
 
-    expect(
-      (
         await put(
-          choose('certificates', cert.id),
-        ).expect(400)
-      ).body.code,
-    ).toBe('STUDENT_CV_SOURCE_UNAVAILABLE');
+      choose('certificates', cert.id),
+    ).expect(400);
+
+    await put(
+      choose('eventAttendances', cert.attendanceId),
+    ).expect(400);
 
     expect(await row()).toBeNull();
 
-    await put(
-      choose(
-        'eventAttendances',
-        cert.attendanceId,
-      ),
-    ).expect(200);
+    const reusable = body(0, 'Reusable student information');
+
+    await put(reusable).expect(200);
+
+    expect((await row())?.version).toBe(1);
+
+    expect(
+      (await f.own(path)).body.content,
+    ).toEqual(reusable.content);
   },
 );
   it('keeps issuance title independent of subsequent live edits and unavailable template', async () => {
@@ -903,7 +977,7 @@ it.each([
   'attendance',
   'certificate',
 ] as const)(
-  'does not suppress unexpected %s service failures',
+ 'propagates unexpected %s source failures without blocking reusable information saves',
   async (kind) => {
     const failure = new Error(
       'Unexpected evidence service failure',
@@ -921,42 +995,108 @@ it.each([
       ).mockRejectedValue(failure);
     }
 
-    await expect(get()).rejects.toBe(failure);
-
-    await expect(
-      cv.saveDraft(me, body()),
-    ).rejects.toBe(failure);
+        await expect(get()).rejects.toBe(failure);
 
     expect(await row()).toBeNull();
+
+    const reusable = body(0, 'Reusable student information');
+
+    const saved = await cv.saveDraft(me, reusable);
+
+    expect(saved.exists).toBe(true);
+    expect(saved.version).toBe(1);
+    expect(saved.content).toEqual(reusable.content);
+
+    expect((await row())?.content).toEqual(reusable.content);
+
+    await expect(get()).rejects.toBe(failure);
   },
 );
 });
 
-describe('draft integrity', () => {
-  it('round trips multilingual manual data across service recreation, clears and enforces versions', async () => {
+describe('reusable information integrity', () => {
+    it('round trips reusable information across service recreation, clears and enforces versions', async () => {
     const dto = body(0, 'مرحبا 🌍\nHello');
-    dto.content.manualSections.projects.push({
+
+    dto.content.personalDetails.contactEmail =
+      'student@example.org';
+
+    dto.content.education = {
+      gpa: 3.5,
+      gpaScale: 4,
+      graduationDate: '2027-06-30',
+      graduationStatus: 'EXPECTED',
+    };
+
+    dto.content.projects.push({
       id: randomUUID(),
       title: 'مشروع',
       ongoing: true,
+      startDate: '2026-09-01',
+      description: 'University software project',
+      projectUrl: 'https://example.org/project',
     });
+
+    dto.content.skills = [
+      'TypeScript',
+      'Teamwork',
+    ];
+
+    dto.content.languages = [
+      {
+        name: 'Arabic',
+        proficiency: 'Native',
+      },
+      {
+        name: 'English',
+      },
+    ];
+
     const a = (await put(dto).expect(200)).body;
-    expect(a).toMatchObject({ version: 1, exists: true, content: dto.content });
-    expect(await new StudentCvService(p, sources).getDraft(me)).toEqual(a);
-    expect(await p.studentCvDraft.count({ where: { studentId: sid } })).toBe(1);
-    for (const version of [0, 2])
-      expect((await put(body(version)).expect(409)).body.code).toBe(
-        'STUDENT_CV_VERSION_CONFLICT',
-      );
+
+    expect(a).toMatchObject({
+      version: 1,
+      exists: true,
+      content: dto.content,
+    });
+
+    expect((await row())?.content).toEqual(dto.content);
+
+    expect(
+      await new StudentCvService(p, sources).getDraft(me),
+    ).toEqual(a);
+
+    expect(
+      await p.studentCvDraft.count({
+        where: { studentId: sid },
+      }),
+    ).toBe(1);
+
+    for (const version of [0, 2]) {
+      expect(
+        (await put(body(version)).expect(409)).body.code,
+      ).toBe('STUDENT_CV_VERSION_CONFLICT');
+    }
+
     expect((await f.own(path)).body).toEqual(a);
+
     const b = (await put(body(1)).expect(200)).body;
+
     expect(b).toMatchObject({
       content: empty(),
       version: 2,
       createdAt: a.createdAt,
     });
-    expect(Date.parse(b.updatedAt)).toBeGreaterThan(Date.parse(a.updatedAt));
-    expect((await put(body(2)).expect(200)).body.version).toBe(3);
+
+    expect(
+      Date.parse(b.updatedAt),
+    ).toBeGreaterThan(
+      Date.parse(a.updatedAt),
+    );
+
+    expect(
+      (await put(body(2)).expect(200)).body.version,
+    ).toBe(3);
   });
   it('stops before signed integer overflow', async () => {
     await p.studentCvDraft.create({
@@ -978,7 +1118,7 @@ describe('draft integrity', () => {
         mode === 'scalar'
           ? 'secret'
           : mode === 'schema'
-            ? { ...empty(), schemaVersion: 2 }
+            ? { ...empty(), schemaVersion: 1 }
             : {
                 ...empty(),
                 personalDetails:
@@ -1022,44 +1162,125 @@ describe('draft integrity', () => {
     await p.universityStudent.delete({ where: { id } });
     expect(await p.studentCvDraft.findUnique({ where })).toBeNull();
   });
-  it.each(sections)(
-    'accepts owned %s alone and rejects fabricated, duplicate, foreign or miscategorized ids atomically',
+   it.each(sections)(
+    'rejects persistent %s selections regardless of source ownership',
     async (k) => {
       await earned();
+
       const admin = f.admin.account.id;
       const all = await cv.getSources(admin);
       const id = all[k][0].sourceId;
-      await put(choose(k, id), f.admin.token).expect(200);
+
+      await put(
+        body(0, 'Private reusable information'),
+        f.admin.token,
+      ).expect(200);
+
       const prior = await cv.getDraft(admin);
+
       for (const invalid of [
+        id,
         randomUUID(),
         all[sections.find((s) => s !== k)!][0].sourceId,
       ]) {
-        const response = await put(choose(k, invalid, 1), f.admin.token).expect(
-          400,
-        );
-        expect(response.body).toMatchObject({
-          code: 'STUDENT_CV_SOURCE_UNAVAILABLE',
-          unavailableSelections: [{ section: k, sourceId: invalid }],
-        });
+        await put(
+          choose(k, invalid, 1),
+          f.admin.token,
+        ).expect(400);
+
+        expect(
+          await cv.getDraft(admin),
+        ).toEqual(prior);
       }
+
       const dup = choose(k, id, 1);
-      dup.content.verifiedSelections[k].push({ sourceId: id.toUpperCase() });
-      await put(dup, f.admin.token).expect(400);
-      await put(choose(k, id)).expect(400);
-      expect(await cv.getDraft(admin)).toEqual(prior);
+
+      const duplicateRequest = {
+        ...dup,
+        content: {
+          ...dup.content,
+          verifiedSelections: {
+            ...emptySources(),
+            [k]: [
+              { sourceId: id },
+              { sourceId: id.toUpperCase() },
+            ],
+          },
+        },
+      };
+
+      await put(
+        duplicateRequest,
+        f.admin.token,
+      ).expect(400);
+
+      await put(
+        choose(k, id),
+      ).expect(400);
+
+      expect(
+        await cv.getDraft(admin),
+      ).toEqual(prior);
+
       expect(await row()).toBeNull();
     },
   );
-  it('keeps unavailable references on read, requires explicit removal on save', async () => {
+   it('retrieves fresh evidence without modifying reusable information', async () => {
     const { cert } = await earned();
-    const dto = choose('certificates', cert.id);
-    const a = (await put(dto).expect(200)).body;
-    await p.certificate.delete({ where: { id: cert.id } });
-    expect((await f.own(path)).body).toEqual(a);
-    await put({ ...dto, version: 1 }).expect(400);
-    expect((await f.own(path)).body).toEqual(a);
-    expect((await put(body(1)).expect(200)).body.content).toEqual(empty());
+
+    const dto = body(0, 'Reusable student information');
+
+    const saved = (await put(dto).expect(200)).body;
+
+    const prior = await row();
+
+    expect(
+      (await get()).certificates,
+    ).toContainEqual(
+      expect.objectContaining({
+        sourceId: cert.id,
+      }),
+    );
+
+    await p.certificate.delete({
+      where: { id: cert.id },
+    });
+
+    const latest = await get();
+
+    expect(
+      latest.certificates.map(
+        (item) => item.sourceId,
+      ),
+    ).not.toContain(cert.id);
+
+    expect(
+      (await f.own(path)).body,
+    ).toEqual(saved);
+
+    expect(await row()).toEqual(prior);
+
+    await put(
+      choose('certificates', cert.id, 1),
+    ).expect(400);
+
+    expect(await row()).toEqual(prior);
+
+    const updated = body(
+      1,
+      'Updated reusable information',
+    );
+
+    const response = (
+      await put(updated).expect(200)
+    ).body;
+
+    expect(response.version).toBe(2);
+    expect(response.content).toEqual(updated.content);
+
+    expect((await row())?.content).toEqual(
+      updated.content,
+    );
   });
 });
 
@@ -1139,40 +1360,10 @@ describe('controlled interleavings', () => {
     1,
   ]);
 });
-  function rendezvous() {
-  let release!: () => void;
-  let count = 0;
-
-  const wait = new Promise<void>(resolve => {
-    release = resolve;
-  });
-
-  const read = sources.getSources.bind(sources);
-
-  jest.spyOn(
-    sources,
-    'getSources',
-  ).mockImplementation(async (id, tx) => {
-    const result = await read(id, tx);
-
-    const call = ++count;
-
-    if (call === 2) {
-      release();
-    }
-
-    if (call <= 2) {
-      await wait;
-    }
-
-    return result;
-  });
-}
   it.each([0, 1])(
     'only one HTTP save wins from version %i',
     async (version) => {
       if (version) await put(body()).expect(200);
-      rendezvous();
       const pair = await Promise.all(
         ['one', 'two'].map((text) => put(body(version, text))),
       );
@@ -1189,7 +1380,6 @@ describe('controlled interleavings', () => {
     },
   );
   it('allows independent concurrent creators', async () => {
-    rendezvous();
     await Promise.all([
       put(body(0, 'one')).expect(200),
       put(body(0, 'two'), f.admin.token).expect(200),
@@ -1240,63 +1430,41 @@ describe('controlled interleavings', () => {
       expect(await row()).toEqual(prior);
     },
   );
-  it.each([
-  'disable',
-  'invalidate',
-])(
-  'does not commit after a concurrent %s between source read and persistence',
-  async action => {
-    const { cert } = await earned();
 
-    const read =
-      sources.getSources.bind(sources);
+    it.each([0, 1])(
+    'does not retrieve extracurricular sources when saving reusable information from version %i',
+    async (version) => {
+      if (version) {
+        await put(body()).expect(200);
+      }
 
-    const hook = jest.spyOn(
-      sources,
-      'getSources',
-    ).mockImplementationOnce(
-      async (id, tx) => {
-        const snapshot = await read(id, tx);
+      const hook = jest
+        .spyOn(sources, 'getSources')
+        .mockRejectedValue(
+          new Error('Unexpected source retrieval'),
+        );
 
-        if (action === 'disable') {
-          await p.account.update({
-            where: {
-              id: me,
-            },
-
-            data: {
-              status: 'DISABLED',
-            },
-          });
-        } else {
-          await p.certificate.delete({
-            where: {
-              id: cert.id,
-            },
-          });
-        }
-
-        return snapshot;
-      },
-    );
-
-    const response = await put(
-      choose('certificates', cert.id),
-    );
-
-    expect(hook).toHaveBeenCalled();
-
-    expect(response.status).toBe(
-      action === 'disable' ? 403 : 400,
-    );
-
-    if (action === 'invalidate') {
-      expect(response.body.code).toBe(
-        'STUDENT_CV_SOURCE_UNAVAILABLE',
+      const dto = body(
+        version,
+        'Independent reusable information',
       );
-    }
 
-    expect(await row()).toBeNull();
-  },
-);
+      const response = (
+        await put(dto).expect(200)
+      ).body;
+
+      expect(hook).not.toHaveBeenCalled();
+
+      expect(response.version).toBe(version + 1);
+      expect(response.content).toEqual(dto.content);
+
+      expect((await row())?.content).toEqual(
+        dto.content,
+      );
+
+      expect(await cv.getDraft(me)).toEqual(response);
+
+      expect(hook).not.toHaveBeenCalled();
+    },
+  );
 });

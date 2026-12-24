@@ -190,6 +190,20 @@ model UniversityStudent {
   memberships            Membership[]
   membershipApplications MembershipApplication[]
   boardNominations       BoardNomination[]
+  cvDraft                StudentCvDraft?
+}
+
+model StudentCvDraft {
+  id        String @id @default(uuid()) @db.Uuid
+  studentId String @unique @db.Uuid
+
+  student UniversityStudent @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  content Json
+  version Int @default(1)
+
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
 }
 
 model Account {

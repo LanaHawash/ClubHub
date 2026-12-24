@@ -56,7 +56,9 @@ import type {
   StudentEventActivityItemDto,
   StudentEventActivityResponseDto,
 } from './dto/student-event-activity-response.dto';
-
+import type {
+  StudentCvEventAttendanceSource,
+} from '../student-cv/student-cv.types';
 const activityRegistrationSelect = {
   id: true,
   eventId: true,
@@ -1595,7 +1597,129 @@ e."endsAt" AS "exactEnd",
       ),
     };
   }
+async getOwnVerifiedAttendanceSources(
+  accountId: string,
+): Promise<StudentCvEventAttendanceSource[]> {
+  return this.prisma.$transaction(
+    async tx => {
+      await this.requireStudent(tx, accountId);
 
+      const registrations =
+        await tx.eventRegistration.findMany({
+          where: {
+            accountId,
+
+            event: {
+              status: {
+                in: ['PUBLISHED', 'CANCELLED'],
+              },
+
+              attendanceFinalizedAt: {
+                not: null,
+              },
+            },
+          },
+
+          select: activityRegistrationSelect,
+
+          orderBy: {
+            id: 'asc',
+          },
+        });
+
+      const sources: StudentCvEventAttendanceSource[] = [];
+
+      for (const registration of registrations) {
+        const attendance = this.attendance(registration);
+
+        if (
+          !attendance.finalized ||
+          attendance.state !== 'PRESENT' ||
+          attendance.generation === null ||
+          attendance.eventRevision === null ||
+          attendance.participationType === null
+        ) {
+          continue;
+        }
+
+        const record = registration.attendanceRecords.find(
+          item =>
+            item.generation === attendance.generation &&
+            item.eventRevision === attendance.eventRevision &&
+            item.participationType === attendance.participationType,
+        );
+
+        if (!record) {
+          this.invalidActivity();
+        }
+
+        const event = registration.event;
+
+        const historicalEvents = this.historicalEvents(
+          registration,
+          this.registrationHistory(registration),
+          null,
+        );
+
+        const historical =
+          attendance.eventRevision === event.revision
+            ? null
+            : historicalEvents.find(
+                item =>
+                  item.revision === attendance.eventRevision,
+              );
+
+        if (
+          attendance.eventRevision !== event.revision &&
+          !historical
+        ) {
+          this.invalidActivity();
+        }
+
+        const title = historical
+          ? historical.title
+          : event.title;
+
+        const startDate = historical
+          ? historical.startDate ?? historical.startsAt
+          : event.startDate?.toISOString().slice(0, 10) ??
+            event.startsAt?.toISOString() ??
+            null;
+
+        const endDate = historical
+          ? historical.endDate ?? historical.endsAt
+          : event.endDate?.toISOString().slice(0, 10) ??
+            event.endsAt?.toISOString() ??
+            null;
+
+        if (!startDate) {
+          this.invalidActivity();
+        }
+
+        sources.push({
+          sourceId: record.id,
+          kind: 'EVENT_ATTENDANCE',
+          eventTitle: title,
+          clubName: event.club.name,
+          participationType: attendance.participationType,
+          startDate,
+          endDate,
+        });
+      }
+
+      return sources.sort(
+        (left, right) =>
+          right.startDate.localeCompare(left.startDate) ||
+          left.sourceId.localeCompare(right.sourceId),
+      );
+    },
+
+    {
+      isolationLevel:
+        Prisma.TransactionIsolationLevel.RepeatableRead,
+    },
+  );
+}
     async getOwnActivity(
     accountId: string,
     query: StudentEventActivityQueryDto,

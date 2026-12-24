@@ -1,10 +1,13 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-
+import type {
+  StudentCvCertificateSource,
+} from '../student-cv/student-cv.types';
 import {
   Prisma,
 } from '../../generated/prisma/client';
@@ -332,6 +335,73 @@ if (snapshot.version === 2) {
     };
   }
 
+
+  async getOwnVerifiedCertificateSources(
+  accountId: string,
+): Promise<StudentCvCertificateSource[]> {
+  return this.prisma.$transaction(
+    async tx => {
+      const account = await tx.account.findUnique({
+        where: {
+          id: accountId,
+        },
+
+        select: {
+          role: true,
+          status: true,
+          universityStudentId: true,
+        },
+      });
+
+      if (
+        !account ||
+        account.role !== 'STUDENT' ||
+        account.status !== 'ACTIVE' ||
+        !account.universityStudentId
+      ) {
+        throw new ForbiddenException(
+          'An active student account is required.',
+        );
+      }
+
+      const certificates = await tx.certificate.findMany({
+        where: {
+          registration: {
+            accountId,
+          },
+        },
+
+        select: certificateSelect,
+
+        orderBy: [
+          { issuedAt: 'desc' },
+          { id: 'desc' },
+        ],
+      });
+
+      return certificates.map(
+        (certificate): StudentCvCertificateSource => {
+          const detail =
+            this.toCertificateDetail(certificate);
+
+          return {
+            sourceId: detail.id,
+            kind: 'CERTIFICATE',
+            eventTitle: detail.event.title,
+            clubName: detail.primaryClub.name,
+            participationType: detail.participationType,
+            issuedAt: detail.issuedAt,
+          };
+        },
+      );
+    },
+
+    {
+      isolationLevel:
+        Prisma.TransactionIsolationLevel.RepeatableRead,
+    },
+  );
+}
   async listOwnCertificates(
     accountId: string,
     query: StudentCertificatesQueryDto,

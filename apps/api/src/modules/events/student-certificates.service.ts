@@ -411,8 +411,9 @@ async getOwnVerifiedCertificateSources(
               certificate.id,
             );
 
-          sources.push({
+         sources.push({
             sourceId: detail.id,
+            registrationId: certificate.registrationId,
             kind: 'CERTIFICATE',
             eventTitle: detail.event.title,
             clubName: detail.primaryClub.name,

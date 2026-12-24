@@ -1820,6 +1820,7 @@ async getOwnVerifiedAttendanceSources(
 
           sources.push({
             sourceId: record.id,
+            registrationId: registration.id,
             kind: 'EVENT_ATTENDANCE',
             eventTitle: title,
             clubName: event.club.name,

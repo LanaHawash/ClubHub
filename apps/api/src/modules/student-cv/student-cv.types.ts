@@ -119,6 +119,7 @@ export interface StudentCvBoardAppointmentSource {
 
 export interface StudentCvEventAttendanceSource {
   sourceId: string;
+  registrationId: string;
   kind: 'EVENT_ATTENDANCE';
   eventTitle: string;
   clubName: string;
@@ -129,6 +130,7 @@ export interface StudentCvEventAttendanceSource {
 
 export interface StudentCvCertificateSource {
   sourceId: string;
+  registrationId: string;
   kind: 'CERTIFICATE';
   eventTitle: string;
   clubName: string;

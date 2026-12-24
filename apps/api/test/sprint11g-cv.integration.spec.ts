@@ -505,8 +505,9 @@ describe('verified attendance and issuance', () => {
     ] as const) {
       expect(data.eventAttendances).toEqual(
         certs
-          .map((c) => ({
+         .map((c) => ({
             sourceId: c.attendanceId,
+            registrationId: c.registrationId,
             kind: 'EVENT_ATTENDANCE',
             clubName: f.primary.name,
             eventTitle: a.event.title,
@@ -519,15 +520,34 @@ describe('verified attendance and issuance', () => {
       expect(data.certificates).toEqual(
         [...certs]
           .sort((x, y) => +y.issuedAt - +x.issuedAt || y.id.localeCompare(x.id))
-          .map((c) => ({
-            sourceId: c.id,
-            kind: 'CERTIFICATE',
+         .map((c) => ({
+  sourceId: c.id,
+  registrationId: c.registrationId,
+  kind: 'CERTIFICATE',
             clubName: f.primary.name,
             eventTitle: a.event.title,
             participationType: role,
             issuedAt: c.issuedAt.toISOString(),
           })),
+            );
+      expect(
+        data.eventAttendances
+          .map((source: { registrationId: string }) => source.registrationId)
+          .sort(),
+      ).toEqual(
+        data.certificates
+          .map((source: { registrationId: string }) => source.registrationId)
+          .sort(),
       );
+
+      expect(
+        new Set(
+          data.eventAttendances.map(
+            (source: { registrationId: string }) =>
+              source.registrationId,
+          ),
+        ).size,
+      ).toBe(data.eventAttendances.length);
     }
     expect(await before()).toEqual(snapshot);
     expect(render).not.toHaveBeenCalled();
@@ -578,10 +598,15 @@ describe('verified attendance and issuance', () => {
     for (const id of [mark.id, a.attendee.id])
       await put(choose('eventAttendances', id)).expect(400);
     await f.finalize(b.id);
-    expect(await get()).toMatchObject({
-      eventAttendances: [{ sourceId: mark.id }],
-      certificates: [],
-    });
+   expect(await get()).toMatchObject({
+  eventAttendances: [
+    {
+      sourceId: mark.id,
+      registrationId: mark.registrationId,
+    },
+  ],
+  certificates: [],
+});
    await put(
   choose('certificates', mark.id),
 ).expect(400);

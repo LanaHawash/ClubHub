@@ -62,6 +62,7 @@ export const TEST_APPLICATION_TABLES = [
   'RefreshTokenHistory',
   'ReminderActivation',
   'SupervisorProfile',
+  'StudentCvDraft',
   'UniversityStudent',
 ] as const;
 

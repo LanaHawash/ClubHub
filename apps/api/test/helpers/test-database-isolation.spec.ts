@@ -234,8 +234,9 @@ describe('Test database isolation safety', () => {
     );
   });
 
-  it('includes all 49 reviewed application tables', () => {
-    expect(TEST_APPLICATION_TABLES).toHaveLength(49);
+  it('includes all 50 reviewed application tables', () => {
+    expect(TEST_APPLICATION_TABLES).toHaveLength(50);
+    expect(TEST_APPLICATION_TABLES).toContain('StudentCvDraft');
     for (const table of [
       'Announcement',
       'AnnouncementFacultyTarget',

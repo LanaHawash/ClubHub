@@ -31,6 +31,7 @@ import type {
   StudentCvEventAttendanceSource,
   StudentCvCertificateSource,
   StudentCvSources,
+  StudentCvSourceWarning
 } from './student-cv.types';
 
 @Injectable()
@@ -258,49 +259,64 @@ export class StudentCvSourcesService {
     );
   }
 
-  async getEventAttendances(
-    accountId: string,
-  ): Promise<StudentCvEventAttendanceSource[]> {
-    return this.eventActivity
-      .getOwnVerifiedAttendanceSources(accountId);
-  }
+async getEventAttendances(
+  accountId: string,
+  warnings: StudentCvSourceWarning[] = [],
+): Promise<StudentCvEventAttendanceSource[]> {
+  return this.eventActivity
+    .getOwnVerifiedAttendanceSources(
+      accountId,
+      warnings,
+    );
+}
 
-  async getCertificates(
-    accountId: string,
-  ): Promise<StudentCvCertificateSource[]> {
-    return this.studentCertificates
-      .getOwnVerifiedCertificateSources(accountId);
-  }
+async getCertificates(
+  accountId: string,
+  warnings: StudentCvSourceWarning[] = [],
+): Promise<StudentCvCertificateSource[]> {
+  return this.studentCertificates
+    .getOwnVerifiedCertificateSources(
+      accountId,
+      warnings,
+    );
+}
 
-  async getSources(
-    accountId: string,
-  ): Promise<StudentCvSources> {
-    const { studentId, identity } =
-      await this.resolveStudent(accountId);
+async getSources(
+  accountId: string,
+): Promise<StudentCvSources> {
+  const { studentId, identity } =
+    await this.resolveStudent(accountId);
 
-    const now = new Date();
+  const now = new Date();
 
-    const [
-      memberships,
-      boardAppointments,
-      eventAttendances,
-      certificates,
-    ] = await Promise.all([
-      this.loadMemberships(studentId, now),
+  const warnings: StudentCvSourceWarning[] = [];
 
-      this.loadBoardAppointments(studentId, now),
+  const [
+    memberships,
+    boardAppointments,
+    eventAttendances,
+    certificates,
+  ] = await Promise.all([
+    this.loadMemberships(studentId, now),
 
-      this.getEventAttendances(accountId),
+    this.loadBoardAppointments(studentId, now),
 
-      this.getCertificates(accountId),
-    ]);
+    this.getEventAttendances(accountId, warnings),
 
-    return {
-      identity,
-      memberships,
-      boardAppointments,
-      eventAttendances,
-      certificates,
-    };
-  }
+    this.getCertificates(accountId, warnings),
+  ]);
+
+  return {
+    identity,
+    memberships,
+    boardAppointments,
+    eventAttendances,
+    certificates,
+
+    warnings: warnings.sort(
+      (left, right) =>
+        left.kind.localeCompare(right.kind),
+    ),
+  };
+}
 }

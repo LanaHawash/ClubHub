@@ -7,7 +7,17 @@ import {
 } from '@nestjs/common';
 import type {
   StudentCvCertificateSource,
+  StudentCvSourceWarning,
 } from '../student-cv/student-cv.types';
+
+import {
+  isStudentCvEvidenceError,
+  addStudentCvEvidenceWarning,
+} from '../student-cv/student-cv-evidence';
+
+import {
+  StudentEventActivityService,
+} from './student-event-activity.service';
 import {
   Prisma,
 } from '../../generated/prisma/client';
@@ -67,11 +77,14 @@ type CertificateRecord =
 
 @Injectable()
 export class StudentCertificatesService {
- constructor(
+constructor(
   private readonly prisma: PrismaService,
 
   private readonly certificatePdf:
     CertificatePdfService,
+
+  private readonly eventActivity:
+    StudentEventActivityService,
 ) {}
 
   private invalidSnapshot(): never {
@@ -335,9 +348,9 @@ if (snapshot.version === 2) {
     };
   }
 
-
-  async getOwnVerifiedCertificateSources(
+async getOwnVerifiedCertificateSources(
   accountId: string,
+  warnings: StudentCvSourceWarning[] = [],
 ): Promise<StudentCvCertificateSource[]> {
   return this.prisma.$transaction(
     async tx => {
@@ -364,36 +377,60 @@ if (snapshot.version === 2) {
         );
       }
 
-      const certificates = await tx.certificate.findMany({
-        where: {
-          registration: {
-            accountId,
+      const certificates =
+        await tx.certificate.findMany({
+          where: {
+            registration: {
+              accountId,
+            },
           },
-        },
 
-        select: certificateSelect,
+          select: certificateSelect,
 
-        orderBy: [
-          { issuedAt: 'desc' },
-          { id: 'desc' },
-        ],
-      });
+          orderBy: [
+            { issuedAt: 'desc' },
+            { id: 'desc' },
+          ],
+        });
 
-      return certificates.map(
-        (certificate): StudentCvCertificateSource => {
+      const sources: StudentCvCertificateSource[] = [];
+
+      for (const certificate of certificates) {
+        try {
           const detail =
             this.toCertificateDetail(certificate);
 
-          return {
+          await this.eventActivity
+            .validateOwnCvCertificateEvidence(
+              tx,
+              accountId,
+              account.universityStudentId,
+              certificate.registrationId,
+              certificate.id,
+            );
+
+          sources.push({
             sourceId: detail.id,
             kind: 'CERTIFICATE',
             eventTitle: detail.event.title,
             clubName: detail.primaryClub.name,
-            participationType: detail.participationType,
+            participationType:
+              detail.participationType,
             issuedAt: detail.issuedAt,
-          };
-        },
-      );
+          });
+        } catch (error) {
+          if (!isStudentCvEvidenceError(error)) {
+            throw error;
+          }
+
+          addStudentCvEvidenceWarning(
+            warnings,
+            'CERTIFICATE',
+          );
+        }
+      }
+
+      return sources;
     },
 
     {

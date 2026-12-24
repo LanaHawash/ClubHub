@@ -58,7 +58,13 @@ import type {
 } from './dto/student-event-activity-response.dto';
 import type {
   StudentCvEventAttendanceSource,
+  StudentCvSourceWarning,
 } from '../student-cv/student-cv.types';
+
+import {
+  isStudentCvEvidenceError,
+  addStudentCvEvidenceWarning,
+} from '../student-cv/student-cv-evidence';
 const activityRegistrationSelect = {
   id: true,
   eventId: true,
@@ -810,9 +816,10 @@ e."endsAt" AS "exactEnd",
     );
   }
 
-  private attendance(
-    registration: ActivityRegistration,
-  ): ActivityAttendanceDto {
+ private attendance(
+  registration: ActivityRegistration,
+  allowHistoricalRevision = false,
+): ActivityAttendanceDto {
     const event = registration.event;
 
     const empty = (
@@ -842,12 +849,33 @@ e."endsAt" AS "exactEnd",
         this.invalidActivity();
       }
 
-      const snapshot =
-        parseAttendanceFinalizationSnapshot(
-          event.attendanceFinalizationSnapshot,
-          event.revision,
-          event.attendanceFinalizedAt,
-        );
+     let expectedRevision = event.revision;
+
+if (allowHistoricalRevision) {
+  const rawSnapshot = this.object(
+    event.attendanceFinalizationSnapshot,
+  );
+
+  const frozenRevision = this.positiveInteger(
+    rawSnapshot?.eventRevision,
+  );
+
+  if (
+    frozenRevision === null ||
+    frozenRevision > event.revision
+  ) {
+    this.invalidActivity();
+  }
+
+  expectedRevision = frozenRevision;
+}
+
+const snapshot =
+  parseAttendanceFinalizationSnapshot(
+    event.attendanceFinalizationSnapshot,
+    expectedRevision,
+    event.attendanceFinalizedAt,
+  );
 
       const participant =
         snapshot.participants.find(
@@ -1386,6 +1414,7 @@ e."endsAt" AS "exactEnd",
     registration: ActivityRegistration,
     history: ActivityTransitionDto[],
     certificate: ValidatedCertificate | null,
+    additionalRevision?: number,
   ): ActivityHistoricalEventDto[] {
     const event = registration.event;
 
@@ -1406,7 +1435,9 @@ e."endsAt" AS "exactEnd",
         );
       }
     }
-
+if (additionalRevision !== undefined) {
+  referenced.add(additionalRevision);
+}
     const result =
       new Map<number, ActivityHistoricalEventDto>();
 
@@ -1597,12 +1628,63 @@ e."endsAt" AS "exactEnd",
       ),
     };
   }
+
+  async validateOwnCvCertificateEvidence(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  studentId: string,
+  registrationId: string,
+  certificateId: string,
+): Promise<void> {
+  const registration =
+    await tx.eventRegistration.findFirst({
+      where: {
+        id: registrationId,
+        accountId,
+
+        event: {
+          status: {
+            in: ['PUBLISHED', 'CANCELLED'],
+          },
+        },
+      },
+
+      select: activityRegistrationSelect,
+    });
+
+  if (
+    !registration ||
+    registration.certificate?.id !== certificateId
+  ) {
+    this.invalidActivity();
+  }
+
+  const attendance = this.attendance(
+    registration,
+    true,
+  );
+
+  const certificate = this.certificate(
+    registration,
+    studentId,
+    attendance,
+  );
+
+  if (
+    !certificate ||
+    certificate.reference.id !== certificateId
+  ) {
+    this.invalidActivity();
+  }
+}
 async getOwnVerifiedAttendanceSources(
   accountId: string,
+  warnings: StudentCvSourceWarning[] = [],
 ): Promise<StudentCvEventAttendanceSource[]> {
   return this.prisma.$transaction(
     async tx => {
-      await this.requireStudent(tx, accountId);
+      const studentId =
+        await this.requireStudent(tx, accountId);
 
       const registrations =
         await tx.eventRegistration.findMany({
@@ -1630,81 +1712,130 @@ async getOwnVerifiedAttendanceSources(
       const sources: StudentCvEventAttendanceSource[] = [];
 
       for (const registration of registrations) {
-        const attendance = this.attendance(registration);
+        try {
+          const attendance = this.attendance(
+            registration,
+            true,
+          );
 
-        if (
-          !attendance.finalized ||
-          attendance.state !== 'PRESENT' ||
-          attendance.generation === null ||
-          attendance.eventRevision === null ||
-          attendance.participationType === null
-        ) {
-          continue;
-        }
+          if (
+            !attendance.finalized ||
+            attendance.state !== 'PRESENT' ||
+            attendance.generation === null ||
+            attendance.eventRevision === null ||
+            attendance.participationType === null
+          ) {
+            continue;
+          }
 
-        const record = registration.attendanceRecords.find(
-          item =>
-            item.generation === attendance.generation &&
-            item.eventRevision === attendance.eventRevision &&
-            item.participationType === attendance.participationType,
-        );
+          const record =
+            registration.attendanceRecords.find(
+              item =>
+                item.generation === attendance.generation &&
+                item.eventRevision === attendance.eventRevision &&
+                item.participationType ===
+                  attendance.participationType,
+            );
 
-        if (!record) {
-          this.invalidActivity();
-        }
+          if (!record) {
+            this.invalidActivity();
+          }
 
-        const event = registration.event;
+          const event = registration.event;
 
-        const historicalEvents = this.historicalEvents(
-          registration,
-          this.registrationHistory(registration),
-          null,
-        );
+          let certificate: ValidatedCertificate | null =
+            null;
 
-        const historical =
-          attendance.eventRevision === event.revision
-            ? null
-            : historicalEvents.find(
-                item =>
-                  item.revision === attendance.eventRevision,
+          if (
+            attendance.eventRevision !== event.revision &&
+            registration.certificate
+          ) {
+            try {
+              certificate = this.certificate(
+                registration,
+                studentId,
+                attendance,
               );
+            } catch (error) {
+              if (!isStudentCvEvidenceError(error)) {
+                throw error;
+              }
 
-        if (
-          attendance.eventRevision !== event.revision &&
-          !historical
-        ) {
-          this.invalidActivity();
+              addStudentCvEvidenceWarning(
+                warnings,
+                'CERTIFICATE',
+              );
+            }
+          }
+
+          const historicalEvents =
+            this.historicalEvents(
+              registration,
+              this.registrationHistory(registration),
+              certificate,
+              attendance.eventRevision,
+            );
+
+          const historical =
+            attendance.eventRevision === event.revision
+              ? null
+              : historicalEvents.find(
+                  item =>
+                    item.revision ===
+                    attendance.eventRevision,
+                );
+
+          if (
+            attendance.eventRevision !== event.revision &&
+            !historical
+          ) {
+            throw new ConflictException({
+              code: 'ATTENDANCE_SNAPSHOT_INVALID',
+              message:
+                'The finalized attendance snapshot is missing or inconsistent.',
+            });
+          }
+
+          const title = historical
+            ? historical.title
+            : event.title;
+
+          const startDate = historical
+            ? historical.startDate ?? historical.startsAt
+            : event.startDate?.toISOString().slice(0, 10) ??
+              event.startsAt?.toISOString() ??
+              null;
+
+          const endDate = historical
+            ? historical.endDate ?? historical.endsAt
+            : event.endDate?.toISOString().slice(0, 10) ??
+              event.endsAt?.toISOString() ??
+              null;
+
+          if (!startDate) {
+            this.invalidActivity();
+          }
+
+          sources.push({
+            sourceId: record.id,
+            kind: 'EVENT_ATTENDANCE',
+            eventTitle: title,
+            clubName: event.club.name,
+            participationType:
+              attendance.participationType,
+            startDate,
+            endDate,
+          });
+        } catch (error) {
+          if (!isStudentCvEvidenceError(error)) {
+            throw error;
+          }
+
+          addStudentCvEvidenceWarning(
+            warnings,
+            'EVENT_ATTENDANCE',
+          );
         }
-
-        const title = historical
-          ? historical.title
-          : event.title;
-
-        const startDate = historical
-          ? historical.startDate ?? historical.startsAt
-          : event.startDate?.toISOString().slice(0, 10) ??
-            event.startsAt?.toISOString() ??
-            null;
-
-        const endDate = historical
-          ? historical.endDate ?? historical.endsAt
-          : event.endDate?.toISOString().slice(0, 10) ??
-            event.endsAt?.toISOString() ??
-            null;
-
-        if (!startDate) {
-          this.invalidActivity();
-        }
-
-        sources.push({
-          sourceId: record.id,
-          kind: 'EVENT_ATTENDANCE',
-          eventTitle: title,
-          clubName: event.club.name,
-          participationType: attendance.participationType,
-          startDate,
-          endDate,
-        });
       }
 
       return sources.sort(

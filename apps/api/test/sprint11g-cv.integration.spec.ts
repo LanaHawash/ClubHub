@@ -149,6 +149,7 @@ describe('HTTP and account boundaries', () => {
         facultyName: s.major.faculty.name,
       },
       ...empty().verifiedSelections,
+      warnings: [],
     });
     const initial = {
       exists: false,
@@ -513,63 +514,199 @@ describe('verified attendance and issuance', () => {
     await put(choose('certificates', mark.id)).expect(400);
     await put(choose('eventAttendances', mark.id)).expect(200);
   });
-  it.each(['generation', 'eventRevision', 'participationType', 'attendanceId'])(
-    'fails closed on frozen %s mismatch and leaves draft intact',
-    async (field) => {
-      await earned();
-      const a = await earned();
-      await put(body(0, 'keep')).expect(200);
-      const prior = await row();
-      const snapshot = JSON.parse(
-        JSON.stringify((await f.read(a.id)).attendanceFinalizationSnapshot),
-      );
-      const who = snapshot.participants.find(
-        (v: { registrationId: string }) => v.registrationId === a.attendee.id,
-      );
-      who[field] =
-        field === 'attendanceId'
-          ? randomUUID()
-          : field === 'participationType'
-            ? 'ORGANIZER'
-            : who[field] + 1;
-      await p.event.update({
-        where: { id: a.id },
-        data: { attendanceFinalizationSnapshot: snapshot },
-      });
-      const code =
-        field === 'eventRevision'
-          ? 'ATTENDANCE_SNAPSHOT_INVALID'
-          : 'EVENT_ACTIVITY_INCONSISTENT';
-      expect((await f.get(path + '/sources').expect(409)).body.code).toBe(code);
-      expect((await put(body(1)).expect(409)).body.code).toBe(code);
-      expect(await row()).toEqual(prior);
-      await f.own(path);
-    },
-  );
   it.each([
-    'recipient.accountId',
-    'recipient.studentId',
-    'participation.registrationId',
-    'participation.generation',
-    'attendance.id',
-    'participation.type',
-    'event.revision',
-  ])('rejects inconsistent issued %s', async (field) => {
+  'generation',
+  'eventRevision',
+  'participationType',
+  'attendanceId',
+])(
+  'isolates frozen %s mismatch while preserving valid sources and drafts',
+  async (field) => {
+    const valid = await earned();
+    const a = await earned();
+
+    const selected = choose(
+      'eventAttendances',
+      a.cert.attendanceId,
+    );
+
+    await put(selected).expect(200);
+
+    const prior = await row();
+
+    const snapshot = JSON.parse(
+      JSON.stringify(
+        (await f.read(a.id)).attendanceFinalizationSnapshot,
+      ),
+    );
+
+    const who = snapshot.participants.find(
+      (v: { registrationId: string }) =>
+        v.registrationId === a.attendee.id,
+    );
+
+    who[field] =
+      field === 'attendanceId'
+        ? randomUUID()
+        : field === 'participationType'
+          ? 'ORGANIZER'
+          : who[field] + 1;
+
+    await p.event.update({
+      where: { id: a.id },
+      data: {
+        attendanceFinalizationSnapshot: snapshot,
+      },
+    });
+
+    const result = (
+      await f.get(path + '/sources').expect(200)
+    ).body;
+
+    expect(
+      result.eventAttendances.map(
+        (item: { sourceId: string }) => item.sourceId,
+      ),
+    ).toEqual([valid.cert.attendanceId]);
+
+    expect(
+      result.certificates.map(
+        (item: { sourceId: string }) => item.sourceId,
+      ),
+    ).toEqual([valid.cert.id]);
+
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        kind: 'CERTIFICATE',
+        code: 'SOURCE_EVIDENCE_INVALID',
+      }),
+      expect.objectContaining({
+        kind: 'EVENT_ATTENDANCE',
+        code: 'SOURCE_EVIDENCE_INVALID',
+      }),
+    ]);
+
+    await f.get('/students/me/activity').expect(409);
+
+    expect(
+      (
+        await put({
+          ...selected,
+          version: 1,
+        }).expect(400)
+      ).body.code,
+    ).toBe('STUDENT_CV_SOURCE_UNAVAILABLE');
+
+    expect(
+      (
+        await put(
+          choose('certificates', a.cert.id, 1),
+        ).expect(400)
+      ).body.code,
+    ).toBe('STUDENT_CV_SOURCE_UNAVAILABLE');
+
+    expect(await row()).toEqual(prior);
+
+    expect(
+      (await f.own(path)).body.content.verifiedSelections
+        .eventAttendances,
+    ).toEqual([
+      { sourceId: a.cert.attendanceId },
+    ]);
+
+    await put(body(1, 'Manual experience')).expect(200);
+
+    expect((await row())?.version).toBe(2);
+
+    await put(
+      choose(
+        'eventAttendances',
+        valid.cert.attendanceId,
+        2,
+      ),
+    ).expect(200);
+  },
+);
+ it.each([
+  'recipient.accountId',
+  'recipient.studentId',
+  'participation.registrationId',
+  'participation.generation',
+  'attendance.id',
+  'participation.type',
+  'event.revision',
+  'attendance.markedAt',
+])(
+  'isolates inconsistent issued %s without hiding valid attendance',
+  async (field) => {
+    const valid = await earned();
     const { cert } = await earned();
-    const snapshot = JSON.parse(JSON.stringify(cert.snapshot));
+
+    const snapshot = JSON.parse(
+      JSON.stringify(cert.snapshot),
+    );
+
     const [section, key] = field.split('.');
+
     snapshot[section][key] =
       key === 'type'
         ? 'ORGANIZER'
         : typeof snapshot[section][key] === 'number'
           ? 99
           : randomUUID();
-    await p.certificate.update({ where: { id: cert.id }, data: { snapshot } });
-    await f.get('/students/me/activity').expect(409);
-    await expect(get()).rejects.toMatchObject({
-      response: { code: 'CERTIFICATE_SNAPSHOT_INVALID' },
+
+    await p.certificate.update({
+      where: { id: cert.id },
+      data: { snapshot },
     });
-  });
+
+    // Existing activity endpoint remains strict.
+    await f.get('/students/me/activity').expect(409);
+
+    const result = await get();
+
+    expect(
+      result.certificates.map(
+        item => item.sourceId,
+      ),
+    ).toEqual([valid.cert.id]);
+
+    expect(
+      result.eventAttendances.map(
+        item => item.sourceId,
+      ),
+    ).toEqual(
+      [
+        cert.attendanceId,
+        valid.cert.attendanceId,
+      ].sort(),
+    );
+
+    expect(result.warnings).toEqual([
+      expect.objectContaining({
+        kind: 'CERTIFICATE',
+        code: 'SOURCE_EVIDENCE_INVALID',
+      }),
+    ]);
+
+    expect(
+      (
+        await put(
+          choose('certificates', cert.id),
+        ).expect(400)
+      ).body.code,
+    ).toBe('STUDENT_CV_SOURCE_UNAVAILABLE');
+
+    expect(await row()).toBeNull();
+
+    await put(
+      choose(
+        'eventAttendances',
+        cert.attendanceId,
+      ),
+    ).expect(200);
+  },
+);
   it('keeps issuance title independent of subsequent live edits and unavailable template', async () => {
     const { cert, id, event } = await earned();
     const snapshot = JSON.parse(JSON.stringify(cert.snapshot));
@@ -675,21 +812,124 @@ describe('verified attendance and issuance', () => {
       where: { id },
       data: { attendanceFinalizationSnapshot: frozen },
     });
-    expect(await sources.getEventAttendances(me)).toEqual([]);
-    await put(choose('eventAttendances', cert.attendanceId)).expect(400);
+   expect(
+  await sources.getEventAttendances(me),
+).toEqual([]);
+
+const result = await get();
+
+expect(result.eventAttendances).toEqual([]);
+expect(result.certificates).toEqual([]);
+
+expect(result.warnings).toContainEqual(
+  expect.objectContaining({
+    kind: 'CERTIFICATE',
+    code: 'SOURCE_EVIDENCE_INVALID',
+  }),
+);
+
+await put(
+  choose('eventAttendances', cert.attendanceId),
+).expect(400);
+
+await put(
+  choose('certificates', cert.id),
+).expect(400);
+
+expect(await row()).toBeNull();
+
+await put(body()).expect(200);
   });
-  it('never fabricates an unrecoverable older event from the live title', async () => {
+ it(
+  'never fabricates an unrecoverable older event from the live title',
+  async () => {
+    const valid = await earned();
+
     const a = await f.fixture();
-    await f.mark(a.id, a.attendee.id).expect(200);
+
+    await f.mark(
+      a.id,
+      a.attendee.id,
+    ).expect(200);
+
     await f.finalize(a.id);
+
+    const attendance =
+      await p.attendance.findFirstOrThrow({
+        where: {
+          registrationId: a.attendee.id,
+        },
+      });
+
     await p.event.update({
       where: { id: a.id },
-      data: { revision: 3, title: 'Changed' },
+      data: {
+        revision: 3,
+        title: 'Changed',
+      },
     });
-    expect((await f.get(path + '/sources').expect(409)).body.code).toBe(
-      'ATTENDANCE_SNAPSHOT_INVALID',
+
+    const result = (
+      await f.get(path + '/sources').expect(200)
+    ).body;
+
+    expect(result.eventAttendances).toEqual([
+      expect.objectContaining({
+        sourceId: valid.cert.attendanceId,
+      }),
+    ]);
+
+    expect(result.warnings).toContainEqual(
+      expect.objectContaining({
+        kind: 'EVENT_ATTENDANCE',
+        code: 'SOURCE_EVIDENCE_INVALID',
+      }),
     );
-  });
+
+    await f.get('/students/me/activity').expect(409);
+
+    await put(
+      choose('eventAttendances', attendance.id),
+    ).expect(400);
+
+    expect(await row()).toBeNull();
+
+    await put(body()).expect(200);
+  },
+);
+
+
+it.each([
+  'attendance',
+  'certificate',
+] as const)(
+  'does not suppress unexpected %s service failures',
+  async (kind) => {
+    const failure = new Error(
+      'Unexpected evidence service failure',
+    );
+
+    if (kind === 'attendance') {
+      jest.spyOn(
+        app.get(StudentEventActivityService),
+        'getOwnVerifiedAttendanceSources',
+      ).mockRejectedValue(failure);
+    } else {
+      jest.spyOn(
+        app.get(StudentCertificatesService),
+        'getOwnVerifiedCertificateSources',
+      ).mockRejectedValue(failure);
+    }
+
+    await expect(get()).rejects.toBe(failure);
+
+    await expect(
+      cv.saveDraft(me, body()),
+    ).rejects.toBe(failure);
+
+    expect(await row()).toBeNull();
+  },
+);
 });
 
 describe('draft integrity', () => {

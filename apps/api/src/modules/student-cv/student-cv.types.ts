@@ -181,12 +181,19 @@ export type StudentCvVerifiedSource =
   | StudentCvEventAttendanceSource
   | StudentCvCertificateSource;
 
+  export interface StudentCvSourceWarning {
+  kind: 'EVENT_ATTENDANCE' | 'CERTIFICATE';
+  code: 'SOURCE_EVIDENCE_INVALID';
+  message: string;
+}
+
 export interface StudentCvSources {
   identity: StudentCvUniversityIdentity;
   memberships: StudentCvMembershipSource[];
   boardAppointments: StudentCvBoardAppointmentSource[];
   eventAttendances: StudentCvEventAttendanceSource[];
   certificates: StudentCvCertificateSource[];
+  warnings: StudentCvSourceWarning[];
 }
 
 // Resolved document contracts

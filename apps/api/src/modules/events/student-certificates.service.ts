@@ -351,9 +351,11 @@ if (snapshot.version === 2) {
 async getOwnVerifiedCertificateSources(
   accountId: string,
   warnings: StudentCvSourceWarning[] = [],
+  transaction?: Prisma.TransactionClient,
 ): Promise<StudentCvCertificateSource[]> {
-  return this.prisma.$transaction(
-    async tx => {
+  const load = async (
+    tx: Prisma.TransactionClient,
+  ): Promise<StudentCvCertificateSource[]> => {
       const account = await tx.account.findUnique({
         where: {
           id: accountId,
@@ -430,9 +432,15 @@ async getOwnVerifiedCertificateSources(
         }
       }
 
-      return sources;
-    },
+         return sources;
+  };
 
+  if (transaction) {
+    return load(transaction);
+  }
+
+  return this.prisma.$transaction(
+    load,
     {
       isolationLevel:
         Prisma.TransactionIsolationLevel.RepeatableRead,

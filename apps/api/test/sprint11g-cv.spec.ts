@@ -6,7 +6,8 @@ import { SaveStudentCvDto } from '../src/modules/student-cv/dto/save-student-cv.
 import { createEmptyStudentCvContent as empty } from '../src/modules/student-cv/student-cv.types';
 import { StudentCvService } from '../src/modules/student-cv/student-cv.service';
 import { Prisma } from '../src/generated/prisma/client';
-
+import * as sourceLocks from
+  '../src/modules/student-cv/student-cv-source-lock';
 function valid(content: unknown) {
   return (
     validateSync(plainToInstance(SaveStudentCvDto, { version: 0, content }), {
@@ -248,27 +249,70 @@ describe('CV wire boundaries', () => {
       ).toBe(false);
   });
 });
-it('propagates an unrelated unique failure rather than reporting a stale version', async () => {
-  const error = new Prisma.PrismaClientKnownRequestError('collision', {
-    code: 'P2002',
-    clientVersion: 'test',
-    meta: { target: ['id'] },
-  });
-  const cv = new StudentCvService(
-    {
+it(
+  'propagates an unrelated unique failure rather than reporting a stale version',
+  async () => {
+    const error =
+      new Prisma.PrismaClientKnownRequestError(
+        'collision',
+        {
+          code: 'P2002',
+          clientVersion: 'test',
+          meta: {
+            target: ['id'],
+          },
+        },
+      );
+
+    const studentId = randomUUID();
+
+    const tx = {
       studentCvDraft: {
         findUnique: async () => null,
+
         create: async () => {
           throw error;
         },
       },
-    } as never,
-    {
-      getStudentId: async () => randomUUID(),
-      getSources: async () => empty().verifiedSelections,
-    } as never,
-  );
-  await expect(
-    cv.saveDraft(randomUUID(), { version: 0, content: empty() }),
-  ).rejects.toBe(error);
-});
+    };
+
+    const lock = jest
+      .spyOn(sourceLocks, 'lockStudentCvSources')
+      .mockResolvedValue(undefined);
+
+    try {
+      const cv = new StudentCvService(
+        {
+          $transaction: async (
+            operation: (
+              transaction: typeof tx,
+            ) => Promise<unknown>,
+          ) => operation(tx),
+        } as never,
+
+        {
+          getStudentId: async () => studentId,
+
+          getSources: async () => ({
+            ...empty().verifiedSelections,
+            warnings: [],
+          }),
+        } as never,
+      );
+
+      await expect(
+        cv.saveDraft(
+          randomUUID(),
+          {
+            version: 0,
+            content: empty(),
+          },
+        ),
+      ).rejects.toBe(error);
+
+      expect(lock).toHaveBeenCalledTimes(1);
+    } finally {
+      lock.mockRestore();
+    }
+  },
+);

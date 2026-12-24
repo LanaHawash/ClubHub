@@ -1680,9 +1680,11 @@ if (additionalRevision !== undefined) {
 async getOwnVerifiedAttendanceSources(
   accountId: string,
   warnings: StudentCvSourceWarning[] = [],
+  transaction?: Prisma.TransactionClient,
 ): Promise<StudentCvEventAttendanceSource[]> {
-  return this.prisma.$transaction(
-    async tx => {
+  const load = async (
+    tx: Prisma.TransactionClient,
+  ): Promise<StudentCvEventAttendanceSource[]> => {
       const studentId =
         await this.requireStudent(tx, accountId);
 
@@ -1843,8 +1845,14 @@ async getOwnVerifiedAttendanceSources(
           right.startDate.localeCompare(left.startDate) ||
           left.sourceId.localeCompare(right.sourceId),
       );
-    },
+     };
 
+  if (transaction) {
+    return load(transaction);
+  }
+
+  return this.prisma.$transaction(
+    load,
     {
       isolationLevel:
         Prisma.TransactionIsolationLevel.RepeatableRead,

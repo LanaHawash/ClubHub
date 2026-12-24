@@ -6,6 +6,7 @@ import {
 import {
   AccountRole,
   AccountStatus,
+  Prisma,
 } from '../../generated/prisma/client';
 
 import {
@@ -46,9 +47,12 @@ export class StudentCvSourcesService {
       StudentCertificatesService,
   ) {}
 
-  private async resolveStudent(accountId: string) {
-    const student =
-      await this.prisma.universityStudent.findFirst({
+  private async resolveStudent(
+  accountId: string,
+  db: Prisma.TransactionClient = this.prisma,
+) {
+  const student =
+    await db.universityStudent.findFirst({
         where: {
           account: {
             is: {
@@ -96,26 +100,37 @@ export class StudentCvSourcesService {
       identity,
     };
   }
-  async getStudentId(accountId: string): Promise<string> {
-  const student = await this.resolveStudent(accountId);
+async getStudentId(
+  accountId: string,
+  transaction?: Prisma.TransactionClient,
+): Promise<string> {
+  const student = await this.resolveStudent(
+    accountId,
+    transaction,
+  );
 
   return student.studentId;
 }
 
-  async getUniversityIdentity(
-    accountId: string,
-  ): Promise<StudentCvUniversityIdentity> {
-    const student = await this.resolveStudent(accountId);
+ async getUniversityIdentity(
+  accountId: string,
+  transaction?: Prisma.TransactionClient,
+): Promise<StudentCvUniversityIdentity> {
+  const student = await this.resolveStudent(
+    accountId,
+    transaction,
+  );
 
-    return student.identity;
-  }
+  return student.identity;
+}
 
-  private async loadMemberships(
-    studentId: string,
-    now: Date,
-  ): Promise<StudentCvMembershipSource[]> {
-    const memberships =
-      await this.prisma.membership.findMany({
+private async loadMemberships(
+  studentId: string,
+  now: Date,
+  db: Prisma.TransactionClient = this.prisma,
+): Promise<StudentCvMembershipSource[]> {
+  const memberships =
+    await db.membership.findMany({
         where: {
           studentId,
 
@@ -168,14 +183,15 @@ export class StudentCvSourcesService {
     return this.loadMemberships(studentId, new Date());
   }
 
-  private async loadBoardAppointments(
-    studentId: string,
-    now: Date,
-  ): Promise<StudentCvBoardAppointmentSource[]> {
-    const today = getLocalBoardDate(now);
+ private async loadBoardAppointments(
+  studentId: string,
+  now: Date,
+  db: Prisma.TransactionClient = this.prisma,
+): Promise<StudentCvBoardAppointmentSource[]> {
+  const today = getLocalBoardDate(now);
 
-    const appointments =
-      await this.prisma.boardAppointment.findMany({
+  const appointments =
+    await db.boardAppointment.findMany({
         where: {
           studentId,
 
@@ -262,61 +278,98 @@ export class StudentCvSourcesService {
 async getEventAttendances(
   accountId: string,
   warnings: StudentCvSourceWarning[] = [],
+  transaction?: Prisma.TransactionClient,
 ): Promise<StudentCvEventAttendanceSource[]> {
   return this.eventActivity
     .getOwnVerifiedAttendanceSources(
       accountId,
       warnings,
+      transaction,
     );
 }
 
 async getCertificates(
   accountId: string,
   warnings: StudentCvSourceWarning[] = [],
+  transaction?: Prisma.TransactionClient,
 ): Promise<StudentCvCertificateSource[]> {
   return this.studentCertificates
     .getOwnVerifiedCertificateSources(
       accountId,
       warnings,
+      transaction,
     );
 }
 
 async getSources(
   accountId: string,
+  transaction?: Prisma.TransactionClient,
 ): Promise<StudentCvSources> {
-  const { studentId, identity } =
-    await this.resolveStudent(accountId);
+  const load = async (
+    tx: Prisma.TransactionClient,
+  ): Promise<StudentCvSources> => {
+    const { studentId, identity } =
+      await this.resolveStudent(
+        accountId,
+        tx,
+      );
 
-  const now = new Date();
+    const now = new Date();
 
-  const warnings: StudentCvSourceWarning[] = [];
+    const warnings: StudentCvSourceWarning[] = [];
 
-  const [
-    memberships,
-    boardAppointments,
-    eventAttendances,
-    certificates,
-  ] = await Promise.all([
-    this.loadMemberships(studentId, now),
+    const memberships =
+      await this.loadMemberships(
+        studentId,
+        now,
+        tx,
+      );
 
-    this.loadBoardAppointments(studentId, now),
+    const boardAppointments =
+      await this.loadBoardAppointments(
+        studentId,
+        now,
+        tx,
+      );
 
-    this.getEventAttendances(accountId, warnings),
+    const eventAttendances =
+      await this.getEventAttendances(
+        accountId,
+        warnings,
+        tx,
+      );
 
-    this.getCertificates(accountId, warnings),
-  ]);
+    const certificates =
+      await this.getCertificates(
+        accountId,
+        warnings,
+        tx,
+      );
 
-  return {
-    identity,
-    memberships,
-    boardAppointments,
-    eventAttendances,
-    certificates,
+    return {
+      identity,
+      memberships,
+      boardAppointments,
+      eventAttendances,
+      certificates,
 
-    warnings: warnings.sort(
-      (left, right) =>
-        left.kind.localeCompare(right.kind),
-    ),
+      warnings: warnings.sort(
+        (left, right) =>
+          left.kind.localeCompare(right.kind),
+      ),
+    };
   };
+
+  if (transaction) {
+    return load(transaction);
+  }
+
+  return this.prisma.$transaction(
+    load,
+    {
+      isolationLevel:
+        Prisma.TransactionIsolationLevel.RepeatableRead,
+    },
+  );
 }
 }

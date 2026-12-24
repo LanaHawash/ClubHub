@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   InternalServerErrorException,
+  ForbiddenException
 } from '@nestjs/common';
 
 import {
@@ -40,6 +41,14 @@ import type {
   StudentCvDraftResponse,
   StudentCvSources,
 } from './student-cv.types';
+
+import {
+  lockStudentCvSources,
+} from './student-cv-source-lock';
+
+import {
+  withEventTransactionRetry,
+} from '../../shared/events/event-transaction-retry';
 
 const FORBIDDEN_STORED_JSON_KEYS =
   new Set<string>([
@@ -248,114 +257,243 @@ private async validateStoredContent(
     return this.toDraftResponse(draft);
   }
 
-  async saveDraft(
-    accountId: string,
-    dto: SaveStudentCvDto,
-  ): Promise<StudentCvDraftResponse> {
-    const studentId =
-      await this.sources.getStudentId(accountId);
+private isDraftStudentUniqueConflict(
+  error: unknown,
+): boolean {
+  if (
+    !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+    error.code !== 'P2002'
+  ) {
+    return false;
+  }
 
-    const existing =
-      await this.prisma.studentCvDraft.findUnique({
-        where: {
-          studentId,
-        },
+  const meta = error.meta;
 
-        select: {
-          version: true,
-        },
-      });
+  if (
+    meta?.modelName !== undefined &&
+    meta.modelName !== 'StudentCvDraft'
+  ) {
+    return false;
+  }
 
-    const currentVersion =
-      existing?.version ?? 0;
+  const target = meta?.target;
 
-    if (dto.version !== currentVersion) {
-      this.versionConflict();
-    }
+  if (
+    (
+      Array.isArray(target) &&
+      target.length === 1 &&
+      target[0] === 'studentId'
+    ) ||
+    target === 'StudentCvDraft_studentId_key'
+  ) {
+    return true;
+  }
 
-    if (
-      currentVersion >=
-      STUDENT_CV_LIMITS.maxDraftVersion
-    ) {
-      throw new ConflictException({
-        code: 'STUDENT_CV_VERSION_LIMIT',
-        message:
-          'The CV draft version limit has been reached.',
-      });
-    }
+  const adapterError = meta?.driverAdapterError as
+    | {
+        cause?: {
+          originalCode?: string;
+          kind?: string;
+          table?: string;
+          constraint?: {
+            index?: string;
+            fields?: string[];
+          };
+        };
+      }
+    | undefined;
 
-    const sources =
-      await this.sources.getSources(accountId);
+  const cause = adapterError?.cause;
 
-    this.validateVerifiedSelections(
-      dto.content,
-      sources,
-    );
+  if (
+    cause?.kind !== 'UniqueConstraintViolation'
+  ) {
+    return false;
+  }
 
-    const content = JSON.parse(
-      JSON.stringify(dto.content),
-    ) as Prisma.InputJsonObject;
+  if (
+    cause.table !== undefined &&
+    cause.table !== 'StudentCvDraft'
+  ) {
+    return false;
+  }
 
-    if (dto.version === 0) {
-      try {
-        const created =
-          await this.prisma.studentCvDraft.create({
-            data: {
+  return (
+    cause.constraint?.index ===
+      'StudentCvDraft_studentId_key' ||
+    (
+      Array.isArray(cause.constraint?.fields) &&
+      cause.constraint.fields.length === 1 &&
+      cause.constraint.fields[0] === 'studentId'
+    )
+  );
+}
+
+async saveDraft(
+  accountId: string,
+  dto: SaveStudentCvDto,
+): Promise<StudentCvDraftResponse> {
+  const content = JSON.parse(
+    JSON.stringify(dto.content),
+  ) as Prisma.InputJsonObject;
+
+  return withEventTransactionRetry(() =>
+    this.prisma.$transaction(
+      async tx => {
+        const studentId =
+          await this.sources.getStudentId(
+            accountId,
+            tx,
+          );
+
+        const existing =
+          await tx.studentCvDraft.findUnique({
+            where: {
               studentId,
-              content,
-              version: 1,
             },
 
-            select: draftSelect,
+            select: {
+              version: true,
+            },
           });
 
-        return this.toDraftResponse(created);
-      } catch (error) {
-        if (
-          error instanceof
-            Prisma.PrismaClientKnownRequestError &&
-          error.code === 'P2002'
-        ) {
+        const currentVersion =
+          existing?.version ?? 0;
+
+        if (dto.version !== currentVersion) {
           this.versionConflict();
         }
 
-        throw error;
-      }
-    }
+        if (
+          currentVersion >=
+          STUDENT_CV_LIMITS.maxDraftVersion
+        ) {
+          throw new ConflictException({
+            code: 'STUDENT_CV_VERSION_LIMIT',
+            message:
+              'The CV draft version limit has been reached.',
+          });
+        }
 
-    const updated =
-      await this.prisma.$transaction(
-        async tx => {
-          const result =
-            await tx.studentCvDraft.updateMany({
-              where: {
-                studentId,
-                version: dto.version,
-              },
+        // Initial validation.
 
-              data: {
-                content,
+        const initialSources =
+          await this.sources.getSources(
+            accountId,
+            tx,
+          );
 
-                version: {
-                  increment: 1,
+        this.validateVerifiedSelections(
+          dto.content,
+          initialSources,
+        );
+
+        // Protect selected authoritative evidence.
+
+        await lockStudentCvSources(
+          tx,
+          accountId,
+          studentId,
+          dto.content,
+        );
+
+        // Recheck authorization after acquiring locks.
+
+        const lockedStudentId =
+          await this.sources.getStudentId(
+            accountId,
+            tx,
+          );
+
+        if (lockedStudentId !== studentId) {
+          throw new ForbiddenException(
+            'An active student account is required.',
+          );
+        }
+
+        // Revalidate using the latest committed evidence.
+
+        const lockedSources =
+          await this.sources.getSources(
+            accountId,
+            tx,
+          );
+
+        this.validateVerifiedSelections(
+          dto.content,
+          lockedSources,
+        );
+
+        if (dto.version === 0) {
+          let created: StoredDraft;
+
+          try {
+            created =
+              await tx.studentCvDraft.create({
+                data: {
+                  studentId,
+                  content,
+                  version: 1,
                 },
-              },
-            });
 
-          if (result.count !== 1) {
-            this.versionConflict();
+                select: draftSelect,
+              });
+          } catch (error) {
+            if (
+              this.isDraftStudentUniqueConflict(
+                error,
+              )
+            ) {
+              this.versionConflict();
+            }
+
+            throw error;
           }
 
-          return tx.studentCvDraft.findUniqueOrThrow({
+          return await this.toDraftResponse(
+            created,
+          );
+        }
+
+        const result =
+          await tx.studentCvDraft.updateMany({
+            where: {
+              studentId,
+              version: dto.version,
+            },
+
+            data: {
+              content,
+
+              version: {
+                increment: 1,
+              },
+            },
+          });
+
+        if (result.count !== 1) {
+          this.versionConflict();
+        }
+
+        const updated =
+          await tx.studentCvDraft.findUniqueOrThrow({
             where: {
               studentId,
             },
 
             select: draftSelect,
           });
-        },
-      );
 
-    return this.toDraftResponse(updated);
-  }
+        return await this.toDraftResponse(
+          updated,
+        );
+      },
+
+      {
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.ReadCommitted,
+      },
+    ),
+  );
+}
 }

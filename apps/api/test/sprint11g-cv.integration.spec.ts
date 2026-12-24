@@ -1064,58 +1064,110 @@ describe('draft integrity', () => {
 });
 
 describe('controlled interleavings', () => {
-  it('does not combine pre-change identity with post-change membership from one atomic change', async () => {
-    const original = await sources.getUniversityIdentity(me);
-    const query = p.membership.findMany.bind(p.membership);
-    // Gate the membership read after identity resolution, preserving the real SQL.
-    const scoped = p.$extends({
-      query: {
-        membership: {
-          async findMany({ args }) {
+ it('does not combine pre-change identity with post-change membership from one atomic change', async () => {
+  const original =
+    await sources.getUniversityIdentity(me);
+
+  let intercepted = false;
+
+  const scoped = p.$extends({
+    query: {
+      membership: {
+        async findMany({ args, query }) {
+          if (!intercepted) {
+            intercepted = true;
+
             await p.$transaction([
               p.universityStudent.update({
                 where: { id: sid },
-                data: { fullName: 'Changed' },
+                data: {
+                  fullName: 'Changed',
+                },
               }),
+
               p.membership.create({
                 data: {
                   studentId: sid,
                   clubId: f.primary.id,
-                  activatedAt: new Date(Date.now() - 60000),
-                  expiresAt: new Date(Date.now() + 60000),
+
+                  activatedAt: new Date(
+                    Date.now() - 60000,
+                  ),
+
+                  expiresAt: new Date(
+                    Date.now() + 60000,
+                  ),
                 },
               }),
             ]);
-            return query(args);
-          },
+          }
+
+          return query(args);
         },
       },
-    });
-    const service = new StudentCvSourcesService(
-      scoped as unknown as PrismaService,
-      app.get(StudentEventActivityService),
-      app.get(StudentCertificatesService),
-    );
-    const result = await service.getSources(me);
-    expect([
-      [original.fullName, 0],
-      ['Changed', 1],
-    ]).toContainEqual([result.identity.fullName, result.memberships.length]);
+    },
   });
+
+  const service = new StudentCvSourcesService(
+    scoped as unknown as PrismaService,
+    app.get(StudentEventActivityService),
+    app.get(StudentCertificatesService),
+  );
+
+  const result = await service.getSources(me);
+
+  // Ensure the concurrent change actually occurred.
+  expect(intercepted).toBe(true);
+
+  // The transaction began before the concurrent change.
+  expect([
+    result.identity.fullName,
+    result.memberships.length,
+  ]).toEqual([
+    original.fullName,
+    0,
+  ]);
+
+  // A subsequent request must observe the committed change.
+  const latest = await sources.getSources(me);
+
+  expect([
+    latest.identity.fullName,
+    latest.memberships.length,
+  ]).toEqual([
+    'Changed',
+    1,
+  ]);
+});
   function rendezvous() {
-    let release!: () => void,
-      count = 0;
-    const wait = new Promise<void>((ok) => {
-      release = ok;
-    });
-    const read = sources.getSources.bind(sources);
-    jest.spyOn(sources, 'getSources').mockImplementation(async (id) => {
-      const result = await read(id);
-      if (++count === 2) release();
+  let release!: () => void;
+  let count = 0;
+
+  const wait = new Promise<void>(resolve => {
+    release = resolve;
+  });
+
+  const read = sources.getSources.bind(sources);
+
+  jest.spyOn(
+    sources,
+    'getSources',
+  ).mockImplementation(async (id, tx) => {
+    const result = await read(id, tx);
+
+    const call = ++count;
+
+    if (call === 2) {
+      release();
+    }
+
+    if (call <= 2) {
       await wait;
-      return result;
-    });
-  }
+    }
+
+    return result;
+  });
+}
   it.each([0, 1])(
     'only one HTTP save wins from version %i',
     async (version) => {
@@ -1188,26 +1240,63 @@ describe('controlled interleavings', () => {
       expect(await row()).toEqual(prior);
     },
   );
-  it.each(['disable', 'invalidate'])(
-    'does not commit after a concurrent %s between source read and persistence',
-    async (action) => {
-      const { cert } = await earned();
-      const read = sources.getSources.bind(sources);
-      jest.spyOn(sources, 'getSources').mockImplementationOnce(async (id) => {
-        const snapshot = await read(id);
-        if (action === 'disable')
+  it.each([
+  'disable',
+  'invalidate',
+])(
+  'does not commit after a concurrent %s between source read and persistence',
+  async action => {
+    const { cert } = await earned();
+
+    const read =
+      sources.getSources.bind(sources);
+
+    const hook = jest.spyOn(
+      sources,
+      'getSources',
+    ).mockImplementationOnce(
+      async (id, tx) => {
+        const snapshot = await read(id, tx);
+
+        if (action === 'disable') {
           await p.account.update({
-            where: { id: me },
-            data: { status: 'DISABLED' },
+            where: {
+              id: me,
+            },
+
+            data: {
+              status: 'DISABLED',
+            },
           });
-        else await p.certificate.delete({ where: { id: cert.id } });
+        } else {
+          await p.certificate.delete({
+            where: {
+              id: cert.id,
+            },
+          });
+        }
+
         return snapshot;
-      });
-      const r = await put(choose('certificates', cert.id));
-      expect({ status: r.status, version: (await row())?.version }).toEqual({
-        status: action === 'disable' ? 403 : 400,
-        version: undefined,
-      });
-    },
-  );
+      },
+    );
+
+    const response = await put(
+      choose('certificates', cert.id),
+    );
+
+    expect(hook).toHaveBeenCalled();
+
+    expect(response.status).toBe(
+      action === 'disable' ? 403 : 400,
+    );
+
+    if (action === 'invalidate') {
+      expect(response.body.code).toBe(
+        'STUDENT_CV_SOURCE_UNAVAILABLE',
+      );
+    }
+
+    expect(await row()).toBeNull();
+  },
+);
 });

@@ -1,3 +1,4 @@
+import EmptyScene from '../components/EmptyScene'
 import {
   useEffect,
   useRef,
@@ -36,7 +37,6 @@ import {
 import {
   Btn,
   Chip,
-  Empty,
   PageHead,
   Panel,
 } from './EventAdminUI'
@@ -264,64 +264,81 @@ function AnnouncementHistoryCard({
             </dd>
           </div>
         )}
-
-        <div className="min-w-0 sm:col-span-2">
-          <dt className="text-xs font-semibold text-ink-2">
-            Created by account
-          </dt>
-
-          <dd className="mt-1 text-xs [overflow-wrap:anywhere]">
-            {announcement.createdByAccountId}
-          </dd>
-        </div>
-
-        {announcement.publishedByAccountId && (
-          <div className="min-w-0 sm:col-span-2">
-            <dt className="text-xs font-semibold text-ink-2">
-              Published by account
-            </dt>
-
-            <dd className="mt-1 text-xs [overflow-wrap:anywhere]">
-              {announcement.publishedByAccountId}
-            </dd>
-          </div>
-        )}
-
-        {announcement.withdrawnByAccountId && (
-          <div className="min-w-0 sm:col-span-2">
-            <dt className="text-xs font-semibold text-ink-2">
-              Withdrawn by account
-            </dt>
-
-            <dd className="mt-1 text-xs [overflow-wrap:anywhere]">
-              {announcement.withdrawnByAccountId}
-            </dd>
-          </div>
-        )}
       </dl>
 
-      {announcement.previousAnnouncementId && (
-        <p className="mt-3 rounded-xl bg-lilac/30 p-3 text-xs [overflow-wrap:anywhere]">
-          Replacement of announcement:{' '}
-          {announcement.previousAnnouncementId}
+      {announcement.nextAnnouncement && (
+        <p className="mt-3 text-sm text-ink-2">
+          A replacement exists. Its status is{' '}
+          {STATUS_LABELS[
+            announcement.nextAnnouncement.status
+          ]}.
         </p>
       )}
 
-      {announcement.nextAnnouncement && (
-        <div className="mt-3 rounded-xl bg-lilac/30 p-3 text-xs [overflow-wrap:anywhere]">
-          <p>
-            Replacement created:{' '}
-            {announcement.nextAnnouncement.id}
-          </p>
+      <details className="mt-3 text-xs">
+        <summary className="flex min-h-11 w-fit cursor-pointer items-center font-semibold text-ink-2">
+          Record details
+        </summary>
 
-          <p className="mt-1">
-            Replacement status:{' '}
-            {STATUS_LABELS[
-              announcement.nextAnnouncement.status
-            ]}
+        <dl className="grid gap-3">
+          <div className="min-w-0">
+            <dt className="text-xs font-semibold text-ink-2">
+              Created by account
+            </dt>
+
+            <dd className="mt-1 text-xs [overflow-wrap:anywhere]">
+              {announcement.createdByAccountId}
+            </dd>
+          </div>
+
+          {announcement.publishedByAccountId && (
+            <div className="min-w-0">
+              <dt className="text-xs font-semibold text-ink-2">
+                Published by account
+              </dt>
+
+              <dd className="mt-1 text-xs [overflow-wrap:anywhere]">
+                {announcement.publishedByAccountId}
+              </dd>
+            </div>
+          )}
+
+          {announcement.withdrawnByAccountId && (
+            <div className="min-w-0">
+              <dt className="text-xs font-semibold text-ink-2">
+                Withdrawn by account
+              </dt>
+
+              <dd className="mt-1 text-xs [overflow-wrap:anywhere]">
+                {announcement.withdrawnByAccountId}
+              </dd>
+            </div>
+          )}
+        </dl>
+
+        {announcement.previousAnnouncementId && (
+          <p className="mt-3 rounded-xl bg-lilac/30 p-3 text-xs [overflow-wrap:anywhere]">
+            Replacement of announcement:{' '}
+            {announcement.previousAnnouncementId}
           </p>
-        </div>
-      )}
+        )}
+
+        {announcement.nextAnnouncement && (
+          <div className="mt-3 rounded-xl bg-lilac/30 p-3 text-xs [overflow-wrap:anywhere]">
+            <p>
+              Replacement created:{' '}
+              {announcement.nextAnnouncement.id}
+            </p>
+
+            <p className="mt-1">
+              Replacement status:{' '}
+              {STATUS_LABELS[
+                announcement.nextAnnouncement.status
+              ]}
+            </p>
+          </div>
+        )}
+      </details>
 
       {(isDraft || isPublished || canReplace) && (
         <div className="mt-5 flex flex-wrap gap-2">
@@ -872,9 +889,10 @@ export default function AnnouncementsManagementPage({
           {!resource.loading &&
             !resource.error &&
             resource.data?.items.length === 0 && (
-              <Empty
+              <EmptyScene
+                scene="megaphone"
                 title="No announcements"
-                body="No announcements match the selected filters."
+                text="No announcements match the selected filters."
               />
             )}
 

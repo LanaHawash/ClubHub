@@ -1,7 +1,8 @@
 import type { CertificatePerson } from '../api/eventCertificateConfiguration.types'
 import { CERTIFICATE_FIELD_LIMITS as limits } from '../utils/eventCertificateConfiguration'
-import { inputCls } from '../utils/uiStyles'
-import { Field } from './EventAdminUI'
+import { adminInput } from '../utils/clubAdminFormat'
+import { cx } from '../utils/uiStyles'
+import { AdminField, Switch } from './ClubAdminUI'
 
 type CertificatePersonFieldsProps = {
   label: string
@@ -14,39 +15,41 @@ type CertificatePersonFieldsProps = {
 
 const fields = [
   ['name', 'Name', limits.personName],
-  ['professionalTitle', 'Professional title (optional)', limits.professionalTitle],
-  ['affiliation', 'Affiliation (optional)', limits.affiliation],
+  ['professionalTitle', 'Job title', limits.professionalTitle],
+  ['affiliation', 'Workplace or faculty', limits.affiliation],
 ] as const
 
 export default function CertificatePersonFields({
   label, fieldPrefix, value, onChange, disabled, errors,
 }: CertificatePersonFieldsProps) {
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-4 rounded-2xl bg-paper/60 px-4 py-3">
+    <fieldset disabled={disabled} className="min-w-0 rounded-[18px] bg-paper px-4 py-2">
       <legend className="sr-only">{label}</legend>
-      <label className="flex min-h-11 items-center gap-2 text-sm font-semibold">
-        <input
-          type="checkbox"
-          className="size-5 accent-[var(--color-plum)]"
-          checked={value !== null}
-          onChange={event => onChange(event.target.checked
-            ? { name: '', professionalTitle: null, affiliation: null }
-            : null)}
-        />
+      <Switch
+        checked={value !== null}
+        disabled={disabled}
+        onChange={checked => onChange(checked
+          ? { name: '', professionalTitle: null, affiliation: null }
+          : null)}
+      >
         {label}
-      </label>
-      {value && fields.map(([key, caption, limit]) => (
-        <Field key={key} label={caption} err={errors?.[`${fieldPrefix}.${key}`]}>
-          <input
-            className={inputCls}
-            dir="auto"
-            required={key === 'name'}
-            maxLength={limit}
-            value={value[key] ?? ''}
-            onChange={event => onChange({ ...value, [key]: event.target.value })}
-          />
-        </Field>
-      ))}
+      </Switch>
+      {value && (
+        <div className="space-y-2.5 pb-2.5 pt-1">
+          {fields.map(([key, caption, limit]) => (
+            <AdminField key={key} label={caption} optional={key !== 'name'} error={errors?.[`${fieldPrefix}.${key}`]}>
+              <input
+                className={cx(adminInput, 'w-full min-w-0')}
+                dir="auto"
+                required={key === 'name'}
+                maxLength={limit}
+                value={value[key] ?? ''}
+                onChange={event => onChange({ ...value, [key]: event.target.value })}
+              />
+            </AdminField>
+          ))}
+        </div>
+      )}
     </fieldset>
   )
 }

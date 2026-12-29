@@ -19259,6 +19259,39 @@ await eligibility.getStudentEligibility(
       expect(await read(f)).toMatchObject(expected);
     });
 
+    it('lets staff view club finances without changing them', async () => {
+      const f = await registrationFixture({ isFree: false });
+      await paidCash(f);
+      const own = await http().get(clubRoute(f.club.id)).set('Authorization', await auth(f.admin.account.id)).expect(200);
+
+      const student = await createStudent();
+      const past = new Date((await clock()).getTime() - DAY_MS);
+      const fee = await prisma.clubMembershipFeeVersion.findFirstOrThrow({ where: { clubId: f.club.id } });
+      const expired = await prisma.membershipApplication.create({ data: {
+        clubId: f.club.id, studentId: student.student.id, feeType: 'FIRST_TIME', quotedAmount: '10.00',
+        feeVersionId: fee.id, paymentDeadlineAt: past, originalDeadlineAt: past,
+      } });
+
+      const deanship = await auth(f.admin.deanship.id, 'DEANSHIP');
+      const supervisor = await auth(f.reviewer.account.id, 'SUPERVISOR');
+      for (const token of [deanship, supervisor]) {
+        const seen = await http().get(clubRoute(f.club.id)).set('Authorization', token).expect(200);
+        expect(seen.body.balance).toEqual(own.body.balance);
+        expect(seen.body.history).toEqual(own.body.history);
+      }
+      expect(await prisma.membershipApplication.findUniqueOrThrow({ where: { id: expired.id } })).toEqual(expired);
+
+      const other = await createClub();
+      await http().get(clubRoute(other.id)).set('Authorization', deanship).expect(200);
+      await http().get(clubRoute(other.id)).set('Authorization', supervisor).expect(403);
+      await http().get(clubRoute(randomUUID())).set('Authorization', deanship).expect(404);
+      await http().get(clubRoute(f.club.id)).set('Authorization', await auth(student.account.id)).expect(403);
+
+      await prisma.account.update({ where: { id: f.reviewer.account.id }, data: { status: 'DISABLED' } });
+      const disabled = await http().get(clubRoute(f.club.id)).set('Authorization', supervisor);
+      expect([401, 403]).toContain(disabled.status);
+    });
+
     it('T49 preserves verified late capture and liability through completed refund', async () => {
       const f = await registrationFixture({ nonMemberFee: '25.17' });
       const attendee = await startOnline(f);

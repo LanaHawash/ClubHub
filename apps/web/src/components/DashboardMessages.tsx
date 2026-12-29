@@ -1,3 +1,4 @@
+import EmptyScene from './EmptyScene'
 import {
   useEffect,
   useState,
@@ -131,7 +132,7 @@ function MessagesContent({
         <div className="space-y-3">
           <p
             role="alert"
-            className="text-sm text-[#8a1f47]"
+            className="text-sm text-[#6e1630]"
           >
             {conversations.error}
           </p>
@@ -148,22 +149,14 @@ function MessagesContent({
 
       {!conversations.error &&
         conversations.data?.items.length === 0 && (
-          <div className="rounded-2xl bg-paper p-6 text-center">
-            <Mail
-              size={26}
-              className="mx-auto mb-3 text-ink-2"
-              aria-hidden="true"
-            />
-
-            <p className="font-semibold">
-              No conversations yet
-            </p>
-
-            <p className="mt-2 text-sm text-ink-2">
-              Contact a club from its club page
-              to start a conversation.
-            </p>
-          </div>
+          <EmptyScene
+            scene="cans"
+            size="sm"
+            bare
+            className="rounded-2xl bg-paper px-5 pb-6 pt-3"
+            title="Hello? Anyone there?"
+            text="No conversations yet. Contact a club from its club page to start one."
+          />
         )}
 
       {!conversations.error &&
@@ -192,7 +185,7 @@ function MessagesContent({
                     {conversation.unreadCount > 0 && (
                       <span
                         aria-label={`${conversation.unreadCount} unread messages`}
-                        className="shrink-0 rounded-full bg-rose px-2 py-1 text-xs font-bold text-ink"
+                        className="shrink-0 rounded-full bg-rose px-2 py-1 text-xs font-bold text-white"
                       >
                         {conversation.unreadCount > 99
                           ? '99+'

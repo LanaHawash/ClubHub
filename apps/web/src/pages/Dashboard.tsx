@@ -1,3 +1,4 @@
+import EmptyScene from '../components/EmptyScene'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import {
@@ -414,16 +415,13 @@ changeFilter('ALL')
 
   {!loading && !error && student && (
     sorted.length === 0 ? (
-      <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
-        No memberships yet.{" "}
-        <button
-          type="button"
-          className="font-semibold underline"
-          onClick={onClubs}
-        >
-          Find a club
-        </button>
-      </p>
+      <EmptyScene
+        scene="door"
+        title="The door is open"
+        text="You have not joined a club yet."
+      >
+        <Btn onClick={onClubs}>Find a club</Btn>
+      </EmptyScene>
     ) : (
       <div className="grid gap-5 sm:grid-cols-2">
         {sorted.map((m) => {
@@ -550,7 +548,7 @@ changeFilter('ALL')
           notifications.unreadCount > 0 && (
             <span
               aria-label={`${notifications.unreadCount} unread notifications`}
-              className="absolute -right-2 -top-2 rounded-full bg-rose px-1 text-[10px] font-bold text-ink"
+              className="absolute -right-2 -top-2 rounded-full bg-rose px-1 text-[10px] font-bold text-white"
             >
               {notifications.unreadCount > 99
                 ? '99+'
@@ -639,7 +637,7 @@ changeFilter('ALL')
         className="col-start-1 row-start-1 min-w-0 [backface-visibility:hidden] [transform:rotateY(180deg)]"
       >
         {panelMode === 'messages' && messagingDenied && (
-          <p role="alert" className="p-5 text-sm text-[#8a1f47]">{messaging.error}</p>
+          <p role="alert" className="p-5 text-sm text-[#6e1630]">{messaging.error}</p>
         )}
         {panelMode === 'messages' && !messagingDenied && (
           <DashboardMessages

@@ -1,980 +1,308 @@
-import EventApprovalTracking from './EventApprovalTracking'
+import EmptyScene from '../components/EmptyScene'
+import { useRef, useState } from 'react'
+
+import { approveEvent, EventApiError, rejectEvent } from '../api/events'
+import type { StaffApprovalDecision } from '../api/eventApprovals.types'
+import { useEventClubDirectory } from '../hooks/useEventClubDirectory'
+import { useKept } from '../hooks/useKept'
+import type { StaffEventApprovalsData } from '../hooks/useStaffEventApprovals'
+import type { StaffRequestsData } from '../hooks/useStaffRequests'
+import { formatAdminDate } from '../utils/clubAdminFormat'
 import {
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
-
-import {
-  Check,
-  X,
-  CalendarDays,
-} from 'lucide-react'
-
-import {
-  approveEvent,
-  rejectEvent,
-  getManagedEvent,
-  EventApiError,
-} from '../api/events'
-
-import type {
-  PendingEventApproval,
-} from '../api/eventApprovals.types'
-
-import type {
-  ManagementEvent,
-} from '../api/events.types'
-
-import type {
-  StaffEventApprovalsData,
-} from '../hooks/useStaffEventApprovals'
-
-import {
-  formatEventDate,
-  formatEventTime,
-} from '../utils/eventDates'
-
-import { Btn, Chip, Empty, PageHead, Panel } from './EventAdminUI'
-import { Modal } from '../components/PaymentUI'
-import { inputCls, cx } from '../utils/uiStyles'
+  otherAnswers,
+  requestKinds,
+  requestLine,
+  withCoHosts,
+  type EventRequest,
+  type StaffRequest,
+  type StaffRequestKind,
+} from '../utils/staffRequests'
+import { AdminHead, AdminMessage, Choice, DateTile, Pager, Pill } from './ClubAdminUI'
+import { Chip } from './EventAdminUI'
+import StaffReview from './StaffReview'
 
 type Props = {
   accessToken: string
+  accountId: string
+  isDeanship: boolean
   approvals: StaffEventApprovalsData
-  selectedApprovalId?: string | null
+  requests: StaffRequestsData
+  /** The request being reviewed, if any. */
+  selected: string | null
+  onSelect: (key: string | null) => void
 }
 
-function formatDateTime(
-  value: string | null,
-) {
-  if (!value) return 'Not specified'
+const DECISIONS_PER_PAGE = 10
 
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Hebron',
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value))
-}
-
-function categoryLabel(category: string) {
-  return category
-    .toLowerCase()
-    .replaceAll('_', ' ')
-    .replace(/^\w/, c => c.toUpperCase())
-}
-
-function blockerMessage(
-  blocker: string,
-  item: PendingEventApproval,
-) {
-  const [code, clubId] = blocker.split(':')
-
-  const clubName =
-    item.event.club.id === clubId
-      ? item.event.club.name
-      : item.event.collaborators.find(
-          c => c.club.id === clubId,
-        )?.club.name ?? 'A participating club'
-
-  switch (code) {
-    case 'REVIEWER_ASSIGNMENTS_CHANGED':
-      return 'Reviewer assignments have changed. The organizer must refresh the approval round.'
-
-    case 'SUPERVISOR_REQUIRED':
-      return `${clubName} requires an active supervisor.`
-
-    case 'CLUB_ARCHIVED':
-      return `${clubName} is no longer active.`
-
-    case 'COLLABORATION_CONSENT_INCOMPLETE':
-      return 'Collaboration consent is incomplete.'
-
-    case 'EVENT_START_PASSED_OR_MISSING':
-      return 'The proposed starting date is no longer valid.'
-
-    case 'REGISTRATION_DEADLINE_PASSED_OR_MISSING':
-      return 'The registration deadline must be corrected.'
-
-    case 'PARTICIPATING_CLUB_NOT_FOUND':
-      return 'A participating club is no longer available.'
-
-    default:
-      return 'A submission requirement must be resolved.'
-  }
-}
-
-function ReviewerIndicators({
-  accessToken,
-  item,
-}: {
-  accessToken: string
-  item: PendingEventApproval
+function RequestCard({ request, accountId, isDeanship, clubName, onReview }: {
+  request: StaffRequest
+  accountId: string
+  isDeanship: boolean
+  clubName: (id: string) => string
+  onReview: () => void
 }) {
-  const [event, setEvent] =
-    useState<ManagementEvent | null>(null)
-
-  const [loading, setLoading] =
-    useState(true)
-
-  const [error, setError] =
-    useState('')
-
-  useEffect(() => {
-    const controller = new AbortController()
-
-    let inProgress = false
-
-    async function load() {
-      if (
-        controller.signal.aborted ||
-        inProgress
-      ) {
-        return
-      }
-
-      inProgress = true
-
-      try {
-        const result = await getManagedEvent(
-          accessToken,
-          item.event.id,
-          controller.signal,
-        )
-
-        if (!controller.signal.aborted) {
-          setEvent(result)
-          setError('')
-        }
-      } catch {
-        if (!controller.signal.aborted) {
-          setError(
-            'Reviewer information unavailable.',
-          )
-        }
-      } finally {
-        inProgress = false
-
-        if (!controller.signal.aborted) {
-          setLoading(false)
-        }
-      }
-    }
-
-    void load()
-
-    const interval = window.setInterval(() => {
-      if (
-        document.visibilityState === 'visible'
-      ) {
-        void load()
-      }
-    }, 15000)
-
-    return () => {
-      controller.abort()
-      window.clearInterval(interval)
-    }
-  }, [
-    accessToken,
-    item.event.id,
-    item.expectedRevision,
-    item.expectedRound,
-  ])
-
-  if (loading) {
-    return (
-      <p className="mt-3 text-xs text-ink-2">
-        Loading reviewer decisions…
-      </p>
-    )
-  }
-
-  if (
-    error ||
-    !event ||
-    event.revision !== item.expectedRevision ||
-    event.approvalRound !== item.expectedRound
-  ) {
-    return (
-      <p className="mt-3 text-xs text-ink-2">
-        {error || 'Approval information has changed.'}
-      </p>
-    )
-  }
-
-  const others = event.currentApprovals.filter(
-    approval =>
-      approval.id !== item.approvalId,
-  )
-
+  const kind = requestKinds[request.kind]
+  const answers = otherAnswers(request, accountId, isDeanship, clubName)
   return (
-    <>
-    <div className="mt-3 flex flex-wrap gap-2">
-      {others.map(approval => {
-        const approved =
-          approval.status === 'APPROVED'
-
-        const rejected =
-          approval.status === 'REJECTED'
-
-        const name =
-          approval.reviewerDisplayName ||
-          approval.supervisor?.fullName ||
-          (
-            approval.reviewerType === 'DEANSHIP'
-              ? 'Deanship'
-              : 'Supervisor'
-          )
-
-        return (
-          <Chip
-            key={approval.id}
-            className={
-              approved
-                ? 'bg-mint text-[#16342a]'
-                : rejected
-                  ? 'bg-rose-soft text-[#6e1630]'
-                  : 'bg-ink/10 text-ink-2'
-            }
-          >
-            {approved && <Check size={12} />}
-
-            {name}{' '}
-
-            {approved
-              ? 'approved'
-              : rejected
-                ? 'rejected'
-                : approval.status === 'SUPERSEDED'
-                  ? 'superseded'
-                  : 'not yet'}
-          </Chip>
-        )
-      })}
-    </div>
-    <EventApprovalTracking accessToken={accessToken} event={event} historyOnly />
-    </>
-  )
-}
-
-function ApprovalCard({
-  accessToken,
-  item,
-  disabled,
-  busy,
-  onApprove,
-  onReject,
-}: {
-  accessToken: string
-  item: PendingEventApproval
-  disabled: boolean
-  busy: boolean
-  onApprove: () => void
-  onReject: () => void
-}) {
-  const e = item.event
-
-  const eligibility = [
-    ...(e.eligibility === 'CLUB_MEMBERS'
-      ? ['Participating club members only']
-      : []),
-
-    ...e.eligibleFaculties.map(
-      faculty => faculty.name,
-    ),
-
-    ...e.eligibleMajors.map(
-      major => major.name,
-    ),
-  ]
-
-  const participatingClubs = [
-    e.club,
-
-    ...e.collaborators
-      .filter(
-        c =>
-          c.status === 'ACCEPTED' &&
-          c.acceptedRevision === e.revision,
-      )
-      .map(c => c.club),
-  ]
-
-  return (
-    <Panel>
-      {/* Original Figma proposal layout */}
-
-      <div className="flex flex-wrap gap-5">
-        {e.imageUrl ? (
-          <img
-            src={e.imageUrl}
-            alt=""
-            className="h-32 w-full rounded-2xl object-cover sm:w-48"
-          />
-        ) : (
-          <div className="grid h-32 w-full shrink-0 place-items-center rounded-2xl bg-paper-2 sm:w-48">
-            <CalendarDays
-              size={28}
-              className="text-ink-2"
-            />
-          </div>
-        )}
-
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap gap-2">
-            <Chip className="bg-paper-2">
-              {categoryLabel(e.category)}
-            </Chip>
-
-            {participatingClubs.map(club => (
-              <Chip
-                key={club.id}
-                className="bg-lilac/50"
-              >
-                {club.name}
-              </Chip>
-            ))}
-          </div>
-
-          <h2 className="mt-2 font-display text-3xl leading-tight">
-            {e.title}
-          </h2>
-
-{e.description.trim() && (
-  <details className="mt-1 text-sm text-ink-2">
-    <summary className="w-fit cursor-pointer font-semibold text-rose hover:underline">
-      Read description
-    </summary>
-
-    <p className="mt-2 whitespace-pre-wrap break-words leading-relaxed">
-      {e.description}
-    </p>
-  </details>
-)}
-
-          <dl className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="inline text-ink-2">
-                When:{' '}
-              </dt>
-
-              <dd className="inline font-semibold">
-                {formatEventDate(e)}, {formatEventTime(e)}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="inline text-ink-2">
-                Where:{' '}
-              </dt>
-
-              <dd className="inline font-semibold">
-                {e.deliveryMode === 'ONLINE'
-                  ? `Online${e.location ? ` · ${e.location}` : ''}`
-                  : e.location || 'Location TBA'}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="inline text-ink-2">
-                Seats:{' '}
-              </dt>
-
-              <dd className="inline font-semibold">
-                {!e.registrationOpen
-                  ? 'Not applicable'
-                  : e.capacity ?? 'Unlimited'}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="inline text-ink-2">
-                Fee:{' '}
-              </dt>
-
-              <dd className="inline font-semibold">
-                {e.isFree ? (
-                  'Free'
-                ) : (
-                  <>
-                    Members: ₪{e.memberFee}
-
-                    {e.eligibility !== 'CLUB_MEMBERS' && (
-                      <>
-                        {' · '}
-                        Nonmembers: ₪{e.nonMemberFee}
-                      </>
-                    )}
-                  </>
-                )}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="inline text-ink-2">
-                Certificate:{' '}
-              </dt>
-
-              <dd className="inline font-semibold">
-                {e.issuesCertificate ? 'Yes' : 'No'}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="inline text-ink-2">
-                Open to:{' '}
-              </dt>
-
-              <dd className="inline font-semibold">
-                {eligibility.length
-                  ? eligibility.join('; ')
-                  : 'Every student'}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="inline text-ink-2">
-                Ends:{' '}
-              </dt>
-
-              <dd className="inline font-semibold">
-                {formatDateTime(e.endsAt)}
-              </dd>
-            </div>
-
-            <div>
-              <dt className="inline text-ink-2">
-                Registration closes:{' '}
-              </dt>
-
-              <dd className="inline font-semibold">
-                {e.registrationOpen
-                  ? formatDateTime(
-                      e.registrationDeadlineAt,
-                    )
-                  : 'Registration not required'}
-              </dd>
-            </div>
-          </dl>
-
-          {/* Extended original Figma reviewer chips */}
-
-          <ReviewerIndicators
-            accessToken={accessToken}
-            item={item}
-          />
-
-<p className="mt-2 font-mono text-[10px] text-ink-2/70">
-  Round {item.expectedRound}
-  {' · '}
-  Revision {item.expectedRevision}
-</p>
-        </div>
-      </div>
-
-      {item.blockers.length > 0 && (
-        <div className="mt-4 rounded-xl bg-rose-soft/50 p-3 text-sm">
-          <p className="font-semibold">
-            Decision currently unavailable
-          </p>
-
-          <ul className="mt-2 space-y-1 text-ink-2">
-            {item.blockers.map(blocker => (
-              <li key={blocker}>
-                {blockerMessage(blocker, item)}
-              </li>
-            ))}
+    <li className="grid grid-cols-[66px_minmax(0,1fr)] items-center gap-x-4 gap-y-3.5 rounded-[26px] border border-ink/10 bg-card p-[18px] sm:grid-cols-[84px_minmax(0,1fr)_auto] sm:gap-x-6 sm:pr-6">
+      <span className="self-start sm:hidden"><DateTile eventId={request.eventId} date={request.date} /></span>
+      <span className="hidden sm:block"><DateTile eventId={request.eventId} date={request.date} size={84} /></span>
+      <div className="min-w-0">
+        <Chip className={kind.tone}>{kind.label}</Chip>
+        <h2 className="mt-1.5 break-words font-display text-[32px] leading-none">{request.title}</h2>
+        <p className="mt-1.5 text-ink-2">{withCoHosts(request)}</p>
+        <p className="mt-0.5 break-words">{requestLine(request)}</p>
+        {answers.length > 0 && (
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {answers.map(item => <li key={item.id}><Chip className={item.tone}>{item.text}</Chip></li>)}
           </ul>
-        </div>
-      )}
-
-      {/* Original Figma action row */}
-
-      <div className="mt-5 flex flex-wrap gap-2 border-t border-ink/10 pt-4">
-        <Btn
-          disabled={
-            disabled || !item.canApprove
-          }
-          onClick={onApprove}
-        >
-          <Check size={16} />
-
-          {busy ? 'Processing…' : 'Approve'}
-        </Btn>
-
-        <Btn
-          v="ghost"
-          disabled={
-            disabled || !item.canReject
-          }
-          onClick={onReject}
-        >
-          <X size={16} />
-          Reject with note
-        </Btn>
+        )}
       </div>
-    </Panel>
+      <Pill className="max-sm:col-span-2" aria-label={`Review: ${request.title}`} onClick={onReview}>Review</Pill>
+    </li>
+  )
+}
+
+function DecisionRow({ decision, clubName }: {
+  decision: StaffApprovalDecision
+  clubName: (id: string) => string | undefined
+}) {
+  const approved = decision.status === 'APPROVED'
+  const { title, organizerClubId } = decision.proposalSnapshot ?? {}
+  const club = typeof organizerClubId === 'string' ? clubName(organizerClubId) : undefined
+  const published = approved && decision.isCurrent && decision.event.status === 'PUBLISHED'
+  const earlier = Boolean(decision.supersededAt) || !decision.isCurrent
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-ink/10 py-4">
+      <div className="min-w-0 flex-[1_1_320px] max-sm:basis-full">
+        <p className="break-words text-[17px] font-bold">{typeof title === 'string' ? title : 'Event'}</p>
+        {club && <p className="text-sm text-ink-2">{club}</p>}
+        {earlier && <p className="text-sm text-ink-2">For an earlier version of the event</p>}
+        {decision.note && (
+          <p className="mt-1 whitespace-pre-wrap break-words">Your note: {decision.note}</p>
+        )}
+      </div>
+      <Chip className={approved ? 'bg-mint text-[#16342a]' : 'bg-rose-soft text-[#6e1630]'}>
+        {published ? 'Published' : approved ? 'Approved' : 'Sent back'}
+      </Chip>
+      <span className="text-sm text-ink-2 sm:w-32 sm:text-right">{formatAdminDate(decision.decidedAt)}</span>
+    </li>
   )
 }
 
 export default function StaffApprovals({
-  accessToken,
-  approvals,
-  selectedApprovalId,
+  accessToken, accountId, isDeanship, approvals, requests, selected, onSelect,
 }: Props) {
-  const [tab, setTab] =
-    useState<'pending' | 'decided'>('pending')
-
-  const [rejecting, setRejecting] =
-    useState<PendingEventApproval | null>(null)
-
-  const [note, setNote] =
-    useState('')
-
-  const [busyId, setBusyId] =
-    useState<string | null>(null)
-
-  const [actionError, setActionError] =
-    useState('')
-
-  const [success, setSuccess] =
-    useState('')
-
+  const [tab, setTab] = useState<'waiting' | 'decided'>('waiting')
+  const [kind, setKind] = useState<StaffRequestKind | 'all'>('all')
+  const [page, setPage] = useState(1)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<{ text: string; failed?: boolean } | null>(null)
+  const [sendError, setSendError] = useState('')
   const lock = useRef(false)
 
-  const {
-    pending,
-    decisions,
-    pendingCount,
-    decisionCount,
-    loading,
-    refreshing,
-    error,
-    refresh,
-  } = approvals
+  const { clubs } = useEventClubDirectory()
+  const knownClub = (id: string) => clubs.find(club => club.id === id)?.name
+  const clubName = (id: string) => knownClub(id) ?? 'Another club'
 
-  const scrolledApproval = useRef<string | null>(null)
+  const { items, loading, error, refresh } = requests
+  const { decisions } = approvals
 
-useEffect(() => {
-  if (
-    !selectedApprovalId ||
-    loading ||
-    error ||
-    tab !== 'pending' ||
-    scrolledApproval.current === selectedApprovalId
-  ) {
-    return
+  // Reloading must not close the review page, or a note being written is lost.
+  const found = items.find(item => item.key === selected)
+  const kept = useKept(found)
+  const reviewing = found ?? (loading && kept?.key === selected ? kept : null)
+
+  function finish(text: string) {
+    setMessage({ text })
+    setSendError('')
+    setTab('waiting')
+    onSelect(null)
+    refresh()
   }
 
-  const target = document.getElementById(
-    `approval-${selectedApprovalId}`,
-  )
-
-  if (target) {
-    target.scrollIntoView({
-      behavior: 'smooth',
-      block: 'start',
-    })
-
-    scrolledApproval.current = selectedApprovalId
-  }
-}, [
-  selectedApprovalId,
-  loading,
-  error,
-  pending,
-  tab,
-])
-
-  // The shared modal uses a portal, so keep keyboard focus out of the page behind it.
-  const reasonField = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => {
-    if (!rejecting) return
-    const previous = document.activeElement
-    const root = document.getElementById('root')
-    const wasInert = root?.inert ?? false
-    if (root) root.inert = true
-    reasonField.current?.focus()
-    return () => {
-      if (root) root.inert = wasInert
-      if (previous instanceof HTMLElement) previous.focus()
-    }
-  }, [rejecting])
-
-  function closeRejection() {
-    if (lock.current) return
-
-    setRejecting(null)
-    setNote('')
+  function open(key: string) {
+    setMessage(null)
+    setSendError('')
+    onSelect(key)
   }
 
-  async function decide(
-    item: PendingEventApproval,
-    decision: 'approve' | 'reject',
-  ) {
-    if (
-      lock.current ||
-      loading ||
-      refreshing ||
-      error
-    ) {
-      return
-    }
+  async function decide(request: EventRequest, decision: 'approve' | 'reject', note = '') {
+    if (lock.current || approvals.loading) return
+    setMessage(null)
+    setSendError('')
 
-    const current = pending.find(
-      candidate =>
-        candidate.approvalId === item.approvalId &&
-        candidate.expectedRevision ===
-          item.expectedRevision &&
-        candidate.expectedRound ===
-          item.expectedRound,
-    )
-
-    if (!current) {
-      setActionError(
-        'The proposal has changed. Review the latest version before deciding.',
-      )
-
-      closeRejection()
+    const { approval } = request
+    const latest = approvals.pending.find(item =>
+      item.approvalId === approval.approvalId &&
+      item.expectedRevision === approval.expectedRevision &&
+      item.expectedRound === approval.expectedRound)
+    if (!latest || !(decision === 'approve' ? latest.canApprove : latest.canReject)) {
+      setMessage({ text: 'This event changed. Look at the latest version before you decide.', failed: true })
+      onSelect(null)
       refresh()
-
       return
     }
-
-    if (
-      (decision === 'approve' && !current.canApprove) ||
-      (decision === 'reject' && !current.canReject)
-    ) {
-      setActionError(
-        'This decision is no longer available.',
-      )
-
-      closeRejection()
-      refresh()
-
-      return
-    }
-
-    if (
-      decision === 'reject' &&
-      (
-        !note.trim() ||
-        note.trim().length > 2000
-      )
-    ) {
-      return
-    }
+    if (decision === 'reject' && (!note || note.length > 2000)) return
 
     lock.current = true
-
-    setBusyId(item.approvalId)
-    setActionError('')
-    setSuccess('')
-
+    setBusy(true)
+    const version = {
+      expectedRevision: approval.expectedRevision,
+      expectedRound: approval.expectedRound,
+    }
     try {
-      const version = {
-        expectedRevision: item.expectedRevision,
-        expectedRound: item.expectedRound,
-      }
-
       if (decision === 'approve') {
-        await approveEvent(
-          accessToken,
-          item.event.id,
-          version,
-        )
+        await approveEvent(accessToken, request.eventId, version)
+        finish(`Approved: ${request.title}.`)
       } else {
-        await rejectEvent(
-          accessToken,
-          item.event.id,
-          {
-            ...version,
-            note: note.trim(),
-          },
-        )
+        await rejectEvent(accessToken, request.eventId, { ...version, note })
+        finish(`Sent back: ${request.title}.`)
       }
-
-      setSuccess(
-        decision === 'approve'
-          ? 'Your approval has been recorded.'
-          : 'The proposal was sent back to the organizing club.',
-      )
-
-      setRejecting(null)
-      setNote('')
     } catch (cause) {
-      setActionError(
-        cause instanceof EventApiError &&
-        cause.status === 409
-          ? 'The proposal or approval round has changed. Review the latest version before deciding.'
-          : cause instanceof Error
-            ? cause.message
-            : 'Unable to record your decision.',
-      )
-
-      setRejecting(null)
-      setNote('')
+      if (cause instanceof EventApiError && cause.status === 409) {
+        setMessage({ text: 'This event changed. Look at the latest version before you decide.', failed: true })
+        onSelect(null)
+        refresh()
+      } else {
+        // Shown beside the buttons, so what was written stays in place.
+        setSendError(cause instanceof Error ? cause.message : 'Your answer could not be saved.')
+      }
     } finally {
-      refresh()
-
       lock.current = false
-      setBusyId(null)
+      setBusy(false)
     }
   }
 
-  function tabBtn(
-    key: typeof tab,
-    label: string,
-    count: number,
-  ) {
-    return (
-      <button
-        type="button"
-        aria-pressed={tab === key}
-        onClick={() => {
-          setTab(key)
-          setActionError('')
-          setSuccess('')
-        }}
-        className={cx(
-          'rounded-full px-4 py-2 text-sm font-semibold',
+  const notice = message && (
+    <AdminMessage failed={message.failed} className="mt-5">{message.text}</AdminMessage>
+  )
 
-          tab === key
-            ? 'bg-ink text-paper'
-            : 'bg-paper-2 hover:bg-ink/10',
-        )}
-      >
-        {label}
-        {' · '}
-        {loading || error ? '—' : count}
-      </button>
+  if (selected && reviewing) {
+    return (
+      <StaffReview
+        key={reviewing.key}
+        accessToken={accessToken}
+        accountId={accountId}
+        isDeanship={isDeanship}
+        request={reviewing}
+        busy={busy || approvals.loading}
+        error={sendError}
+        onApprove={request => void decide(request, 'approve')}
+        onSendBack={(request, note) => void decide(request, 'reject', note)}
+        onDecided={finish}
+        onBack={() => onSelect(null)}
+      />
     )
   }
+
+  const kinds: StaffRequestKind[] = isDeanship ? ['event', 'change', 'cancellation'] : ['event', 'change']
+  const shown = kind === 'all' ? items : items.filter(item => item.kind === kind)
+  const pages = Math.max(1, Math.ceil(decisions.length / DECISIONS_PER_PAGE))
+  const visiblePage = Math.min(page, pages)
+  const known = (count: number, failed: string) => (loading || failed ? '—' : count)
 
   return (
     <>
-      <PageHead
+      <AdminHead
         eyebrow="Approvals"
-        title="Events to decide"
-        sub="An event is published only after all required supervisors and the Deanship approve it. Rejections need a note the club can act on."
+        title={tab === 'waiting' ? 'Waiting for' : 'What you'}
+        em={tab === 'waiting' ? 'your answer' : 'decided'}
+        action={<Pill tone="ghost" disabled={loading} onClick={refresh}>Refresh</Pill>}
       />
+      {notice}
+      {selected && !loading && !error && !message && (
+        <AdminMessage className="mt-5">That request is not waiting for you any more.</AdminMessage>
+      )}
 
-      {/* Original Figma tabs */}
-
-      <div className="mb-6 flex gap-2">
-        {tabBtn(
-          'pending',
-          'Waiting',
-          pendingCount,
-        )}
-
-        {tabBtn(
-          'decided',
-          'My decisions',
-          decisionCount,
-        )}
+      <div role="group" aria-label="Approvals" className="mt-6 flex flex-wrap gap-2.5">
+        {([['waiting', `Waiting · ${known(items.length, error)}`],
+          ['decided', `My decisions · ${known(decisions.length, approvals.error)}`]] as const).map(([value, label]) => (
+          <Choice
+            key={value}
+            active={tab === value}
+            onClick={() => {
+              setTab(value)
+              setMessage(null)
+            }}
+          >
+            {label}
+          </Choice>
+        ))}
       </div>
 
-      {success && (
-        <p
-          role="status"
-          className="mb-4 rounded-xl bg-mint/40 p-3 text-sm font-semibold text-[#16342a]"
-        >
-          {success}
-        </p>
+      {loading && <p role="status" className="mt-5 text-ink-2">Loading approvals…</p>}
+
+      {!loading && error && (tab === 'waiting' || approvals.error) && (
+        <div role="alert" className="mt-5 rounded-[26px] border border-rose/30 bg-card p-6">
+          <p className="font-semibold">Some requests could not be loaded.</p>
+          <p className="text-[#6e1630]">{error}</p>
+          <Pill tone="ghost" className="mt-3" onClick={refresh}>Try again</Pill>
+        </div>
       )}
 
-      {actionError && (
-        <p
-          role="alert"
-          className="mb-4 rounded-xl bg-rose-soft/50 p-3 text-sm text-[#6e1630]"
-        >
-          {actionError}
-        </p>
-      )}
-
-      {loading ? (
-        <p role="status" className="text-ink-2">
-          Loading approvals…
-        </p>
-      ) : error ? (
-        <Empty
-          title="Unable to load approvals"
-          body={error}
-          action={
-            <Btn
-              disabled={refreshing}
-              onClick={refresh}
-            >
-              Retry
-            </Btn>
-          }
-        />
-      ) : tab === 'pending' ? (
-        pending.length === 0 ? (
-          <Empty
-            title="Nothing waiting"
-            body="New requests requiring your decision appear here."
-          />
-        ) : (
-          <div className="space-y-5">
-{pending.map(item => (
-  <div
-    key={`${item.approvalId}:${item.expectedRound}:${item.expectedRevision}`}
-    id={`approval-${item.approvalId}`}
-    className="scroll-mt-6"
-  >
-    <ApprovalCard
-      accessToken={accessToken}
-      item={item}
-      disabled={
-        refreshing ||
-        busyId !== null
-      }
-      busy={
-        busyId === item.approvalId
-      }
-      onApprove={() => {
-        void decide(item, 'approve')
-      }}
-      onReject={() => {
-        setRejecting(item)
-        setNote('')
-        setActionError('')
-        setSuccess('')
-      }}
-    />
-  </div>
-))}
+      {!loading && tab === 'waiting' && (
+        <>
+          <div role="group" aria-label="Kind of request" className="mt-5 flex flex-wrap gap-2">
+            {(['all', ...kinds] as const).map(value => (
+              <Choice key={value} active={kind === value} onClick={() => setKind(value)}>
+                {value === 'all' ? 'Everything' : requestKinds[value].plural}
+                {' · '}
+                {value === 'all' ? items.length : items.filter(item => item.kind === value).length}
+              </Choice>
+            ))}
           </div>
-        )
-      ) : decisions.length === 0 ? (
-        <Empty
-          title="No decisions yet"
-          body="Your approvals and rejections are listed here."
-        />
-      ) : (
-        /* Original Figma historical decision rows */
-
-        <ul className="space-y-3">
-          {decisions.map(decision => {
-            const approved =
-              decision.status === 'APPROVED'
-
-            const snapshotTitle =
-              decision.proposalSnapshot?.title
-
-            const title =
-              typeof snapshotTitle === 'string'
-                ? snapshotTitle
-                : 'Event proposal'
-
-            const published =
-              approved &&
-              decision.isCurrent &&
-              decision.event.status === 'PUBLISHED'
-
-            return (
-              <li
-                key={decision.id}
-                className="flex flex-wrap items-center gap-3 rounded-2xl border border-ink/10 bg-card p-4"
-              >
-                <Chip
-                  className={
-                    approved
-                      ? 'bg-mint text-[#16342a]'
-                      : 'bg-rose-soft text-[#6e1630]'
-                  }
-                >
-                  {approved
-                    ? 'Approved'
-                    : 'Rejected'}
-                </Chip>
-
-                <div className="min-w-0 flex-1">
-                  <p className="font-semibold">
-                    {title}
-                  </p>
-
-                  {decision.note && (
-                    <p className="whitespace-pre-wrap text-sm text-ink-2">
-                      "{decision.note}"
-                    </p>
-                  )}
-
-                  <p className="mt-1 text-xs text-ink-2">
-                    Round {decision.round}
-                    {' · '}
-                    Revision {decision.revision}
-
-                    {decision.supersededAt &&
-                      ' · Superseded'}
-
-                    {!decision.supersededAt &&
-                      !decision.isCurrent &&
-                      ' · Previous round'}
-                  </p>
-                </div>
-
-                <span className="text-xs text-ink-2">
-                  {published
-                    ? 'Now published'
-                    : formatDateTime(
-                        decision.decidedAt,
-                      )}
-                </span>
-              </li>
-            )
-          })}
-        </ul>
+          {shown.length > 0 ? (
+            <ul className="mt-4 space-y-3">
+              {shown.map(request => (
+                <RequestCard
+                  key={request.key}
+                  request={request}
+                  accountId={accountId}
+                  isDeanship={isDeanship}
+                  clubName={clubName}
+                  onReview={() => open(request.key)}
+                />
+              ))}
+            </ul>
+          ) : !error && (
+            <EmptyScene
+              className="mt-4"
+              scene="tea"
+              size="lg"
+              title="All caught up"
+              text="Nothing is waiting for you here. Enjoy your tea."
+            />
+          )}
+        </>
       )}
 
-      <Modal open={!!rejecting} onClose={closeRejection}>
-        <h2
-          id="reject-event-heading"
-          className="pr-8 font-display text-4xl leading-tight"
-        >
-          Reject {rejecting?.event.title}
-        </h2>
-
-        <p className="mt-2 text-ink-2">
-          The club sees your note and can edit and resubmit.
-        </p>
-
-        <textarea
-          ref={reasonField}
-          aria-label="Rejection reason"
-          className={inputCls + ' mt-4 min-h-24'}
-          placeholder="What should the club change?"
-          value={note}
-          maxLength={2000}
-          disabled={busyId !== null}
-          onChange={event =>
-            setNote(event.target.value)
-          }
-        />
-
-        <Btn
-          className="mt-4"
-          disabled={
-            !rejecting ||
-            !note.trim() ||
-            busyId !== null ||
-            refreshing ||
-            !!error
-          }
-          onClick={() => {
-            if (rejecting) {
-              void decide(rejecting, 'reject')
-            }
-          }}
-        >
-          {busyId
-            ? 'Sending…'
-            : 'Send back to club'}
-        </Btn>
-      </Modal>
+      {!loading && tab === 'decided' && !approvals.error && (
+        <div className="mt-5 rounded-[26px] border border-ink/10 bg-card px-5 py-2 sm:px-6">
+          {decisions.length === 0 ? (
+            <EmptyScene
+              bare
+              className="pb-8 pt-4"
+              scene="album"
+              title="The album is still empty"
+              text="You have not decided anything yet."
+            />
+          ) : (
+            <>
+              <ul>
+                {decisions
+                  .slice((visiblePage - 1) * DECISIONS_PER_PAGE, visiblePage * DECISIONS_PER_PAGE)
+                  .map(decision => <DecisionRow key={decision.id} decision={decision} clubName={knownClub} />)}
+              </ul>
+              {pages > 1 && (
+                <div className="flex justify-end py-3.5">
+                  <Pager page={visiblePage} pages={pages} onPage={setPage} label="decisions" />
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </>
   )
 }

@@ -1,8 +1,5 @@
 import { Award } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
-import { issueEventCertificates } from '../api/eventCertificates'
-import type { CertificateIssuanceResponse } from '../api/eventCertificates.types'
-import { useEventCertificates } from '../hooks/useEventCertificates'
+import { useCertificateIssuing } from '../hooks/useCertificateIssuing'
 import { formatEventDate, formatEventTime } from '../utils/eventDates'
 import { Btn, Chip, Panel } from './EventAdminUI'
 
@@ -19,57 +16,10 @@ export default function EventCertificatesPanel(props: EventCertificatesPanelProp
 }
 
 function Overview({ accessToken, eventId, onIssued, onIssuing, blockedReason }: EventCertificatesPanelProps) {
-  const [page, setPage] = useState(1)
-  const { data, loading, error, refresh } = useEventCertificates(accessToken, eventId, page, 20)
-  const [result, setResult] = useState<CertificateIssuanceResponse | null>(null)
-  const [failure, setFailure] = useState('')
-  const [pending, setPending] = useState(false)
-  const submitting = useRef(false)
-  const notified = useRef(false)
-
-  // Also reconcile an issuance completed elsewhere or after a lost POST response.
-  useEffect(() => {
-    if (data?.state === 'ISSUED' && !notified.current) {
-      notified.current = true
-      onIssued?.()
-    }
-  }, [data?.state, onIssued])
-
-  const count = data?.summary.eligibleCount
-  const canIssue = data?.state === 'FINALIZED' && data.access === 'PRIMARY_ADMIN' &&
-    data.concluded && data.canIssue && count != null && !blockedReason && !result && !pending
-
-  async function issue() {
-    if (!canIssue || submitting.current) return
-    const question = count === 0
-      ? 'There are zero eligible recipients. Complete issuance with zero certificates?'
-      : `Issue certificates to all ${count} eligible attendees and organizers?`
-    if (!window.confirm(question +
-      ' This permanently locks the saved certificate design. This batch cannot be issued again.')) return
-    if (!canIssue || submitting.current) return
-
-    submitting.current = true
-    setPending(true)
-    onIssuing?.(true)
-    setFailure('')
-    try {
-      const response = await issueEventCertificates(accessToken, eventId)
-      setResult(response)
-      if (!notified.current) {
-        notified.current = true
-        onIssued?.()
-      }
-    } catch (cause) {
-      setFailure(cause instanceof Error ? cause.message : 'Unable to confirm certificate issuance.')
-    } finally {
-      // A fresh resource generation clears stale permissions before another attempt.
-      refresh()
-      submitting.current = false
-      setPending(false)
-      onIssuing?.(false)
-    }
-  }
-
+  const {
+    data, loading, error, refresh, setPage,
+    count, canIssue, issue, pending, result, failure,
+  } = useCertificateIssuing({ accessToken, eventId, onIssued, onIssuing, blockedReason })
   const issued = data?.state === 'ISSUED'
   const timestamp = data?.certificatesIssuedAt ?? result?.issuedAt
   const schedule = { startsAt: timestamp ?? null, startDate: null }
@@ -81,10 +31,10 @@ function Overview({ accessToken, eventId, onIssued, onIssuing, blockedReason }: 
           {result.alreadyIssued ? 'This batch has already been issued.' : 'Issuance complete.'}
           {' '}Certificates issued: {result.issuedCount}
         </p>}
-        {failure && !issued && <p role="alert" className="rounded-xl bg-rose-soft px-4 py-2.5 text-sm text-[#8a1f47]">{failure}</p>}
+        {failure && !issued && <p role="alert" className="rounded-xl bg-rose-soft px-4 py-2.5 text-sm text-[#6e1630]">{failure}</p>}
         {loading && <p role="status">Loading certificate overview…</p>}
         {error && <div>
-          <p role="alert" className="mb-2 text-sm text-[#8a1f47]">{error}</p>
+          <p role="alert" className="mb-2 text-sm text-[#6e1630]">{error}</p>
           <Btn v="ghost" size="sm" onClick={refresh}>Retry overview</Btn>
         </div>}
         {data && <>
@@ -118,7 +68,7 @@ function Overview({ accessToken, eventId, onIssued, onIssuing, blockedReason }: 
               )}
             </div>
             {data.state === 'FINALIZED' && !result && data.access === 'PRIMARY_ADMIN' && (
-              <Btn size="sm" className="min-h-11" disabled={!canIssue} onClick={issue}>
+              <Btn size="sm" className="min-h-11" disabled={!canIssue} onClick={() => void issue()}>
                 {pending ? 'Issuing certificates…' : 'Issue certificates'}
               </Btn>
             )}

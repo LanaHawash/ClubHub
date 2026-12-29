@@ -1,693 +1,476 @@
-import type { ReactNode } from 'react'
-
-import {
-  CalendarPlus,
-  ChevronRight,
-  Clock,
-  DollarSign,
-  Ticket,
-} from 'lucide-react'
-
-import { Btn } from '../components/PaymentUI'
-
+import EmptyScene from '../components/EmptyScene'
+import { useState, type ReactNode } from 'react'
+import { Plus } from 'lucide-react'
+import type { EventNotification } from '../api/eventParticipation.types'
+import type { ManagementEvent } from '../api/events.types'
+import type { ClubConversation } from '../api/messages.types'
+import { useClubAttention } from '../hooks/useClubAttention'
 import { useClubFinances } from '../hooks/useClubFinances'
+import { useClubOverviewEvents } from '../hooks/useClubOverviewEvents'
+import type { useEventNotifications } from '../hooks/useEventNotifications'
+import { useMessagingConversations } from '../hooks/useMessagingResources'
+import { amountText, formatAdminDate, roundAmount, toAmount } from '../utils/clubAdminFormat'
+import type { InboxTab, OpenEvent } from '../utils/clubAdminNavigation'
+import { EVENT_TIME_ZONE, formatEventDate, formatEventTime } from '../utils/eventDates'
+import { cx } from '../utils/uiStyles'
 import {
-  useClubOverviewEvents,
-} from '../hooks/useClubOverviewEvents'
-
-import {
-  formatEventDate,
-  formatEventTime,
-} from '../utils/eventDates'
-
-import {
-  StatusChip,
-} from './EventAdminUI'
-
-
-import {
-  formatFinanceAmount,
-} from '../utils/financeFormatting'
+  AdminHead, BalanceJar, DateTile, PersonPhoto, Pill, SeatBar,
+} from './ClubAdminUI'
 
 type Props = {
   accessToken: string
   clubId: string
   clubName: string
-
+  notifications: ReturnType<typeof useEventNotifications>
+  messagingAccessDenied: boolean
   onMembers: () => void
-
   onEvents: () => void
+  onMoney: () => void
   onCreateEvent: () => void
-onOpenEvent: (eventId: string) => void
-  onMessages: () => void
+  onEditEvent: (event: ManagementEvent) => void
+  onOpenEvent: OpenEvent
+  onInbox: (tab?: InboxTab) => void
+  onConversation: (conversation: ClubConversation) => void
+  onNotification: (notification: EventNotification) => void
 }
 
-/*
- * Original Figma-style statistics card.
- */
-function Stat({
-  label,
-  value,
-  hint,
-  tone = 'bg-card',
-}: {
-  label: string
-  value: string | number
-  hint: string
-  tone?: string
-}) {
-  return (
-    <div
-      className={`rounded-3xl border border-ink/10 p-5 ${tone}`}
-    >
-      <p className="text-xs font-semibold uppercase tracking-wider text-ink-2">
-        {label}
-      </p>
-
-      <p className="mt-2 font-display text-4xl leading-none">
-        {value}
-      </p>
-
-      <p className="mt-2 text-sm text-ink-2">
-        {hint}
-      </p>
-    </div>
-  )
-}
-
-/*
- * Preserve the original Panel layout.
- *
- * In particular, the upcoming events panel must be
- * a direct child of the main grid so it stretches
- * to match the right column.
- */
-function Panel({
-  title,
-  action,
-  children,
-}: {
-  title?: string
-  action?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <section className="min-w-0 rounded-3xl border border-ink/10 bg-card p-5 sm:p-6">
-
-      {title && (
-        <div className="mb-4 flex items-center justify-between gap-3">
-
-          <h2 className="font-display text-2xl leading-none">
-            {title}
-          </h2>
-
-          {action}
-
-        </div>
-      )}
-
-      {children}
-
-    </section>
-  )
-}
-
-/*
- * Restore the original Figma empty-state proportions.
- */
-function Empty({
-  title,
-  body,
-  action,
-}: {
+type Task = {
+  key: string
   title: string
-  body: string
-  action?: ReactNode
-}) {
-  return (
-    <div className="rounded-3xl border-2 border-dashed border-ink/20 px-6 py-10 text-center">
-
-      <h3 className="font-display text-3xl">
-        {title}
-      </h3>
-
-      <p className="mx-auto mt-2 max-w-sm text-ink-2">
-        {body}
-      </p>
-
-      {action && (
-        <div className="mt-5">
-          {action}
-        </div>
-      )}
-
-    </div>
-  )
+  detail: string
+  action: string
+  open: () => void
 }
 
-export default function ClubAdminOverview({
-  accessToken,
-  clubId,
-  clubName,
+const EXPENSE_DAYS = 7 * 24 * 60 * 60 * 1000
+const NO_FINANCES: never[] = []
 
-  onMembers,
+const count = (value: number, one: string, many = `${one}s`) =>
+  `${value} ${value === 1 ? one : many}`
 
-  onEvents,
-  onMessages,
-  onCreateEvent,
-  onOpenEvent,
-}: Props) {
-  const {
-    data,
-    loading,
-    error,
-    refresh,
-  } = useClubFinances(
-    accessToken,
-    clubId,
-  )
-const eventData = useClubOverviewEvents(
-  accessToken,
-  clubId,
-)
-  const current = data?.current
-
-  const pendingApplications =
-    current?.pendingApplicationCount ?? 0
-
-  function money(
-    amount: string | null | undefined,
-  ) {
-    return formatFinanceAmount(
-      amount,
-      data?.currency ?? 'ILS',
-    )
-  }
-
-const hasAttention =
-  pendingApplications > 0 ||
-  eventData.awaitingApproval.length > 0 ||
-  eventData.needsChanges.length > 0 ||
-  eventData.awaitingCollaborators.length > 0 ||
-  eventData.pendingInvitations.length > 0
+function Tile({ label, value, note, tone, onClick }: {
+  label: string
+  value: ReactNode
+  note: string
+  tone: string
+  onClick: () => void
+}) {
   return (
-    <>
-
-      {/* Original Figma page heading */}
-
-      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-
-        <div>
-
-          <p className="mb-2 font-mono text-xs uppercase tracking-[0.2em] text-rose">
-            Overview
-          </p>
-
-          <h1 className="font-display text-5xl leading-none sm:text-6xl">
-
-            Welcome back,{' '}
-
-            <em className="text-rose">
-              {clubName.split(' ')[0]}
-            </em>.
-
-          </h1>
-
-          <p className="mt-3 max-w-xl text-ink-2">
-            Here is what is happening across your
-            club right now.
-          </p>
-
-        </div>
-
-<Btn
-  type="button"
-  onClick={onCreateEvent}
->
-  <CalendarPlus size={17} />
-  New event
-</Btn>
-
-      </div>
-
-      {error && (
-        <div className="mb-6 rounded-3xl border border-rose/30 bg-card p-5">
-
-          <p
-            role="alert"
-            className="text-sm text-rose"
-          >
-            {error}
-          </p>
-
-          <Btn
-            type="button"
-            size="sm"
-            className="mt-3"
-            onClick={refresh}
-          >
-            Try again
-          </Btn>
-
-        </div>
-      )}
-
-      {/* Original four-stat arrangement */}
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-
-<Stat
-  label="Upcoming events"
-  value={
-    eventData.loading || eventData.error
-      ? '—'
-      : eventData.upcoming.length
-  }
-  hint={
-    eventData.loading
-      ? 'Loading events…'
-      : eventData.error
-        ? 'Event information unavailable'
-        : `${eventData.awaitingApproval.length} awaiting approval`
-  }
-/>
-
-        <Stat
-          label="Registrations"
-          value="—"
-          hint="Coming later"
-          tone="bg-lilac/40"
-        />
-
-        <Stat
-          label="Money collected"
-          value={money(data?.income.membership)}
-          hint="From confirmed memberships"
-          tone="bg-mint/60"
-        />
-
-        <Stat
-          label="Awaiting payment"
-          value={money(current?.pendingCash.amount)}
-          hint={
-            current
-              ? `${current.pendingCash.count} in-person payments`
-              : 'Pending cash payments'
-          }
-          tone="bg-butter/60"
-        />
-
-      </div>
-
-      {/* Original Figma grid structure */}
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-
-        {/* Direct grid child — no additional wrapper */}
-
-        <Panel
-          title="Upcoming events"
-
-          action={
-            <Btn
-              type="button"
-              size="sm"
-              v="ghost"
-              onClick={onEvents}
-            >
-              All events
-            </Btn>
-          }
-        >
-
-{eventData.loading ? (
-  <p
-    role="status"
-    className="text-sm text-ink-2"
-  >
-    Loading events…
-  </p>
-) : eventData.error ? (
-  <Empty
-    title="Unable to load events"
-    body={eventData.error}
-    action={
-      <Btn
-        size="sm"
-        onClick={eventData.refresh}
-      >
-        Retry
-      </Btn>
-    }
-  />
-) : eventData.upcoming.length === 0 ? (
-  <Empty
-    title="Nothing scheduled"
-    body="Post your first event and students will see it once it is approved."
-    action={
-      <Btn
-        type="button"
-        onClick={onCreateEvent}
-      >
-        Create event
-      </Btn>
-    }
-  />
-) : (
-  <div className="space-y-3">
-    {eventData.upcoming.slice(0, 4).map(event => (
-      <button
-        key={event.id}
-        type="button"
-        onClick={() => onOpenEvent(event.id)}
-        className="flex w-full items-center gap-3 rounded-2xl bg-paper p-3 text-left transition hover:ring-2 hover:ring-rose"
-      >
-        {event.imageUrl ? (
-          <img
-            src={event.imageUrl}
-            alt=""
-            className="size-16 shrink-0 rounded-xl object-cover"
-          />
-        ) : (
-          <span className="grid size-16 shrink-0 place-items-center rounded-xl bg-lilac/40">
-            <CalendarPlus size={22} />
-          </span>
-        )}
-
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold">
-            {event.title}
-          </p>
-
-          <p className="mt-1 text-xs text-ink-2">
-            {formatEventDate(event)}
-            {' · '}
-            {formatEventTime(event)}
-          </p>
-
-          <p className="mt-1 truncate text-xs text-ink-2">
-            {event.location || 'Location TBA'}
-          </p>
-        </div>
-
-        <ChevronRight
-          size={16}
-          className="shrink-0"
-        />
-      </button>
-    ))}
-  </div>
-)}
-
-
-
-        </Panel>
-
-        {/* Original right column */}
-
-        <div className="space-y-6">
-
-          <Panel
-            title="Messages"
-
-            action={
-              <Btn
-                type="button"
-                size="sm"
-                v="ghost"
-                onClick={onMessages}
-              >
-                Inbox
-              </Btn>
-            }
-          >
-
-            <div className="rounded-xl bg-paper px-3 py-2.5 text-sm">
-
-              <span className="block font-semibold">
-                Club inbox
-              </span>
-
-              <span className="block text-ink-2">
-                {eventData.loading
-  ? 'Loading collaboration invitations…'
-  : eventData.error
-    ? 'Invitation information unavailable.'
-    : eventData.pendingInvitations.length > 0
-      ? `${eventData.pendingInvitations.length} collaboration invitation${eventData.pendingInvitations.length === 1 ? '' : 's'} awaiting your response.`
-      : 'No collaboration invitations awaiting response.'}
-              </span>
-
-            </div>
-
-          </Panel>
-
-          {/* Original attention-row styling */}
-
-          <Panel title="Needs your attention">
-
-            <ul className="space-y-2 text-sm">
-{eventData.loading && (
-  <li className="text-ink-2">
-    Loading event information…
-  </li>
-)}
-
-{eventData.error && (
-  <li className="text-ink-2">
-    Event information unavailable.
-  </li>
-)}
-
-{!eventData.loading && !eventData.error && (
-  <>
-  {eventData.awaitingApproval.map(event => (
-  <li key={`approval:${event.id}`}>
     <button
       type="button"
-      onClick={() => onOpenEvent(event.id)}
-      className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
+      onClick={onClick}
+      className={cx('admin-lift min-w-0 flex-[1_1_200px] rounded-3xl px-[22px] py-5 text-left', tone)}
     >
-      <span
-        className="min-w-0 flex-1 truncate font-semibold"
-        title={event.title}
-      >
-        {event.title}
-      </span>
-
-      <StatusChip status={event.status} />
+      <span className="block text-[15px] font-bold">{label}</span>
+      <span className="mt-3.5 block break-words font-display text-5xl leading-none">{value}</span>
+      <span className="mt-1.5 block text-sm">{note}</span>
     </button>
-  </li>
-))}
-    {eventData.needsChanges.map(event => (
-      <li key={`rejected:${event.id}`}>
-        <button
-          type="button"
-          onClick={() => onOpenEvent(event.id)}
-          className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
-        >
-          <span className="min-w-0">
-            <span className="block font-semibold">
-              {event.title}
-            </span>
+  )
+}
 
-            <span className="block text-xs text-ink-2">
-              Event needs changes
-            </span>
-          </span>
+function Problem({ text, onRetry }: { text: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-rose/30 bg-card p-5">
+      <p className="text-sm text-[#6e1630]">{text}</p>
+      <Pill tone="ghost" onClick={onRetry}>Try again</Pill>
+    </div>
+  )
+}
 
-          <span className="shrink-0 rounded-full bg-rose-soft px-3 py-1 text-xs font-semibold">
-            Review
-          </span>
-        </button>
-      </li>
-    ))}
+const line = 'border-t border-ink/10'
+const rowButton = 'w-full text-left focus-visible:outline-2 focus-visible:outline-rose'
 
-    {eventData.awaitingCollaborators.map(event => (
-      <li key={`collaboration:${event.id}`}>
-        <button
-          type="button"
-          onClick={() => onOpenEvent(event.id)}
-          className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
-        >
-          <span className="min-w-0">
-            <span className="block font-semibold">
-              {event.title}
-            </span>
+export default function ClubAdminOverview({
+  accessToken, clubId, clubName, notifications, messagingAccessDenied,
+  onMembers, onEvents, onMoney, onCreateEvent, onEditEvent, onOpenEvent,
+  onInbox, onConversation, onNotification,
+}: Props) {
+  const [now] = useState(Date.now)
+  const finances = useClubFinances(accessToken, clubId)
+  const events = useClubOverviewEvents(accessToken, clubId)
+  const messages = useMessagingConversations(
+    accessToken, { side: 'CLUB', clubId }, 1, !messagingAccessDenied,
+  )
+  const attention = useClubAttention(
+    accessToken,
+    clubId,
+    events.events,
+    finances.data?.events.items ?? NO_FINANCES,
+    !events.loading && !events.error && !finances.loading,
+  )
 
-            <span className="block text-xs text-ink-2">
-              Collaboration or submission requirements
-            </span>
-          </span>
+  const eventsReady = !events.loading && !events.error
+  const { data } = finances
+  const byId = new Map(events.events.map(event => [event.id, event]))
+  const fees = data?.current.pendingCash.ordinary
+  const eventWork = attention.data?.events ?? []
+  const eventCash = eventWork.reduce((sum, item) => sum + item.cashAmount, 0)
+  const cashPeople = (fees?.count ?? 0) +
+    eventWork.reduce((sum, item) => sum + item.cashCount, 0)
+  const cashReady = Boolean(fees && attention.data)
+  const firstCashEvent = eventWork.find(item => item.cashCount > 0)
 
-          <ChevronRight
-            size={16}
-            className="shrink-0"
-          />
-        </button>
-      </li>
-    ))}
+  const moneyIn = roundAmount(
+    toAmount(data?.income.membership) + toAmount(data?.events.netRevenue),
+  )
+  const left = toAmount(data?.balance.amount)
+  const registrations = events.upcoming.reduce(
+    (sum, event) => sum + (event.confirmedAttendeeCount ?? 0), 0,
+  )
 
-    {eventData.pendingInvitations.length > 0 && (
-      <li>
-        <button
-          type="button"
-          onClick={onMessages}
-          className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left hover:ring-2 hover:ring-rose"
-        >
-          <span className="font-semibold">
-            {eventData.pendingInvitations.length}
-            {' collaboration '}
-            {eventData.pendingInvitations.length === 1
-              ? 'invitation'
-              : 'invitations'}
-          </span>
+  const tasks: Task[] = []
+  for (const item of eventWork) {
+    const title = byId.get(item.eventId)?.title ?? 'an event'
+    if (item.refunds > 0) {
+      tasks.push({
+        key: `refund:${item.eventId}`,
+        title: `Refunds for ${title}`,
+        detail: `${count(item.refunds, 'student')} waiting`,
+        action: 'Review',
+        open: () => onOpenEvent(item.eventId, 'money'),
+      })
+    }
+    if (item.cashCount > 0) {
+      tasks.push({
+        key: `cash:${item.eventId}`,
+        title: `Cash for ${title}`,
+        detail: `${count(item.cashCount, 'student')} paying in cash, ${amountText(roundAmount(item.cashAmount))} ILS`,
+        action: 'Collect',
+        open: () => onOpenEvent(item.eventId, 'registrations'),
+      })
+    }
+  }
+  if (fees && fees.count > 0) {
+    tasks.push({
+      key: 'fees',
+      title: 'Membership fees to collect',
+      detail: `${count(fees.count, 'student')}, ${amountText(fees.amount)} ILS`,
+      action: 'Collect',
+      open: onMembers,
+    })
+  }
+  for (const event of events.needsChanges) {
+    tasks.push({
+      key: `changes:${event.id}`,
+      title: `${event.title} needs changes`,
+      detail: event.currentApprovals.find(item => item.status === 'REJECTED' && item.note)?.note ??
+        'Update it and send it again.',
+      action: 'Edit',
+      open: () => event.permissions.canEdit ? onEditEvent(event) : onOpenEvent(event.id),
+    })
+  }
+  if (events.pendingInvitations.length > 0) {
+    const [first] = events.pendingInvitations
+    tasks.push({
+      key: 'invitations',
+      title: events.pendingInvitations.length === 1
+        ? `${first.event.club.name} invited you to co-host`
+        : `${events.pendingInvitations.length} invitations to co-host`,
+      detail: events.pendingInvitations.map(item => item.event.title).join(', '),
+      action: 'Answer',
+      open: () => onInbox('invitations'),
+    })
+  }
+  const changes = attention.data?.changes ?? 0
+  if (changes > 0) {
+    tasks.push({
+      key: 'event-changes',
+      title: `${count(changes, 'event change')} to answer`,
+      detail: 'An event you co-host may change.',
+      action: 'Answer',
+      open: () => onInbox('changes'),
+    })
+  }
+  for (const event of events.events) {
+    const ended = Date.parse(event.endsAt ?? '')
+    if (
+      event.managementRole === 'ORGANIZER' &&
+      event.status === 'PUBLISHED' &&
+      !event.legacyHistorical &&
+      !event.expensesFiledAt &&
+      ended <= now &&
+      ended + EXPENSE_DAYS > now
+    ) {
+      tasks.push({
+        key: `spending:${event.id}`,
+        title: `What did ${event.title} cost?`,
+        detail: `Add what the club spent by ${formatAdminDate(new Date(ended + EXPENSE_DAYS).toISOString())}`,
+        action: 'Add',
+        open: () => onOpenEvent(event.id, 'money'),
+      })
+    }
+  }
 
-          <ChevronRight
-            size={16}
-            className="shrink-0"
-          />
-        </button>
-      </li>
-    )}
-  </>
-)}
-              {loading && (
-                <li className="text-ink-2">
-                  Loading membership information...
-                </li>
-              )}
+  const waiting = [
+    ...events.awaitingApproval.map(event => ({
+      event, note: 'Waiting for the supervisor and the Deanship.',
+    })),
+    ...events.awaitingCollaborators.map(event => ({
+      event, note: 'Waiting for the invited clubs, or for missing details.',
+    })),
+  ]
+  const checking = events.loading || finances.loading || attention.loading
+  const conversations = messages.data?.items.slice(0, 3) ?? []
+  const notices = notifications.data?.items.slice(0, 3) ?? []
 
-              {error && (
-                <li className="text-ink-2">
-                  Membership information unavailable.
-                </li>
-              )}
+  return (
+    <>
+      <AdminHead
+        eyebrow={new Intl.DateTimeFormat('en-GB', {
+          timeZone: EVENT_TIME_ZONE, weekday: 'long', day: 'numeric', month: 'long',
+        }).format(new Date())}
+        title="Welcome back,"
+        em={clubName}
+        action={
+          <Pill className="min-h-[50px] px-6 text-base" onClick={onCreateEvent}>
+            <Plus size={17} aria-hidden="true" /> New event
+          </Pill>
+        }
+      />
 
-              {data && !error && (
-                <>
+      {finances.error && <Problem text={finances.error} onRetry={finances.refresh} />}
+      {events.error && <Problem text={events.error} onRetry={events.refresh} />}
 
-                  {pendingApplications > 0 && (
-                    <li>
-
-                      <button
-                        type="button"
-                        onClick={onMembers}
-                        className="flex w-full items-center justify-between gap-2 rounded-xl bg-paper px-3 py-2.5 text-left font-semibold hover:ring-2 hover:ring-rose"
-                      >
-
-                        <span>
-                          {pendingApplications} membership{' '}
-
-                          {pendingApplications === 1
-                            ? 'application'
-                            : 'applications'}
-                        </span>
-
-                        <ChevronRight
-                          size={16}
-                          className="shrink-0"
-                        />
-
-                      </button>
-
-                    </li>
-                  )}
-
-                  
-
-                 
-
-
-{!hasAttention &&
-  !eventData.loading &&
-  !eventData.error && (
-    <li className="text-ink-2">
-      You are all caught up.
-    </li>
-  )}
-
-                </>
-              )}
-
-            </ul>
-
-          </Panel>
-
-          {/* Compact Figma membership summary */}
-
-          <Panel>
-
-            <div className="grid grid-cols-2 items-center gap-3">
-
-              {/* Keep icon and text grouped together */}
-
-              <div className="flex min-w-0 items-center gap-3">
-
-                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-rose-soft">
-
-                  <Ticket size={22} />
-
-                </span>
-
-                <div className="min-w-0">
-
-                  <p className="font-display text-3xl leading-none">
-                    {current?.activeMembers ?? '—'}
-                  </p>
-
-                  <p className="mt-1 text-sm text-ink-2">
-                    active members
-                  </p>
-
-                </div>
-
-              </div>
-
-              {/* Keep financial icon and amount grouped */}
-
-              <div className="flex min-w-0 items-center gap-3">
-
-                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-mint/60">
-
-                  <DollarSign size={22} />
-
-                </span>
-
-                <div className="min-w-0">
-
-                  <p className="break-words font-display text-2xl leading-none">
-
-                    {money(data?.income.membership)}
-
-                  </p>
-
-                  <p className="mt-1 text-sm text-ink-2">
-                    membership income
-                  </p>
-
-                </div>
-
-              </div>
-
-            </div>
-
-            <p className="mt-4 flex items-center gap-2 text-xs text-ink-2">
-
-              <Clock size={13} />
-
-              {data
-                ? `Calendar year ${data.reportingPeriod.year}`
-                : 'Current reporting year'}
-
-            </p>
-
-          </Panel>
-
-        </div>
-
+      <div className="mt-6 flex flex-wrap gap-3.5">
+        <Tile
+          label="Upcoming events"
+          value={eventsReady ? events.upcoming.length : '—'}
+          note={events.awaitingApproval.length > 0
+            ? `${events.awaitingApproval.length} more awaiting approval`
+            : 'approved and scheduled'}
+          tone="border border-ink/10 bg-card"
+          onClick={onEvents}
+        />
+        <Tile
+          label="Registrations"
+          value={eventsReady ? registrations : '—'}
+          note="for your upcoming events"
+          tone="bg-lilac text-plum"
+          onClick={onEvents}
+        />
+        <Tile
+          label="Active members"
+          value={data?.current.activeMembers ?? '—'}
+          note="this membership period"
+          tone="bg-mint text-[#16342a]"
+          onClick={onMembers}
+        />
+        <Tile
+          label="Still to collect"
+          value={cashReady ? `${amountText(roundAmount(toAmount(fees?.amount) + eventCash))} ILS` : '—'}
+          note={cashReady ? `${cashPeople} paying in cash` : 'cash payments'}
+          tone="bg-rose-soft text-[#5e1228]"
+          onClick={() => firstCashEvent && !fees?.count
+            ? onOpenEvent(firstCashEvent.eventId, 'registrations')
+            : onMembers()}
+        />
       </div>
 
+      <div className="mt-4 flex flex-wrap items-start gap-4">
+        <section className="min-w-0 flex-[1.45_1_440px] rounded-[26px] border border-ink/10 bg-card px-6 pb-3.5 pt-6 sm:px-7 max-sm:flex-[1_1_100%]">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display text-[34px] leading-none">Needs your attention</h2>
+            {tasks.length > 0 && (
+              <span className="rounded-full bg-rose px-3 py-1 text-[13px] font-semibold text-paper">{tasks.length}</span>
+            )}
+          </div>
+          <ul className="mt-3.5">
+            {tasks.map(task => (
+              <li key={task.key} className={cx('flex items-center gap-4 py-3', line)}>
+                <div className="min-w-0 flex-1 break-words">
+                  <p className="text-base font-bold">{task.title}</p>
+                  <p className="line-clamp-2 text-sm text-ink-2">{task.detail}</p>
+                </div>
+                <Pill tone="butter" className="min-w-[98px]" aria-label={`${task.action}: ${task.title}`} onClick={task.open}>
+                  {task.action}
+                </Pill>
+              </li>
+            ))}
+          </ul>
+          {checking && tasks.length === 0 && (
+            <p role="status" className={cx('py-4 text-ink-2', line)}>Checking what needs you…</p>
+          )}
+          {!checking && tasks.length === 0 && !attention.error && eventsReady && !finances.error && (
+            <p className={cx('py-4 text-ink-2', line)}>You are all caught up.</p>
+          )}
+          {attention.error && (
+            <p role="alert" className={cx('py-4 text-sm text-[#6e1630]', line)}>
+              Refunds and event cash could not be checked.{' '}
+              <button type="button" className="font-semibold underline" onClick={attention.refresh}>Try again</button>
+            </p>
+          )}
+        </section>
+
+        <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-4 max-sm:flex-[1_1_100%]">
+          <button
+            type="button"
+            onClick={onMoney}
+            className="admin-lift rounded-[26px] bg-plum px-7 py-6 text-left text-paper"
+          >
+            <span className="flex items-center justify-between gap-4">
+              <span className="min-w-0">
+                <span className="block text-[17px] font-bold">Your balance</span>
+                <span className="mt-3.5 block break-words font-display text-[clamp(3rem,6vw,4.5rem)] leading-none text-butter">
+                  {data ? amountText(left) : '—'}
+                </span>
+                <span className="mt-2 block text-sm">
+                  ILS left to use{data && ` in ${data.reportingPeriod.year}`}
+                </span>
+              </span>
+              <BalanceJar left={left} moneyIn={moneyIn} size={94} />
+            </span>
+            <span className="mt-5 flex flex-wrap gap-x-5 gap-y-1.5 border-t border-paper/20 pt-4 text-[15px]">
+              <span><strong>{data ? amountText(moneyIn) : '—'}</strong> in</span>
+              <span><strong>{data ? amountText(toAmount(data.events.expenses)) : '—'}</strong> spent</span>
+              <span className="ml-auto font-semibold underline underline-offset-4">Open money</span>
+            </span>
+          </button>
+
+          {waiting.length > 0 && (
+            <section className="rounded-[26px] border border-ink/10 bg-card px-6 pb-3 pt-6">
+              <h2 className="font-display text-[28px] leading-none">Waiting on others</h2>
+              <p className="mt-1.5 text-sm text-ink-2">Nothing for you to do here.</p>
+              <ul className="mt-3">
+                {waiting.map(({ event, note }) => (
+                  <li key={event.id} className={line}>
+                    <button type="button" className={cx(rowButton, 'py-3')} onClick={() => onOpenEvent(event.id)}>
+                      <strong className="break-words">{event.title}</strong>
+                      <span className="block text-sm text-ink-2">{note}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-9 flex items-center justify-between gap-3">
+        <h2 className="font-display text-[34px] leading-none">Coming up</h2>
+        <Pill tone="ghost" onClick={onEvents}>All events</Pill>
+      </div>
+      {events.loading && <p role="status" className="mt-3.5 text-ink-2">Loading events…</p>}
+      {eventsReady && events.upcoming.length === 0 && (
+        <EmptyScene
+          className="mt-3.5"
+          scene="easel"
+          size="sm"
+          beside
+          title="A blank canvas"
+          text="Nothing is scheduled yet. Events appear here once they are approved."
+        />
+      )}
+      <ul className="mt-3.5 flex flex-wrap gap-4">
+        {events.upcoming.slice(0, 3).map(event => (
+          <li key={event.id} className="min-w-0 flex-[1_1_280px]">
+            <button
+              type="button"
+              onClick={() => onOpenEvent(event.id)}
+              className="admin-lift h-full w-full rounded-[26px] border border-ink/10 bg-card p-5 text-left"
+            >
+              <span className="flex items-center gap-4">
+                <DateTile eventId={event.id} date={event.startsAt ?? event.startDate} />
+                <span className="min-w-0">
+                  <span className="block break-words text-lg font-bold">{event.title}</span>
+                  <span className="block text-sm text-ink-2">{formatEventDate(event)}, {formatEventTime(event)}</span>
+                  <span className="block truncate text-sm text-ink-2">
+                    {event.location || (event.deliveryMode === 'ONLINE' ? 'Online' : 'Place to be announced')}
+                  </span>
+                </span>
+              </span>
+              {event.registrationOpen && event.capacity !== null && (
+                <span className="mt-4 block">
+                  <SeatBar taken={event.confirmedAttendeeCount ?? null} capacity={event.capacity} tone="bg-rose" />
+                </span>
+              )}
+              <span className="mt-2 block text-sm">
+                {!event.registrationOpen
+                  ? 'No registration required'
+                  : (
+                      <>
+                        <strong>{event.confirmedAttendeeCount ?? '—'}</strong>
+                        {event.capacity === null ? ' registered' : ` of ${event.capacity} seats taken`}
+                      </>
+                    )}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <div className="mt-9 flex flex-wrap items-start gap-4">
+        <section className="min-w-0 flex-[1_1_380px] rounded-[26px] border border-ink/10 bg-card px-6 pb-3 pt-6 max-sm:flex-[1_1_100%]">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display text-3xl leading-none">Student messages</h2>
+            <Pill tone="ghost" onClick={() => onInbox('messages')}>Open inbox</Pill>
+          </div>
+          <ul className="mt-3.5">
+            {!messagingAccessDenied && conversations.map(conversation => {
+              const name = conversation.studentDisplayName || 'Student'
+              return (
+                <li key={conversation.id} className={line}>
+                  <button type="button" className={cx(rowButton, 'flex items-center gap-3.5 py-3')}
+                    onClick={() => onConversation(conversation)}>
+                    <PersonPhoto name={name} seed={conversation.studentAccountId ?? conversation.id} size={46} />
+                    <span className="min-w-0 flex-1">
+                      <strong className="block truncate">{name}</strong>
+                      <span dir="auto" className="block truncate text-sm text-ink-2">
+                        {conversation.lastMessage?.side === 'CLUB' && 'Club: '}
+                        {conversation.lastMessage?.body}
+                      </span>
+                    </span>
+                    {conversation.unreadCount > 0 && (
+                      <span
+                        aria-label={`${conversation.unreadCount} unread messages`}
+                        className="shrink-0 rounded-full bg-rose px-2.5 py-0.5 text-[13px] font-semibold text-paper"
+                      >
+                        {conversation.unreadCount > 99 ? '99+' : conversation.unreadCount}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          {(messagingAccessDenied || messages.error || conversations.length === 0) && (
+            <p className={cx('py-4 text-ink-2', line)}>
+              {messagingAccessDenied || messages.error
+                ? 'Messages are unavailable right now.'
+                : messages.loading ? 'Loading messages…' : 'No student messages yet.'}
+            </p>
+          )}
+        </section>
+
+        <section className="min-w-0 flex-[1_1_380px] rounded-[26px] border border-ink/10 bg-card px-6 pb-3 pt-6 max-sm:flex-[1_1_100%]">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="font-display text-3xl leading-none">Notifications</h2>
+            <Pill tone="ghost" onClick={() => onInbox('notifications')}>See all</Pill>
+          </div>
+          <ul className="mt-3.5">
+            {notices.map(notice => (
+              <li key={notice.id} className={line}>
+                <button type="button" className={cx(rowButton, 'flex gap-3.5 py-3')} onClick={() => onNotification(notice)}>
+                  <span
+                    aria-hidden="true"
+                    className={cx('mt-[7px] size-2.5 shrink-0 rounded-full', notice.isRead ? 'bg-ink/15' : 'bg-rose')}
+                  />
+                  <span className="min-w-0 flex-1 break-words">
+                    <strong className="block">{notice.title}</strong>
+                    <span className="line-clamp-2 text-sm text-ink-2">{notice.body}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {notices.length === 0 && (
+            <p className={cx('py-4 text-ink-2', line)}>
+              {notifications.error
+                ? 'Notifications are unavailable right now.'
+                : notifications.loading ? 'Loading notifications…' : 'No notifications yet.'}
+            </p>
+          )}
+        </section>
+      </div>
     </>
   )
 }

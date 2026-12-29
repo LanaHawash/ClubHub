@@ -20,11 +20,11 @@ import type {
   EventPage,
 } from '../api/events.types'
 
-async function loadAllPages<T>(
+export async function loadAllPages<T>(
   fetchPage: (
     page: number,
     limit: number,
-  ) => Promise<EventPage<T>>,
+  ) => Promise<Pick<EventPage<T>, 'items' | 'total'>>,
   signal: AbortSignal,
 ): Promise<T[]> {
   const collected: T[] = []

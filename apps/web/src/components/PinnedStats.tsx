@@ -107,7 +107,7 @@ export default function PinnedStats({ stats }: PinnedStatsProps) {
         <div className="grid grid-cols-4 gap-4">
           {stats.map((t, i) => (
             <div key={t.k} className="anim-rise" style={{ animationDelay: `${i * 90}ms`, ["--i" as string]: i }}>
-              <div className={cx("pin-tile flex min-h-[19rem] flex-col justify-between rounded-3xl p-7 shadow-[0_18px_40px_-24px_rgba(26,16,40,0.45)]", t.bg)} style={{ ["--i" as string]: i }}>
+              <div className={cx("pin-tile flex min-h-[19rem] flex-col justify-between rounded-3xl p-7 shadow-[0_18px_40px_-24px_rgba(18,26,46,0.45)]", t.bg)} style={{ ["--i" as string]: i }}>
                 <p className="font-display text-9xl leading-none">{t.v}</p>
                 <p className="text-lg font-semibold">{t.k}</p>
               </div>

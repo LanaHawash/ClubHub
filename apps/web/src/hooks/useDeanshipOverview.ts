@@ -8,9 +8,10 @@ import {
   getPublicEvents,
 } from '../api/events'
 
-type DirectoryClub = {
+export type DirectoryClub = {
   id: string
   name: string
+  logoUrl?: string | null
   status: 'ACTIVE' | 'ARCHIVED'
 
   supervisorId: string | null
@@ -42,10 +43,14 @@ type ClubPage<T> = {
 }
 
 type OverviewData = {
+  /** Every club, archived ones included. */
+  clubs: DirectoryClub[]
   activeClubs: number
   archivedClubs: number
   members: number
   upcomingEvents: number
+
+  clubsWithoutSupervisor: number
 
   supervisors: {
     id: string
@@ -78,7 +83,7 @@ async function request<T>(
   return response.json() as Promise<T>
 }
 
-async function loadClubs<T extends { id: string }>(
+export async function loadClubs<T extends { id: string }>(
   path: string,
   accessToken: string,
   signal: AbortSignal,
@@ -218,6 +223,7 @@ export function useDeanshipOverview(
         )
 
         setData({
+          clubs,
           activeClubs: active.length,
 
           archivedClubs: clubs.filter(
@@ -227,6 +233,10 @@ export function useDeanshipOverview(
           members,
 
           upcomingEvents: upcomingIds.size,
+
+          clubsWithoutSupervisor: active.filter(
+            club => !club.supervisorId,
+          ).length,
 
           supervisors: supervisors.map(
             supervisor => ({

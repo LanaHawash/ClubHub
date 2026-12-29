@@ -11,6 +11,8 @@ import {
   getManagedEvent,
 } from '../api/events'
 
+import type { ManagementEvent } from '../api/events.types'
+import type { EventTab } from '../utils/clubAdminNavigation'
 import type {
   EventNotification,
 } from '../api/eventParticipation.types'
@@ -41,9 +43,7 @@ const ClubAdminEventDetail = lazy(
 
 const StaffEventDetail = lazy(
   () =>
-    import('../staff/StaffClubEvents').then(module => ({
-      default: module.StaffEventDetail,
-    })),
+    import('../staff/StaffEventDetail'),
 )
 
 const EventRevisionDecisionPanel = lazy(
@@ -57,6 +57,7 @@ export type NotificationContext =
   | {
       mode: 'club-admin'
       clubId: string
+      onEditEvent?: (event: ManagementEvent) => void
     }
   | {
       mode: 'staff'
@@ -116,6 +117,17 @@ const financialKinds = new Set([
   'REFUND_RECONCILIATION_REQUIRED',
   'CANCELLATION_REFUND_REQUIRED',
 ])
+
+/** Refunds open on the Money tab and cash payments on Registrations. */
+function eventTab(notification: EventNotification): EventTab {
+  const target = parseEventNotificationTarget(notification.targetReference)
+  if (
+    target?.kind === 'event-withdrawal' ||
+    target?.kind === 'event-refund' ||
+    /WITHDRAWAL|REFUND/.test(notification.kind)
+  ) return 'money'
+  return /PAYMENT|REGISTRATION/.test(notification.kind) ? 'registrations' : 'summary'
+}
 
 async function resolveDestination(
   accessToken: string,
@@ -391,6 +403,26 @@ export default function EventNotificationDestination({
     },
   )
 
+  // The club admin event page brings its own heading and back button.
+  if (context.mode === 'club-admin' && data?.kind === 'managed-event' && !error) {
+    return (
+      <section aria-label="Notification details">
+        <Suspense fallback={<p role="status" className="p-4 text-ink-2">Loading details...</p>}>
+          <ClubAdminEventDetail
+            key={`admin:${data.eventId}`}
+            accessToken={accessToken}
+            eventId={data.eventId}
+            clubId={context.clubId}
+            backLabel="Notifications"
+            initialTab={eventTab(notification)}
+            onBack={onClose}
+            onEdit={context.onEditEvent}
+          />
+        </Suspense>
+      </section>
+    )
+  }
+
   return (
     <section
       aria-label="Notification details"
@@ -511,15 +543,6 @@ data.registration.status === 'CONFIRMED' &&
             </>
           )}
 
-          {data.kind === 'managed-event' &&
-            context.mode === 'club-admin' && (
-              <ClubAdminEventDetail
-                key={`admin:${data.eventId}`}
-                accessToken={accessToken}
-                eventId={data.eventId}
-                onBack={onClose}
-              />
-            )}
 
           {data.kind === 'managed-event' &&
             context.mode === 'staff' && (
@@ -527,7 +550,7 @@ data.registration.status === 'CONFIRMED' &&
                 key={`staff:${data.eventId}`}
                 accessToken={accessToken}
                 eventId={data.eventId}
-                onBack={onClose}
+                onChanged={onChanged}
               />
             )}
 

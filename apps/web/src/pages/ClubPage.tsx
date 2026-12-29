@@ -1,3 +1,4 @@
+import EmptyScene from '../components/EmptyScene'
 import {
   useEffect,
   useRef,
@@ -1104,6 +1105,14 @@ if (
   filterable={false}
   limit={Number.POSITIVE_INFINITY}
   onEventClick={setSelectedEventId}
+  empty={
+    <EmptyScene
+      scene="ladder"
+      size="lg"
+      title="The next one is on its way"
+      text="This club is getting things ready. New events show up here first."
+    />
+  }
 />
       )}
     </div>
@@ -1223,7 +1232,7 @@ if (
       type="button"
       disabled={cancelingApplication}
       onClick={() => void handleCancelCashApplication()}
-      className="mt-2 w-full rounded-full border border-rose/50 px-6 py-3 text-sm font-semibold text-rose-soft transition hover:bg-rose/10 disabled:opacity-50"
+      className="mt-2 w-full rounded-full border border-paper/50 px-6 py-3 text-sm font-semibold text-rose-soft transition hover:bg-rose/40 disabled:opacity-50"
     >
       {cancelingApplication
         ? 'Canceling application...'

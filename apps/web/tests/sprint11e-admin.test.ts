@@ -186,6 +186,11 @@ async function admin(t: TestContext, width = 1280) {
     await tab('Messages').click()
     await p.getByRole('heading', { name: 'From students' }).waitFor()
   }
+  const inboxTab = (name: string) =>
+    p
+      .getByRole('group', { name: 'Inbox sections' })
+      .getByRole('button', { name: new RegExp('^' + name) })
+      .click()
   const card = (name = student) =>
     p.getByRole('button', { name: new RegExp(name) })
   const select = async () => {
@@ -208,6 +213,7 @@ async function admin(t: TestContext, width = 1280) {
     tab,
     mount,
     inbox,
+    inboxTab,
     start,
     select,
     card,
@@ -481,6 +487,8 @@ test('club changes discard selection and old loading history, including late res
   )
   assert.equal(a.of('latest').at(-1)?.url.searchParams.get('clubId'), 'science')
   await a.box.fill('secret science draft')
+  // The overview lists messages too, so the arts club answers with its own.
+  a.state.rows = []
   await a.mount('A', 'arts')
   await a.pane.waitFor({ state: 'detached' })
   assert.doesNotMatch(
@@ -624,6 +632,7 @@ test('zero, failed and restored counters remain independent while viewing club p
     noticeBadge = a.nav.locator('[aria-label$="notifications"]')
   await msgBadge.waitFor()
   await noticeBadge.waitFor()
+  const listed = a.of('list').length
   a.state.count = 0
   await a.focus()
   await msgBadge.waitFor({ state: 'detached' })
@@ -644,12 +653,13 @@ test('zero, failed and restored counters remain independent while viewing club p
   await a.focus()
   await noticeBadge.waitFor()
   await msgBadge.waitFor()
-  assert.equal(a.of('list').length, 0)
+  assert.equal(a.of('list').length, listed)
 })
 test('notification filtering, pagination and mark-read do not touch student reads', async (t) => {
   const a = await admin(t)
   a.extra.total = 11
   await a.start()
+  await a.inboxTab('Notifications')
   await a.button('Unread').click()
   await until(() =>
     a.requests.some((r) => r.url.searchParams.get('state') === 'UNREAD'),
@@ -677,7 +687,9 @@ for (const action of ['accept', 'decline'])
     a.extra.revision = true
     a.extra.invite = true
     await a.start()
+    await a.inboxTab('Event changes')
     await a.p.getByText('Review revision', { exact: true }).waitFor()
+    await a.inboxTab('Invitations')
     await a.p
       .getByRole('listitem')
       .filter({ hasText: 'Joint meeting' })
@@ -710,13 +722,13 @@ for (const action of ['accept', 'decline'])
 test('overview and existing section navigation, inbox exit and student-site callback', async (t) => {
   const a = await admin(t)
   await a.mount()
-  await a.button('Inbox').click()
+  await a.button('Open inbox').click()
   await a.select()
   await a.box.fill('admin draft')
   for (const [tab, title] of [
-    ['Events', 'Your events'],
+    ['Events', 'Everything your club hosts'],
     ['Members', 'Your members'],
-    ['Money', 'Money'],
+    ['Money', "Your club's money"],
     ['Club profile', 'How students see you'],
   ]) {
     await a.tab(tab).click()
@@ -727,7 +739,7 @@ test('overview and existing section navigation, inbox exit and student-site call
     assert.equal(await a.pane.count(), 0)
   }
   await a.tab('Overview').click()
-  await a.button('Inbox').waitFor()
+  await a.button('Open inbox').waitFor()
   await a.inbox()
   await a.select()
   await a.button('Student site').click()
@@ -785,7 +797,8 @@ test('single polling resource per active view, hidden suspension and no accumula
   }
   await tick([1, 1, 0, 1])
   await a.select()
-  await tick([1, 0, 1, 1])
+  // The conversation list stays beside the open conversation.
+  await tick([1, 1, 1, 1])
   await a.tab('Club profile').click()
   await tick([1, 0, 0, 1])
   const last = counts()

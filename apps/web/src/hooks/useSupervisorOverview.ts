@@ -10,11 +10,14 @@ import {
 type SupervisorClub = {
   id: string
   name: string
+  logoUrl?: string | null
   status: 'ACTIVE' | 'ARCHIVED'
   memberCount: number
 }
 
 type OverviewData = {
+  /** Every assigned club, archived ones included. */
+  clubs: SupervisorClub[]
   activeClubs: SupervisorClub[]
   members: number
   upcomingEvents: number
@@ -113,6 +116,7 @@ export function useSupervisorOverview(
         )
 
         setData({
+          clubs,
           activeClubs,
           members,
           upcomingEvents: upcomingIds.size,

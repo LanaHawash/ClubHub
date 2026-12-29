@@ -13,26 +13,27 @@ import type {
   ManagementEvent,
 } from '../api/events.types'
 
-import {
-  Btn,
-  Field,
-  Panel,
-} from './EventAdminUI'
+import { adminInput } from '../utils/clubAdminFormat'
+import { cx } from '../utils/uiStyles'
+import { AdminDialog, AdminField, AdminMessage, Pill } from './ClubAdminUI'
 
-import { inputCls } from '../utils/uiStyles'
 
 type Props = {
   accessToken: string
   event: ManagementEvent
+  open: boolean
+  onClose: () => void
   onChanged: (event: ManagementEvent) => void
 }
 
+/** Name, description and photo. These change right away, without approval. */
 export default function EventMinorEditPanel({
   accessToken,
   event,
+  open,
+  onClose,
   onChanged,
 }: Props) {
-  const [editing, setEditing] = useState(false)
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -45,9 +46,9 @@ export default function EventMinorEditPanel({
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [success, setSuccess] = useState('')
 
   const lock = useRef(false)
+  const picker = useRef<HTMLInputElement>(null)
 
   const available =
     event.managementRole === 'ORGANIZER' &&
@@ -73,8 +74,6 @@ export default function EventMinorEditPanel({
     })
 
     setError('')
-    setSuccess('')
-    setEditing(true)
   }
 
   async function uploadImage(file: File) {
@@ -142,7 +141,6 @@ export default function EventMinorEditPanel({
     lock.current = true
     setBusy(true)
     setError('')
-    setSuccess('')
 
     try {
       const updated =
@@ -160,13 +158,10 @@ export default function EventMinorEditPanel({
         )
 
       onChanged(updated)
+      onClose()
 
-      setEditing(false)
       setVersion(null)
 
-      setSuccess(
-        'Event details updated successfully. No new approval is required.',
-      )
     } catch (cause) {
       setError(
         cause instanceof EventApiError &&
@@ -182,180 +177,106 @@ export default function EventMinorEditPanel({
     }
   }
 
+  // Start from the saved details each time, but keep unsaved text after closing.
+  if (open && available && !version) beginEditing()
+
+  const input = cx(adminInput, 'w-full min-w-0')
+  const disabled = busy || !available || stale
+
   return (
-    <Panel
-      title="Minor event edits"
-      className="mt-6"
-      action={
-        !editing && available && (
-          <Btn
-            size="sm"
-            v="ghost"
-            onClick={beginEditing}
-          >
-            Edit details
-          </Btn>
-        )
-      }
-    >
-      <p className="text-sm text-ink-2">
-        Update the title, description or cover
-        image without starting a new approval
-        workflow.
-      </p>
-
-      {!available && (
-        <p className="mt-3 rounded-xl bg-butter/40 p-3 text-sm">
-          Minor editing is currently unavailable.
-        </p>
-      )}
-
-      {success && (
-        <p
-          role="status"
-          className="mt-3 rounded-xl bg-mint/40 p-3 text-sm"
-        >
-          {success}
-        </p>
-      )}
-
-      {error && (
-        <p
-          role="alert"
-          className="mt-3 rounded-xl bg-rose-soft p-3 text-sm"
-        >
-          {error}
-        </p>
-      )}
-
-      {editing && (
+    <AdminDialog open={open} title="Edit event" onClose={onClose}>
+      {!available ? (
+        <p role="status" className="text-lg">This event cannot be edited now.</p>
+      ) : (
         <form
-          className="mt-5 space-y-4"
+          className="space-y-4"
           onSubmit={ev => {
             ev.preventDefault()
             void save()
           }}
         >
           {stale && (
-            <div className="rounded-xl bg-butter/40 p-3">
-              <p className="text-sm">
-                This event has changed since
-                you started editing.
-              </p>
-
-              <Btn
-                size="sm"
-                v="ghost"
-                className="mt-2"
-                disabled={busy}
-                onClick={beginEditing}
-              >
-                Reload latest details
-              </Btn>
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[18px] bg-butter px-4 py-3">
+              <p className="min-w-0 flex-1 font-semibold">This event was updated while you were editing.</p>
+              <Pill tone="ghost" disabled={busy} onClick={beginEditing}>Load the latest</Pill>
             </div>
           )}
-
-          <Field
-            label="Event title"
-            hint={`${title.length}/70`}
-          >
+          <AdminField label="Name" hint={`${title.length} of 70`}>
             <input
-              className={inputCls}
+              className={input}
               value={title}
               maxLength={70}
               required
-              disabled={busy || !available || stale}
-              onChange={ev =>
-                setTitle(ev.target.value)
-              }
+              disabled={disabled}
+              onChange={ev => setTitle(ev.target.value)}
             />
-          </Field>
-
-          <Field
-            label="Description"
-            hint={`${description.length}/10000`}
-          >
+          </AdminField>
+          <AdminField label="Description" hint={`${description.length} of 10000`}>
             <textarea
-              className={`${inputCls} min-h-36 resize-y`}
+              className={cx(input, 'min-h-36 resize-y py-3')}
               value={description}
               maxLength={10000}
               required
-              disabled={busy || !available || stale}
-              onChange={ev =>
-                setDescription(ev.target.value)
-              }
+              disabled={disabled}
+              onChange={ev => setDescription(ev.target.value)}
             />
-          </Field>
-
-          <Field label="Cover image URL">
-            <input
-              className={inputCls}
-              value={imageUrl}
-              maxLength={2048}
-              disabled={busy || !available || stale}
-              onChange={ev =>
-                setImageUrl(ev.target.value)
-              }
-            />
-          </Field>
-
-          <Field label="Upload a new cover image">
-            <input
-              type="file"
-              accept="image/*"
-              className={inputCls}
-              disabled={busy || !available || stale}
-              onChange={ev => {
-                const file = ev.target.files?.[0]
-
-                if (file) {
-                  void uploadImage(file)
-                }
-              }}
-            />
-          </Field>
-
-          {imageUrl && (
-            <>
+          </AdminField>
+          <div>
+            <p className="mb-1.5 font-semibold">Photo</p>
+            {imageUrl && (
               <img
                 src={imageUrl}
-                alt="Event cover preview"
-                className="max-h-56 w-full rounded-2xl object-cover"
+                alt="Event photo"
+                className="mb-3 max-h-52 w-full rounded-[18px] object-cover"
               />
-
-              <Btn
-                size="sm"
-                v="ghost"
-                disabled={busy || !available || stale}
-                onClick={() => setImageUrl('')}
-              >
-                Remove image
-              </Btn>
-            </>
-          )}
-
-          <div className="flex flex-wrap gap-2">
-            <Btn
-              type="submit"
-              disabled={busy || stale || !available}
-            >
-              {busy ? 'Working…' : 'Save changes'}
-            </Btn>
-
-            <Btn
-              v="ghost"
+            )}
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              aria-label="Choose a photo"
+              className="hidden"
+              onChange={ev => {
+                const file = ev.target.files?.[0]
+                if (file) void uploadImage(file)
+                ev.target.value = ''
+              }}
+            />
+            <div className="flex flex-wrap gap-2">
+              <Pill tone="ghost" disabled={disabled} onClick={() => picker.current?.click()}>
+                {imageUrl ? 'Change photo' : 'Add a photo'}
+              </Pill>
+              {imageUrl && (
+                <Pill tone="ghost" disabled={disabled} onClick={() => setImageUrl('')}>Remove photo</Pill>
+              )}
+            </div>
+          </div>
+          <AdminField label="Or paste a photo link" optional>
+            <input
+              className={input}
+              value={imageUrl}
+              maxLength={2048}
+              disabled={disabled}
+              onChange={ev => setImageUrl(ev.target.value)}
+            />
+          </AdminField>
+          {error && <AdminMessage failed>{error}</AdminMessage>}
+          <div className="flex flex-wrap gap-2.5">
+            <Pill type="submit" disabled={disabled}>{busy ? 'Working…' : 'Save'}</Pill>
+            <Pill
+              tone="ghost"
               disabled={busy}
               onClick={() => {
-                setEditing(false)
                 setVersion(null)
                 setError('')
+                onClose()
               }}
             >
-              Cancel editing
-            </Btn>
+              Cancel
+            </Pill>
           </div>
         </form>
       )}
-    </Panel>
+    </AdminDialog>
   )
 }

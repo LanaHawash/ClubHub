@@ -13,6 +13,7 @@ import {
   useClubMembers,
 } from '../hooks/useClubMembers'
 
+import { PersonPhoto } from './ClubAdminUI'
 import ClubMemberDetailsModal
   from './ClubMemberDetailsModal'
 
@@ -308,6 +309,13 @@ const matchesFilter =
                     <tr key={member.studentId}>
 
                       <td className="p-4">
+                        <div className="flex items-center gap-3">
+                        <PersonPhoto
+                          name={member.fullName}
+                          photoUrl={member.profilePhotoUrl}
+                          seed={member.universityId}
+                        />
+                        <div className="min-w-0">
 
                         <button
                           type="button"
@@ -326,6 +334,8 @@ const matchesFilter =
                         <p className="text-xs text-ink-2">
                           {member.email}
                         </p>
+                        </div>
+                        </div>
 
                       </td>
 

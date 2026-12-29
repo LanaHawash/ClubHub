@@ -1,3 +1,4 @@
+import EmptyScene from './EmptyScene'
 import { useState } from 'react'
 import { Award, Eye } from 'lucide-react'
 import { certificateDate, certificatePresentation } from '../utils/certificatePresentation'
@@ -28,14 +29,18 @@ function CertificateList({ accessToken }: StudentCertificatesProps) {
       {loading && <p role="status" className="text-sm text-ink-2">Loading certificates…</p>}
       {error && (
         <div className="space-y-3">
-          <p role="alert" className="text-sm text-[#8a1f47]">{error}</p>
+          <p role="alert" className="text-sm text-[#6e1630]">{error}</p>
           <Btn v="ghost" size="sm" onClick={refresh}>Retry</Btn>
         </div>
       )}
       {pagination?.total === 0 && (
-        <p className="rounded-3xl border border-dashed border-ink/25 bg-card p-6 text-sm text-ink-2">
-          No certificates yet. When a club recognises your attendance, your certificate will appear here.
-        </p>
+        <EmptyScene
+          scene="waiting"
+          size="lg"
+          beside
+          title="Any day now…"
+          text="Go to an event that gives certificates, and yours will land right here."
+        />
       )}
       <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {data?.items.map(item => (

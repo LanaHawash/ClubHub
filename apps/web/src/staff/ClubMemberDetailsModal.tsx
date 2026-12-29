@@ -1,8 +1,8 @@
 import {
   GraduationCap,
   IdCard,
-  UserRound,
 } from 'lucide-react'
+import { PersonPhoto } from './ClubAdminUI'
 
 import {
   Btn,
@@ -80,17 +80,12 @@ export default function ClubMemberDetailsModal({
 
       <div className="mt-5 flex flex-wrap items-center gap-4">
 
-        {member.profilePhotoUrl ? (
-          <img
-            src={member.profilePhotoUrl}
-            alt=""
-            className="size-20 rounded-full border-4 border-paper-2 object-cover"
-          />
-        ) : (
-          <span className="grid size-20 shrink-0 place-items-center rounded-full bg-lilac">
-            <UserRound size={30} />
-          </span>
-        )}
+        <PersonPhoto
+          name={member.fullName}
+          photoUrl={member.profilePhotoUrl}
+          seed={member.universityId}
+          size={84}
+        />
 
         <div className="min-w-0 flex-1">
 

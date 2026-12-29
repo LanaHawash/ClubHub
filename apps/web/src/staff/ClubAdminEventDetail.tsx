@@ -1,28 +1,12 @@
 import {
+  type ReactNode,
+  useCallback,
   useEffect,
   useRef,
   useState,
 } from 'react'
 
-import {
-  Bell,
-  Link2,
-  Pencil,
-  XCircle,
-} from 'lucide-react'
-
-import EventFinancialSummaryPanel from './EventFinancialSummaryPanel'
-import {
-  useEventRegistrationStats,
-} from '../hooks/useEventRegistrationStats'
-
-import {
-  useEventFinancialSummary,
-} from '../hooks/useEventFinancialSummary'
-
-import {
-  formatFinanceAmount,
-} from '../utils/financeFormatting'
+import { ArrowLeft, Bell, Pencil } from 'lucide-react'
 
 import {
   getManagedEvent,
@@ -30,39 +14,51 @@ import {
   EventApiError,
 } from '../api/events'
 
-
-
 import type {
   ManagementEvent,
 } from '../api/events.types'
 
-import EventRosterPanel from './EventRosterPanel'
 import { useEventAttendance } from '../hooks/useEventAttendance'
-import { attendanceStat, canShowAttendance } from '../utils/attendanceStat'
-import { AttendancePanelView } from './EventAttendancePanel'
-import EventCertificateConfigurationPanel, { type CertificateEditorState } from './EventCertificateConfigurationPanel'
-import EventCertificatesPanel from './EventCertificatesPanel'
-import EventCashPaymentsPanel from './EventCashPaymentsPanel'
-import EventWithdrawalsPanel from './EventWithdrawalsPanel'
-import EventRefundsPanel from './EventRefundsPanel'
-import EventCancellationPanel from './EventCancellationPanel'
-
+import { useEventFinancialSummary } from '../hooks/useEventFinancialSummary'
+import { useEventRefundRequests } from '../hooks/useEventRefundRequests'
+import { useEventRegistrationStats } from '../hooks/useEventRegistrationStats'
+import { useKept } from '../hooks/useKept'
+import { useMemberPhotos } from '../hooks/useMemberPhotos'
 import { useRequestState } from '../hooks/useRequestState'
-import EventMinorEditPanel from './EventMinorEditPanel'
+
+import { canShowAttendance } from '../utils/attendanceStat'
+import { adminInput, amountText, formatAdminDate, toAmount } from '../utils/clubAdminFormat'
+import type { EventTab } from '../utils/clubAdminNavigation'
 import {
   formatEventDate,
   formatEventTime,
   formatEventDeadline,
   isPastEvent,
 } from '../utils/eventDates'
+import { cx } from '../utils/uiStyles'
 
-import { Bar, Btn, Empty, PageHead, Panel, Stat, StatusChip } from './EventAdminUI'
-import { inputCls } from '../utils/uiStyles'
-import ExpensesPanel from './EventExpensesPanel'
-import EventCollaborations from './EventCollaborations'
+import {
+  AdminDialog,
+  Choice,
+  DateTile,
+  MoneyBreakdown,
+  MoneyEquation,
+  Pill,
+} from './ClubAdminUI'
+import { Btn, Chip, Empty, StatusChip } from './EventAdminUI'
+import ClubEventAttendance from './ClubEventAttendance'
+import ClubEventCertificates from './ClubEventCertificates'
+import ClubEventRegistrations from './ClubEventRegistrations'
 import EventApprovalTracking from './EventApprovalTracking'
+import EventCancelRequest from './EventCancelRequest'
+import EventCashPaymentsPanel from './EventCashPaymentsPanel'
+import EventCollaborations from './EventCollaborations'
+import ExpensesPanel from './EventExpensesPanel'
+import EventHistory from './EventHistory'
+import EventMinorEditPanel from './EventMinorEditPanel'
+import EventPlanChange from './EventPlanChange'
+import EventRefundRequests from './EventRefundRequests'
 import EventSubmissionBlockers from './EventSubmissionBlockers'
-import EventMaterialRevisionPanel from './EventMaterialRevisionPanel'
 
 
 type Props = {
@@ -70,73 +66,31 @@ type Props = {
   eventId: string
   onBack: () => void
   onEdit?: (event: ManagementEvent) => void
+
+  /** Where the back button leads. */
+  backLabel?: string
+
+  initialTab?: EventTab
+
+  /** The club being managed, when it is not the organizer. */
+  clubId?: string
 }
 
-// TODO(Sprint 9): Replace unavailable statistics
-// with actual registration and payment API values.
 
-type EventStats = {
-  taken: number | null
-  revenue: string | null
-  pendingCount: number | null
-  pendingAmount: string | null
-}
 
-const unavailableStats: EventStats = {
-  taken: null,
-  revenue: null,
-  pendingCount: null,
-  pendingAmount: null,
-}
+type Window = 'edit' | 'details' | 'plan' | 'cancel' | 'history'
 
-function CertificateSection({ accessToken, event, showOverview, showEditor }: {
-  accessToken: string
-  event: ManagementEvent
-  showOverview: boolean
-  showEditor: boolean
-}) {
-  const [editor, setEditor] = useState<CertificateEditorState | null>(null)
-  const [issuing, setIssuing] = useState(false)
-  const [issued, setIssued] = useState(false)
-  const blockedReason = issued || editor?.locked
-    ? 'The certificate design is locked.'
-    : editor?.saving
-      ? 'Wait for the certificate design to finish saving.'
-      : editor?.dirty
-        ? 'Save or discard your certificate design changes before issuing certificates.'
-        : !showEditor || !editor?.loaded
-          ? 'Load the saved certificate design before issuing certificates.'
-          : undefined
-
-  return (
-    <>
-      {showOverview && (
-        <EventCertificatesPanel
-          accessToken={accessToken}
-          eventId={event.id}
-          blockedReason={blockedReason}
-          onIssuing={setIssuing}
-          onIssued={() => setIssued(true)}
-        />
-      )}
-      {showEditor && (
-        <EventCertificateConfigurationPanel
-          accessToken={accessToken}
-          event={event}
-          onStateChange={setEditor}
-          issuing={issuing}
-          batchIssued={issued}
-        />
-      )}
-    </>
-  )
-}
+const figure = 'min-w-0 flex-[1_1_180px] rounded-[22px] px-5 py-5 text-left'
+const onNavy = 'border border-paper/40 !text-paper'
 
 export default function ClubAdminEventDetail({
   accessToken,
   eventId,
   onBack,
   onEdit,
+  backLabel = 'Events',
+  initialTab = 'summary',
+  clubId,
 }: Props) {
  const [retry, setRetry] =
   useState(0)
@@ -185,6 +139,7 @@ const {
 
 const attendanceEnabled = canShowAttendance(event)
 const attendance = useEventAttendance(accessToken, eventId, attendanceEnabled)
+const marks = useKept(attendance.data)
 
 const financialAccess =
   !!event &&
@@ -230,6 +185,27 @@ const [linkVersion, setLinkVersion] =
   } | null>(null)
     const [inviting, setInviting] =
     useState(false)
+  const [tab, setTab] = useState<EventTab>(initialTab)
+  const [openWindow, setWindow] = useState<Window | null>(null)
+  const closeWindow = useCallback(() => setWindow(null), [])
+  const [editingLink, setEditingLink] = useState(false)
+  const [cash, setCash] = useState({ count: 0, amount: 0 })
+  const updateCash = useCallback((count: number, amount: number) => {
+    setCash(previous => previous.count === count && previous.amount === amount
+      ? previous
+      : { count, amount })
+  }, [])
+  const organizer = event?.managementRole === 'ORGANIZER'
+  const photoOf = useMemberPhotos(
+    accessToken,
+    organizer ? event?.clubId : clubId,
+  )
+  const refunds = useEventRefundRequests(
+    accessToken,
+    eventId,
+    organizer && financialAccess,
+    registrationRefresh,
+  )
  useEffect(() => {
   const controller = new AbortController()
 
@@ -297,13 +273,10 @@ const [linkVersion, setLinkVersion] =
 ])
 
   const back = (
-    <button
-      type="button"
-      onClick={onBack}
-      className="mb-5 text-sm font-semibold text-ink-2 hover:text-ink"
-    >
-      ← All events
-    </button>
+    <Pill tone="ghost" className="mb-6" onClick={onBack}>
+      <ArrowLeft size={16} aria-hidden="true" />
+      {backLabel}
+    </Pill>
   )
 
   if (loading) {
@@ -341,26 +314,11 @@ const [linkVersion, setLinkVersion] =
 
   const e = event
   const st = e.status
-const s: EventStats = {
-  ...unavailableStats,
-
-  taken:
-    registrationStats?.confirmedAttendeeCount ??
-    null,
-
-  pendingCount:
-    registrationStats?.pendingAttendeeCount ??
-    null,
-}
 
   const started = isPastEvent(e)
-  const live = st === 'PUBLISHED'
 
   const unlimited =
     e.registrationOpen && e.capacity === null
-
- const left =
-  registrationStats?.remainingSeats ?? null
 
   const currentLink = e.meetingLink ?? ''
 
@@ -447,9 +405,7 @@ async function saveLink(
     normalized ===
     (e.meetingLink ?? null)
   ) {
-    setLinkSuccess(
-      'The meeting link is already up to date.',
-    )
+    setEditingLink(false)
 
     setLink('')
     setLinkVersion(null)
@@ -486,6 +442,7 @@ async function saveLink(
       )
 
     setEvent(updated)
+    setEditingLink(false)
     setLink('')
     setLinkVersion(null)
 
@@ -529,720 +486,573 @@ async function saveLink(
   }
 }
 
-  return (
-    <>
-      {back}
+  const live = st === 'PUBLISHED' || st === 'CANCELLED'
+  const organizing = e.managementRole === 'ORGANIZER'
+  const accepted =
+    organizing ||
+    (e.managementRole === 'COLLABORATOR' && e.invitationStatus === 'ACCEPTED')
+  const changeable = st === 'PUBLISHED' && !started && !e.legacyHistorical
+  const finances = financialResource.data
+  const taken = registrationStats?.confirmedAttendeeCount ?? null
+  const place = e.location || (e.deliveryMode === 'ONLINE' ? 'Online' : 'Place to be announced')
+  const hasCertificates = live && e.issuesCertificate && !e.legacyHistorical && accepted
+  // A tab that this event does not have falls back to the summary.
+  const shown: EventTab =
+    (tab === 'registrations' && !(live && e.registrationOpen)) ||
+    (tab === 'attendance' && !attendanceEnabled) ||
+    (tab === 'certificates' && !hasCertificates) ||
+    (tab === 'money' && !financialAccess)
+      ? 'summary'
+      : tab
 
-      <PageHead
-        eyebrow={
-          formatEventDate(e) +
-          ' · ' +
-          formatEventTime(e)
-        }
-        title={e.title}
-        sub={e.description || undefined}
-        action={
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusChip status={st} />
+  const coHosts = organizing
+    ? e.collaborators.filter(item => item.status === 'ACCEPTED').map(item => item.club.name)
+    : [e.club.name]
 
-            {live &&
-  !started &&
-  !e.legacyHistorical &&
-  e.managementRole === 'ORGANIZER' && (
-    <Btn
-      size="sm"
-      v="ghost"
-      onClick={() => {
-        document
-          .getElementById('event-material-revisions')
-          ?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'start',
-          })
-      }}
-    >
-      <Pencil size={14} />
+  const came = marks?.summary
+  const attendanceDone = Boolean(marks?.attendanceFinalizedAt)
+  const expenseWindow = finances?.expenseWindow
+  const students = (count: number) => `${count} ${count === 1 ? 'student' : 'students'}`
 
-      Material revisions
-    </Btn>
-  )}
+  const todo = [
+    refunds.pendingCount > 0 && {
+      title: 'Refund requests',
+      note: `${students(refunds.pendingCount)} waiting`,
+      button: 'Review',
+      go: () => setTab('money'),
+    },
+    cash.count > 0 && {
+      title: 'Cash to collect',
+      note: `${students(cash.count)}, ${amountText(cash.amount)} ILS`,
+      button: 'Collect',
+      go: () => setTab('registrations'),
+    },
+    changeable && e.deliveryMode === 'ONLINE' && !currentLink &&
+      e.permissions.canUpdateMeetingLink && {
+      title: 'Add the meeting link',
+      note: 'Students need it to join',
+      button: 'Add',
+      go: startLink,
+    },
+    attendanceEnabled && marks && !attendanceDone && marks.recordingOpen && {
+      title: marks.canFinalize ? 'Finish attendance' : 'Check people in',
+      note: `${marks.summary.notRecordedCount} not checked in yet`,
+      button: 'Open',
+      go: () => setTab('attendance'),
+    },
+    organizing && hasCertificates && attendanceDone && !marks?.certificatesIssuedAt && {
+      title: 'Send the certificates',
+      note: `${came?.presentCount ?? 0} people came`,
+      button: 'Open',
+      go: () => setTab('certificates'),
+    },
+    organizing && expenseWindow?.state === 'OPEN' && {
+      title: 'Add what the club spent',
+      note: expenseWindow.closesAt
+        ? `The list closes on ${formatAdminDate(expenseWindow.closesAt)}`
+        : 'The list is open',
+      button: 'Add',
+      go: () => setTab('money'),
+    },
+    organizing && hasCertificates && changeable && {
+      title: 'Check the certificate design',
+      note: 'Before the event starts',
+      button: 'Open',
+      go: () => setTab('certificates'),
+    },
+  ].filter(item => item !== false && item !== null)
 
-            {live &&
-  !started &&
-  !e.legacyHistorical &&
-  !e.registrationFrozenAt &&
-  e.managementRole === 'ORGANIZER' && (
-    <Btn
-      size="sm"
-      v="ghost"
-      onClick={() => {
-        document
-          .getElementById('event-minor-edit')
-          ?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'start',
-          })
-      }}
-    >
-      <Pencil size={14} />
-
-      Edit details
-    </Btn>
-  )}
-            {e.managementRole === 'ORGANIZER' &&
-  e.permissions.canEdit && (
-    <Btn
-      size="sm"
-      v="ghost"
-      onClick={() => {
-        setInviting(true)
-
-        window.requestAnimationFrame(() => {
-          document
-            .getElementById('event-collaborations')
-            ?.scrollIntoView({
-              behavior: 'smooth',
-              block: 'center',
-            })
-        })
-      }}
-    >
-      Invite club
-    </Btn>
-  )}
-
-            {e.permissions.canEdit && (
-              <Btn
-                size="sm"
-                v="ghost"
-                disabled={!onEdit}
-                onClick={() => onEdit?.(e)}
-              >
-                <Pencil size={14} />
-
-                Edit
-              </Btn>
-            )}
-
-           {live &&
-  !started &&
-  !e.legacyHistorical &&
-  (
-    e.managementRole === 'ORGANIZER' ||
-    (
-      e.managementRole === 'COLLABORATOR' &&
-      e.invitationStatus === 'ACCEPTED'
-    )
-  ) && (
-    <Btn
-      size="sm"
-      v="ghost"
-      onClick={() => {
-        document
-          .getElementById('event-cancellation')
-          ?.scrollIntoView({
-            behavior: 'smooth',
-            block: 'start',
-          })
-      }}
-    >
-      <XCircle size={14} />
-
-      {e.managementRole === 'ORGANIZER'
-        ? 'Request cancellation'
-        : 'Recommend cancellation'}
-    </Btn>
-  )}
-          </div>
-        }
-      />
-
-<EventApprovalTracking
-  key={e.id}
-  accessToken={accessToken}
-  event={e}
-/>
-
-<EventSubmissionBlockers
-  key={`blockers:${e.id}`}
-  accessToken={accessToken}
-  event={e}
-  onChanged={updated => setEvent(updated)}
-  onRefresh={() => setRetry(n => n + 1)}
-/>
-      {st === 'AWAITING_COLLABORATORS' && (
-        <Panel className="mb-6 border-dashed bg-butter/30">
-          <p className="font-semibold">
-            Waiting for submission requirements
-          </p>
-
-          <p className="mt-1 text-sm text-ink-2">
-            Collaboration consent or other submission
-            requirements must be resolved before review.
-          </p>
-        </Panel>
-      )}
-
-      {st === 'REJECTED' && (
-        <Panel className="mb-6 bg-rose-soft/50">
-          <p className="font-semibold">
-            This event needs changes
-          </p>
-
-          <p className="mt-1 text-sm">
-            {e.currentApprovals
-              .filter(
-                approval =>
-                  approval.status === 'REJECTED' &&
-                  approval.note,
-              )
-              .map(approval => approval.note)
-              .join(' · ') ||
-              'Changes are required before resubmission.'}
-          </p>
-
-          {e.permissions.canEdit && (
-            <Btn
-              className="mt-4"
-              size="sm"
-              disabled={!onEdit}
-              onClick={() => onEdit?.(e)}
-            >
-              Edit and resubmit
-            </Btn>
-          )}
-        </Panel>
-      )}
-
-     {st === 'CANCELLED' && (
-  <Panel className="mb-6 bg-rose-soft/50">
-    <p className="font-semibold">
-      This event has been cancelled
-    </p>
-
-    {e.cancellationReason && (
-      <p className="mt-2 whitespace-pre-wrap break-words text-sm">
-        {e.cancellationReason}
-      </p>
-    )}
-
-    <p className="mt-2 text-sm text-ink-2">
-      Registration is closed. Applicable
-      refunds must be processed through
-      the event refunds section.
-    </p>
-  </Panel>
-)}
-
-{st === 'PUBLISHED' &&
-  e.managementRole === 'ORGANIZER' &&
-  !e.legacyHistorical &&
-  !started && (
-    <div
-      id="event-minor-edit"
-      className="mb-6 scroll-mt-6"
-    >
-      <EventMinorEditPanel
-        key={`minor:${e.id}`}
-        accessToken={accessToken}
-        event={e}
-        onChanged={updated => setEvent(updated)}
-      />
-    </div>
-  )}
-
-  {st === 'PUBLISHED' &&
-  e.registrationFrozenAt && (
-    <Panel className="mb-6 bg-butter/40">
-      <p className="font-semibold">
-        Registration temporarily frozen
-      </p>
-
-      <p className="mt-2 text-sm">
-        Proposed material changes are being
-        reviewed. The approved event details
-        remain in effect until the revision
-        is resolved.
-      </p>
-    </Panel>
-  )}
-
-{(st === 'PUBLISHED' || st === 'CANCELLED') &&
-  (
-    e.managementRole === 'ORGANIZER' ||
-    (
-      e.managementRole === 'COLLABORATOR' &&
-      e.invitationStatus === 'ACCEPTED'
-    )
-  ) && (
-    <div
-      id="event-material-revisions"
-      className="mb-6 scroll-mt-6"
-    >
-     <EventMaterialRevisionPanel
-  key={`material-revision:${e.id}`}
-        accessToken={accessToken}
-        event={e}
-        onChanged={refreshPublishedEvent}
-      />
-    </div>
-  )}
-
-      {/* Original Figma statistics layout. */}
-
-
-      {(st === 'PUBLISHED' || st === 'CANCELLED') && (
-  <>
-    {registrationStatsLoading && (
-      <p
-        role="status"
-        className="mb-3 text-sm text-ink-2"
-      >
-        Loading registration statistics…
-      </p>
-    )}
-
-    {registrationStatsError && (
-      <div
-        role="alert"
-        className="mb-3 rounded-xl bg-rose-soft p-3"
-      >
-        <p className="text-sm">
-          {registrationStatsError}
-        </p>
-
-        <Btn
-          size="sm"
-          v="ghost"
-          className="mt-2"
-          onClick={refreshRegistrationStats}
-        >
-          Retry statistics
-        </Btn>
-      </div>
-    )}
-  </>
-)}
-
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat
-         label="Registered attendees"
-          value={
-            <>
-              {s.taken ?? '—'}
-
-              {e.registrationOpen &&
-                !unlimited && (
-                  <span className="text-2xl text-ink-2">
-                    {' / '}
-                    {e.capacity}
-                  </span>
-                )}
-            </>
-          }
-         hint={
-  st === 'CANCELLED'
-    ? 'Registration closed — event cancelled'
-    : !e.registrationOpen
-      ? 'No registration required'
-      : unlimited
-        ? 'Unlimited seats'
-        : left === null
-          ? 'Registration count unavailable'
-          : left <= 0
-            ? 'Sold out'
-            : `${left} seats left`
-}
-          tone="bg-lilac/40"
-        />
-
-        <Stat
-          label="Money collected"
-          value={
-            financialResource.data
-              ? formatFinanceAmount(
-                  financialResource.data.grossRevenue,
-                  financialResource.data.currency,
-                )
-              : '—'
-          }
-          hint={
-            financialResource.error
-              ? 'Unable to load financial statistics'
-              : financialResource.loading
-                ? 'Checking confirmed payments'
-                : financialResource.data
-                  ? 'Gross revenue before refunds'
-                  : 'Financial statistics unavailable'
-          }
-          tone="bg-mint/60"
-        />
-
-        <Stat
-          label="Awaiting payment"
-          value={
-            e.isFree
-              ? 0
-              : s.pendingCount ?? '—'
-          }
-       hint={
-  st === 'CANCELLED'
-    ? 'Payment collection closed'
-    : e.isFree
-      ? 'Nothing to collect'
-      : s.pendingCount === null
-        ? 'Registration statistics unavailable'
-        : s.pendingCount === 0
-          ? 'No pending registrations'
-          : 'Attendees awaiting payment'
-}
-          tone="bg-butter/60"
-        />
-
-        <Stat {...attendanceStat(e, started, attendanceEnabled, attendance)} />
-      </div>
-
-     {st !== 'CANCELLED' && e.registrationOpen && (
-  <div className="mt-4">
-    <Bar
-      value={s.taken}
-      max={e.capacity}
-    />
-  </div>
-)}
-
-      {/* Original Figma Constraints and Location. */}
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <Panel
-          title="Constraints"
-          action={
-            e.permissions.canEdit && (
-              <Btn
-                size="sm"
-                v="ghost"
-                disabled={!onEdit}
-                onClick={() => onEdit?.(e)}
-              >
-                Change
-              </Btn>
-            )
-          }
-        >
-          <dl className="space-y-3 text-sm">
-            <div className="flex justify-between">
-              <dt className="text-ink-2">
-                Seats
-              </dt>
-
-              <dd className="font-semibold">
-                {!e.registrationOpen
-                  ? 'Not applicable'
-                  : unlimited
-                    ? 'Unlimited'
-                    : e.capacity}
-              </dd>
-            </div>
-
-            <div className="flex justify-between">
-              <dt className="text-ink-2">
-                Fee
-              </dt>
-
-              <dd className="text-right font-semibold">
-                {e.isFree ? (
-                  'Free'
-                ) : (
-                  <>
-                    <span className="block">
-                      Members: {e.memberFee} ILS
-                    </span>
-
-                    {e.eligibility !== 'CLUB_MEMBERS' && (
-                      <span className="block">
-                        Nonmembers: {e.nonMemberFee} ILS
-                      </span>
-                    )}
-                  </>
-                )}
-              </dd>
-            </div>
-
-            <div className="flex justify-between">
-              <dt className="text-ink-2">
-                Registration closes
-              </dt>
-
-              <dd className="font-semibold">
-                {!e.registrationOpen
-                  ? 'Not applicable'
-                  : formatEventDeadline(
-                      e.registrationDeadlineAt,
-                    )}
-              </dd>
-            </div>
-
-            <div className="flex justify-between gap-6">
-              <dt className="text-ink-2">
-                Who can join
-              </dt>
-
-              <dd className="text-right font-semibold">
-                {rules.length > 0
-                  ? rules.map((rule, index) => (
-                      <span
-                        key={`${index}:${rule}`}
-                        className="block"
-                      >
-                        {rule}
-                      </span>
-                    ))
-                  : 'Any student'}
-              </dd>
-            </div>
-          </dl>
-        </Panel>
-
-        {e.deliveryMode === 'ONLINE' ? (
-          <Panel title="Online meeting">
-            <p className="font-semibold">
-              {e.location || 'Online'}
-            </p>
-
-            <p className="mt-2 flex items-start gap-2 text-sm">
-              <Link2
-                size={16}
-                className="mt-0.5 shrink-0 text-rose"
-              />
-
-              <span className="break-all">
-                {currentLink ? (
-                  <a
-                    href={currentLink}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-semibold underline"
-                  >
-                    {currentLink}
-                  </a>
-                ) : (
-                  'No link yet.'
-                )}
-              </span>
-            </p>
-
-            {e.permissions.canUpdateMeetingLink && (
-              <>
-                <div className="mt-4 flex gap-2">
-                  <input
-                    className={inputCls}
-                    placeholder="https://zoom.us/j/…"
-                    aria-label="Meeting link"
-                    value={link}
-                    disabled={linkBusy}
-onChange={ev => {
-  if (!linkVersion) {
-    setLinkVersion({
-      revision: e.revision,
-      updatedAt: e.updatedAt,
+  function startLink() {
+    setTab('summary')
+    setLink(currentLink)
+    setLinkVersion({ revision: e.revision, updatedAt: e.updatedAt })
+    setLinkErr(null)
+    setLinkSuccess('')
+    setEditingLink(true)
+    window.requestAnimationFrame(() => {
+      const box = document.getElementById('event-meeting-link')
+      box?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      box?.querySelector('input')?.focus({ preventScroll: true })
     })
   }
 
-  setLink(ev.target.value)
-  setLinkErr(null)
-  setLinkSuccess('')
-}}
-                  />
+  const facts: [string, ReactNode][] = [
+    ['Price', e.isFree
+      ? 'Free'
+      : e.eligibility === 'CLUB_MEMBERS'
+        ? `Members ${amountText(e.memberFee)} ILS`
+        : `Members ${amountText(e.memberFee)} ILS, others ${amountText(e.nonMemberFee)} ILS`],
+    ['Who can join', rules.length > 0 ? rules.join(', ') : 'Any student'],
+    ...(e.registrationOpen
+      ? [
+          ['Registration closes', formatEventDeadline(e.registrationDeadlineAt)],
+          ...(live ? [] : [['Seats', unlimited ? 'No limit' : e.capacity]]),
+        ] as [string, ReactNode][]
+      : [['Registration', 'Not needed']] as [string, ReactNode][]),
+    ['Certificates', e.issuesCertificate ? 'Yes' : 'No'],
+  ]
 
-                  <Btn
-                    disabled={
-                      linkBusy || !link.trim()
-                    }
-                    onClick={() =>
-                      void saveLink(link.trim())
-                    }
-                  >
-                    Save
-                  </Btn>
-                </div>
-
-                {currentLink && (
-                  <Btn
-                    v="ghost"
-                    size="sm"
-                    className="mt-3"
-                    disabled={linkBusy}
-                    onClick={() =>
-                      void saveLink(null)
-                    }
-                  >
-                    Remove link
-                  </Btn>
-                )}
-{linkSuccess && (
-  <p
-    role="status"
-    className="mt-2 text-sm font-medium text-[#16342a]"
-  >
-    {linkSuccess}
-  </p>
-)}
-                {linkErr && (
-                  <p
-                    role="alert"
-                    className="mt-2 text-sm font-medium text-[#6e1630]"
-                  >
-                    {linkErr}
-                  </p>
-                )}
-              </>
+  return (
+    <>
+      {back}
+      <div className="flex flex-wrap items-center gap-5">
+        <DateTile eventId={e.id} date={e.startsAt ?? e.startDate} size={92} />
+        <div className="min-w-0 flex-[1_1_300px]">
+          <span className="flex flex-wrap items-center gap-1.5">
+            <StatusChip status={st} />
+            {coHosts.length > 0 && (
+              <Chip className="bg-lilac text-plum">With {coHosts.join(', ')}</Chip>
             )}
-
-            {/* TODO(Sprint 11): Send reminder. */}
-
-            <Btn
-              v="ghost"
-              size="sm"
-              className="mt-3"
-              disabled
-            >
-              <Bell size={14} />
-
-              Send reminder with link
-            </Btn>
-          </Panel>
-        ) : (
-          <Panel title="Location">
-            <p className="font-semibold">
-              {e.location || 'Location TBA'}
-            </p>
-
-            <p className="mt-1 text-sm text-ink-2">
-              {e.deliveryMode === 'IN_PERSON'
-                ? 'In-person event. Check people in on the day from the list below.'
-                : 'Delivery mode not recorded.'}
-            </p>
-          </Panel>
-        )}
+          </span>
+          <h1 className="mt-2 break-words font-display text-5xl leading-none sm:text-[52px]">{e.title}</h1>
+          <p className="mt-2 text-base text-ink-2">
+            {formatEventDate(e)}, {formatEventTime(e)} · {place}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2.5">
+          {changeable && organizing && (
+            <Pill tone="ghost" onClick={() => setWindow('edit')}>
+              <Pencil size={15} aria-hidden="true" /> Edit event
+            </Pill>
+          )}
+          {e.permissions.canEdit && (
+            <Pill tone="ghost" disabled={!onEdit} onClick={() => onEdit?.(e)}>
+              <Pencil size={15} aria-hidden="true" /> Edit event
+            </Pill>
+          )}
+          {organizing && e.permissions.canEdit && (
+            <Pill tone="ghost" onClick={() => setInviting(true)}>Invite club</Pill>
+          )}
+          {changeable && accepted && (
+            <Pill tone="ghost" onClick={() => setWindow('cancel')}>
+              {organizing ? 'Request cancellation' : 'Recommend cancellation'}
+            </Pill>
+          )}
+        </div>
       </div>
 
-   {attendanceEnabled && (
-  <AttendancePanelView
-    key={`attendance:${e.id}`}
-    accessToken={accessToken}
-    eventId={e.id}
-    resource={attendance}
-  />
-)}
-
-{(e.collaborators.length > 0 || inviting) && (
-  <div id="event-collaborations">
-    <EventCollaborations
-      key={e.id}
-      accessToken={accessToken}
-      event={e}
-      inviting={inviting}
-      onClose={() => setInviting(false)}
-      onChanged={updated => setEvent(updated)}
-      onRefresh={() => setRetry(n => n + 1)}
-    />
-  </div>
-)}
-{(e.status === 'PUBLISHED' ||
-  e.status === 'CANCELLED') && (
-    <>
-      {(e.managementRole === 'ORGANIZER' ||
-        (
-          e.managementRole === 'COLLABORATOR' &&
-          e.invitationStatus === 'ACCEPTED'
-        )
-      ) && (
-        <div
-          id="event-cancellation"
-          className="scroll-mt-6"
-        >
-       <EventCancellationPanel
-  key={`cancellation:${e.id}`}
-  accessToken={accessToken}
-  eventId={e.id}
-  onChanged={refreshPublishedEvent}
-/>
+      {live && (
+        <div role="group" aria-label="Event sections" className="mt-6 flex flex-wrap gap-2.5">
+          <Choice active={shown === 'summary'} onClick={() => setTab('summary')}>Summary</Choice>
+          {e.registrationOpen && (
+            <Choice active={shown === 'registrations'} onClick={() => setTab('registrations')}>
+              Registrations{taken !== null && ` · ${taken}`}
+            </Choice>
+          )}
+          {attendanceEnabled && (
+            <Choice active={shown === 'attendance'} onClick={() => setTab('attendance')}>Attendance</Choice>
+          )}
+          {hasCertificates && (
+            <Choice active={shown === 'certificates'} onClick={() => setTab('certificates')}>Certificates</Choice>
+          )}
+          {financialAccess && (
+            <Choice
+              active={shown === 'money'}
+              count={refunds.pendingCount}
+              countLabel="refunds to settle"
+              onClick={() => setTab('money')}
+            >
+              Money
+            </Choice>
+          )}
         </div>
       )}
 
-      <EventRosterPanel
-        key={`roster:${e.id}`}
-        accessToken={accessToken}
-        eventId={e.id}
-        refreshVersion={registrationRefresh}
-      />
-
-      {e.managementRole === 'ORGANIZER' && (
+      {/* What is waiting stays in sight on every tab, one slim line each. */}
+      {st === 'CANCELLED' && (
+        <section className="mt-4 rounded-[22px] bg-rose-soft px-6 py-4">
+          <p className="text-lg font-bold">This event was cancelled</p>
+          {e.cancellationReason && (
+            <p className="mt-1 whitespace-pre-wrap break-words">{e.cancellationReason}</p>
+          )}
+          {organizing && refunds.pendingCount > 0 && (
+            <p className="mt-1 text-sm">Settle the refunds in the Money tab.</p>
+          )}
+        </section>
+      )}
+      {live && accepted && (
         <>
-          <EventCashPaymentsPanel
-            key={`cash:${e.id}`}
+          <EventPlanChange
+            key={`plan:${e.id}`}
             accessToken={accessToken}
-            eventId={e.id}
-            onChanged={refreshRegistrations}
+            event={e}
+            open={openWindow === 'plan'}
+            onOpen={() => setWindow('plan')}
+            onClose={closeWindow}
+            onChanged={refreshPublishedEvent}
           />
-
-          <EventWithdrawalsPanel
-            key={`withdrawals:${e.id}`}
+          <EventCancelRequest
+            key={`cancel:${e.id}`}
             accessToken={accessToken}
-            eventId={e.id}
-            onChanged={refreshRegistrations}
-          />
-
-          <EventRefundsPanel
-            key={`refunds:${e.id}`}
-            accessToken={accessToken}
-            eventId={e.id}
-            refreshVersion={registrationRefresh}
-            onChanged={refreshRegistrations}
+            event={e}
+            open={openWindow === 'cancel'}
+            onClose={closeWindow}
+            onChanged={refreshPublishedEvent}
           />
         </>
       )}
-
-    </>
-  )}
-
-      {e.issuesCertificate && !e.legacyHistorical &&
-        (e.managementRole === 'ORGANIZER' ||
-          (e.managementRole === 'COLLABORATOR' && e.invitationStatus === 'ACCEPTED')) && (
-         <CertificateSection
-  key={`certificates:${e.id}`}
-            accessToken={accessToken}
-            event={e}
-            showOverview={e.status === 'PUBLISHED' || e.status === 'CANCELLED'}
-            showEditor={!e.cancelledAt && e.status !== 'CANCELLED'}
-          />
-        )}
-
-     {(st === 'PUBLISHED' || st === 'CANCELLED') &&
-  (
-    e.managementRole === 'ORGANIZER' ||
-    (
-      e.managementRole === 'COLLABORATOR' &&
-      e.invitationStatus === 'ACCEPTED'
-    )
-  ) && (
-    <>
-      <EventFinancialSummaryPanel
-        key={`finances:${e.id}`}
-        accessToken={accessToken}
-        eventId={e.id}
-        refreshVersion={registrationRefresh}
-        resource={financialResource}
-      />
-
-      <ExpensesPanel
-        key={`${accessToken}:${e.id}`}
+      {live && organizing && (
+        <EventMinorEditPanel
+          key={`minor:${e.id}`}
+          accessToken={accessToken}
+          event={e}
+          open={openWindow === 'details'}
+          onClose={closeWindow}
+          onChanged={updated => setEvent(updated)}
+        />
+      )}
+      <EventHistory
+        key={`history:${e.id}`}
         accessToken={accessToken}
         event={e}
-        onChanged={refreshPublishedEvent}
+        open={openWindow === 'history'}
+        onClose={closeWindow}
       />
+      <AdminDialog
+        open={openWindow === 'edit'}
+        title="What do you want to change?"
+        onClose={closeWindow}
+      >
+        <div className="flex flex-col gap-3">
+          {([
+            ['details', 'Name, description or photo', 'Saves right away'],
+            ['plan', 'Date, place, seats or co-hosts', 'Needs approval first'],
+          ] as const).map(([target, label, note]) => (
+            <button
+              key={target}
+              type="button"
+              disabled={target === 'details' && Boolean(e.registrationFrozenAt)}
+              onClick={() => setWindow(target)}
+              className="admin-lift rounded-[20px] border border-ink/20 px-5 py-4 text-left disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <strong className="block text-lg">{label}</strong>
+              <span className="mt-0.5 block text-ink-2">
+                {target === 'details' && e.registrationFrozenAt
+                  ? 'Not while a change is waiting for approval'
+                  : note}
+              </span>
+            </button>
+          ))}
+        </div>
+      </AdminDialog>
+
+      {/* Every section stays mounted, so moving between tabs keeps unsaved text. */}
+      <div hidden={shown !== 'summary'} className="mt-5">
+        {st === 'REJECTED' && (
+          <section className="mb-4 flex flex-wrap items-center gap-4 rounded-[26px] bg-butter px-7 py-6">
+            <p className="min-w-0 flex-[1_1_300px] break-words text-lg">
+              {e.currentApprovals
+                .filter(approval => approval.status === 'REJECTED' && approval.note)
+                .map(approval => approval.note)
+                .join(' · ') || 'Changes are needed before you can send this event again.'}
+            </p>
+            {e.permissions.canEdit && (
+              <Pill disabled={!onEdit} onClick={() => onEdit?.(e)}>Edit event</Pill>
+            )}
+          </section>
+        )}
+        {st === 'AWAITING_COLLABORATORS' && (
+          <section className="mb-4 rounded-[26px] bg-butter px-7 py-6 text-lg">
+            Waiting for the invited clubs to answer, or for the points below to be completed.
+          </section>
+        )}
+        <EventApprovalTracking key={e.id} accessToken={accessToken} event={e} hideHistory />
+        <EventSubmissionBlockers
+          key={`blockers:${e.id}`}
+          accessToken={accessToken}
+          event={e}
+          onChanged={updated => setEvent(updated)}
+          onRefresh={() => setRetry(n => n + 1)}
+        />
+
+        {registrationStatsError && (
+          <div role="alert" className="mb-4 rounded-3xl bg-rose-soft p-5">
+            <p className="text-sm">{registrationStatsError}</p>
+            <Pill tone="ghost" className="mt-2" onClick={refreshRegistrationStats}>Try again</Pill>
+          </div>
+        )}
+        {live && registrationStatsLoading && !registrationStats && (
+          <p role="status" className="mb-3 text-sm text-ink-2">Loading registrations…</p>
+        )}
+        {live && (
+          <div className="mb-4 flex flex-wrap gap-3.5">
+            {e.registrationOpen && (
+              <Figure label="Registered" value={taken ?? '—'} tone="bg-lilac text-plum"
+                note={unlimited ? 'no seat limit' : `of ${e.capacity} seats`}
+                onClick={() => setTab('registrations')} />
+            )}
+            {attendanceEnabled && started && (
+              <Figure label="Came" value={came?.presentCount ?? '—'} tone="border border-ink/10 bg-card"
+                note={attendance.error
+                  ? 'Unable to load'
+                  : came ? `of ${came.totalConfirmed} registered` : 'Loading…'}
+                onClick={() => setTab('attendance')} />
+            )}
+            {financialAccess && (
+              <>
+                <Figure label="Money in" value={finances ? amountText(finances.netRevenue) : '—'}
+                  tone="bg-mint text-[#16342a]"
+                  note={financialResource.error ? 'Unable to load' : e.isFree ? 'free event' : 'ILS after refunds'}
+                  onClick={() => setTab('money')} />
+                <Figure label="Money spent" value={finances ? amountText(finances.expenses) : '—'}
+                  tone="bg-rose-soft text-[#5e1228]"
+                  note={financialResource.error ? 'Unable to load' : 'ILS'}
+                  onClick={() => setTab('money')} />
+              </>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-stretch gap-4">
+          {live && accepted && (
+            <section className="min-w-0 flex-[1.15_1_min(400px,100%)] rounded-[26px] border border-ink/10 bg-card px-6 pb-3 pt-6 sm:px-7">
+              <h2 className="mb-3 font-display text-3xl leading-none">To do</h2>
+              {todo.length === 0 && (
+                <p className="border-t border-ink/10 py-4 text-ink-2">Nothing needs you right now.</p>
+              )}
+              <ul>
+                {todo.map(item => (
+                  <li key={item.title} className="flex items-center gap-3.5 border-t border-ink/10 py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold">{item.title}</p>
+                      <p className="text-sm text-ink-2">{item.note}</p>
+                    </div>
+                    <Pill tone="butter" className="min-w-[92px]"
+                      aria-label={`${item.button}: ${item.title}`} onClick={item.go}>
+                      {item.button}
+                    </Pill>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <section className="min-w-0 flex-[1_1_min(380px,100%)] rounded-[26px] border border-ink/10 bg-card px-6 pb-6 pt-4 sm:px-7">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-display text-3xl leading-none">About this event</h2>
+              <button
+                type="button"
+                className="min-h-11 text-sm font-semibold underline underline-offset-4 focus-visible:outline-3 focus-visible:outline-rose"
+                onClick={() => setWindow('history')}
+              >
+                History
+              </button>
+            </div>
+            <h3 className="mt-2 text-[13px] text-ink-2">Description</h3>
+            <p className="mt-1 whitespace-pre-wrap break-words leading-relaxed">
+              {e.description || 'No description yet.'}
+            </p>
+            <dl className="mt-4 grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-4 border-t border-ink/10 pt-4">
+              {facts.map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-[13px] text-ink-2">{label}</dt>
+                  <dd className="mt-0.5 break-words font-semibold">{value}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        </div>
+
+        {e.deliveryMode === 'ONLINE' && (
+          <section
+            id="event-meeting-link"
+            className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3.5 rounded-[26px] bg-plum px-6 py-5 text-paper sm:px-7"
+          >
+            <div className="min-w-0 flex-[1_1_340px]">
+              <h2 className="font-display text-[28px] leading-none">Meeting link</h2>
+              {editingLink && e.permissions.canUpdateMeetingLink ? (
+                <form
+                  className="mt-3 flex flex-wrap gap-2.5"
+                  onSubmit={ev => {
+                    ev.preventDefault()
+                    void saveLink(link.trim())
+                  }}
+                >
+                  <input
+                    className={cx(adminInput, 'min-w-0 flex-[1_1_240px] text-ink')}
+                    placeholder="https://"
+                    aria-label="Meeting link"
+                    value={link}
+                    disabled={linkBusy}
+                    onChange={ev => {
+                      setLink(ev.target.value)
+                      setLinkErr(null)
+                    }}
+                  />
+                  <Pill tone="butter" type="submit" disabled={linkBusy || !link.trim()}>
+                    {linkBusy ? 'Saving…' : 'Save'}
+                  </Pill>
+                  <Pill className={onNavy} disabled={linkBusy} onClick={() => {
+                    setEditingLink(false)
+                    setLinkErr(null)
+                  }}>
+                    Back
+                  </Pill>
+                </form>
+              ) : currentLink ? (
+                <a href={currentLink} target="_blank" rel="noreferrer"
+                  className="mt-2 inline-block break-all font-semibold text-butter underline underline-offset-4">
+                  {currentLink}
+                </a>
+              ) : (
+                <p className="mt-2">No link yet.</p>
+              )}
+              {linkSuccess && <p role="status" className="mt-2 font-semibold text-mint">{linkSuccess}</p>}
+              {linkErr && (
+                <p role="alert" className="mt-2.5 rounded-xl bg-rose-soft px-4 py-2.5 font-semibold text-[#6e1630]">{linkErr}</p>
+              )}
+            </div>
+            {!editingLink && (
+              <div className="flex flex-wrap gap-2.5">
+                {e.permissions.canUpdateMeetingLink && (
+                  <Pill className={onNavy} disabled={linkBusy} onClick={startLink}>
+                    {currentLink ? 'Change' : 'Add link'}
+                  </Pill>
+                )}
+                {e.permissions.canUpdateMeetingLink && currentLink && (
+                  <Pill className={onNavy} disabled={linkBusy} onClick={() => void saveLink(null)}>Remove</Pill>
+                )}
+                {/* TODO(Sprint 11): Send reminder. */}
+                <Pill tone="butter" disabled>
+                  <Bell size={15} aria-hidden="true" /> Send reminder with link
+                </Pill>
+              </div>
+            )}
+          </section>
+        )}
+
+        {!live && (e.collaborators.length > 0 || inviting) && (
+          <EventCollaborations
+            key={e.id}
+            accessToken={accessToken}
+            event={e}
+            inviting={inviting}
+            onClose={() => setInviting(false)}
+            onChanged={updated => setEvent(updated)}
+            onRefresh={() => setRetry(n => n + 1)}
+          />
+        )}
+        {/* A draft already carries its certificate design. */}
+        {!live && e.issuesCertificate && !e.legacyHistorical && accepted && (
+          <ClubEventCertificates
+            key={`certificates:${e.id}`}
+            accessToken={accessToken}
+            event={e}
+            photoOf={photoOf}
+            attendance={null}
+            onGoToAttendance={() => setTab('attendance')}
+          />
+        )}
+      </div>
+
+      {live && e.registrationOpen && (
+        <div hidden={shown !== 'registrations'}>
+          <ClubEventRegistrations
+            key={`roster:${e.id}`}
+            accessToken={accessToken}
+            eventId={e.id}
+            refreshVersion={registrationRefresh}
+            photoOf={photoOf}
+            capacity={e.capacity}
+          >
+            {organizing && (
+              <EventCashPaymentsPanel
+                key={`cash:${e.id}`}
+                accessToken={accessToken}
+                eventId={e.id}
+                photoOf={photoOf}
+                onChanged={refreshRegistrations}
+                onPending={updateCash}
+              />
+            )}
+          </ClubEventRegistrations>
+        </div>
+      )}
+
+      {attendanceEnabled && (
+        <div hidden={shown !== 'attendance'}>
+          <ClubEventAttendance
+            key={`attendance:${e.id}`}
+            accessToken={accessToken}
+            event={e}
+            resource={attendance}
+            photoOf={photoOf}
+            onGoToCertificates={() => setTab('certificates')}
+          />
+        </div>
+      )}
+
+      {hasCertificates && (
+        <div hidden={shown !== 'certificates'}>
+          <ClubEventCertificates
+            key={`certificates:${e.id}`}
+            accessToken={accessToken}
+            event={e}
+            photoOf={photoOf}
+            attendance={marks}
+            onGoToAttendance={() => setTab('attendance')}
+          />
+        </div>
+      )}
+
+      {financialAccess && (
+        <div hidden={shown !== 'money'}>
+          {financialResource.error && (
+            <div role="alert" className="mt-6 rounded-3xl border border-rose/30 bg-card p-5">
+              <p className="text-sm text-[#6e1630]">{financialResource.error}</p>
+              <Pill tone="ghost" className="mt-3" onClick={financialResource.refresh}>Try again</Pill>
+            </div>
+          )}
+          {!organizing && (
+            <p className="mt-6 text-ink-2">
+              This money belongs to {e.club.name}, the organizing club.
+            </p>
+          )}
+          <MoneyEquation
+            ready={Boolean(finances)}
+            moneyIn={toAmount(finances?.netRevenue)}
+            spent={toAmount(finances?.expenses)}
+            left={toAmount(finances?.netContribution)}
+            inNote={taken === null ? 'ILS after refunds' : `ILS from ${taken} registered, after refunds`}
+            spentNote="ILS on this event"
+            leftLabel={toAmount(finances?.netContribution) < 0 ? 'Paid from the club' : 'Kept for the club'}
+            leftNote="ILS"
+          />
+          {finances && <MoneyBreakdown title="In detail" totals={finances} />}
+          {organizing && (
+            <EventRefundRequests
+              accessToken={accessToken}
+              eventId={e.id}
+              resource={refunds}
+              photoOf={photoOf}
+              onChanged={refreshRegistrations}
+            />
+          )}
+          <ExpensesPanel
+            key={`${accessToken}:${e.id}`}
+            accessToken={accessToken}
+            event={e}
+            simple
+            onChanged={refreshPublishedEvent}
+          />
+        </div>
+      )}
     </>
-  )}
-    </>
+  )
+}
+
+/** One figure on the summary that opens the tab behind it. */
+function Figure({ label, value, note, tone, onClick }: {
+  label: string
+  value: ReactNode
+  note: string
+  tone: string
+  onClick: () => void
+}) {
+  return (
+    <button type="button" onClick={onClick} className={cx('admin-lift', figure, tone)}>
+      <span className="block text-[15px] font-bold">{label}</span>
+      <span className="mt-3 block break-words font-display text-[44px] leading-none">{value}</span>
+      <span className="mt-1.5 block text-sm">{note}</span>
+    </button>
   )
 }

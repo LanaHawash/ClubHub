@@ -51,6 +51,9 @@ type Props = {
   accessToken: string
   event: ManagementEvent
   onChanged?: () => void
+
+  /** Uses the simpler club admin wording. */
+  simple?: boolean
 }
 
 const windowMessages: Record<
@@ -73,10 +76,19 @@ const windowMessages: Record<
     'The seven-day expense recording window has ended.',
 }
 
+const simpleStates: Record<EventExpenseWindowState, string> = {
+  UNAVAILABLE: '',
+  NOT_OPEN: 'Opens after the event',
+  OPEN: 'Open',
+  FILED: 'Submitted, final',
+  CLOSED: 'Closed',
+}
+
 export default function EventExpensesPanel({
   accessToken,
   event,
   onChanged,
+  simple = false,
 }: Props) {
   const [label, setLabel] = useState('')
   const [amount, setAmount] = useState('')
@@ -316,11 +328,13 @@ export default function EventExpensesPanel({
   return (
     <Panel
       className="mt-6"
-      title="Expenses"
+      title={simple ? 'What the club spent' : 'Expenses'}
       action={
         <span className="text-sm font-semibold text-ink-2">
           {expenseWindow
-            ? expenseWindow.state.replaceAll('_', ' ')
+            ? simple
+              ? simpleStates[expenseWindow.state]
+              : expenseWindow.state.replaceAll('_', ' ')
             : 'Loading'}
         </span>
       }

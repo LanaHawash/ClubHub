@@ -1,3 +1,4 @@
+import EmptyScene from './EmptyScene'
 import type { ReactNode } from 'react'
 import type { ClubFolder, ClubFolderKind, ClubFolderTile } from '../utils/clubFolders'
 import { useEffect, useMemo, useState } from 'react'
@@ -144,9 +145,12 @@ export default function ClubFolders({
             {searchResults.map((tile) => renderTile(tile, null))}
           </div>
         ) : (
-          <p className="mt-6 rounded-[20px] border border-dashed border-ink/20 p-7 text-center text-ink-2">
-            No club matches that name.
-          </p>
+          <EmptyScene
+            className="mt-6"
+            scene="search"
+            title="Looked everywhere, found nothing"
+            text="No club matches that name."
+          />
         )}
       </div>
     )
@@ -177,9 +181,7 @@ export default function ClubFolders({
 
   if (!filledFolders.length) {
     return (
-      <p className="mt-10 rounded-[20px] border border-dashed border-ink/20 p-7 text-center text-ink-2">
-        {emptyText}
-      </p>
+      <EmptyScene className="mt-10" scene="search" title="Nobody here yet" text={emptyText} />
     )
   }
 

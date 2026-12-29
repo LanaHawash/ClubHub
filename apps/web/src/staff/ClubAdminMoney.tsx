@@ -1,561 +1,314 @@
+import EmptyScene from '../components/EmptyScene'
 import { useState } from 'react'
-
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import type { ClubEventFinancialItem, ConfirmedMembershipPayment } from '../api/clubFinances.types'
+import { useClubFinances } from '../hooks/useClubFinances'
+import { useClubOverviewEvents } from '../hooks/useClubOverviewEvents'
 import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  ChevronLeft,
-  ChevronRight,
-  Clock,
-  Wallet,
-} from 'lucide-react'
-
-import { Btn } from '../components/PaymentUI'
-import ClubEventFinanceReport from './ClubEventFinanceReport'
-import {
-  useClubFinances,
-} from '../hooks/useClubFinances'
-
-import ClubFinanceHistory
-  from './ClubFinanceHistory'
+  adminInput,
+  amountText,
+  dateYear,
+  eventsInYear,
+  roundAmount,
+  toAmount,
+} from '../utils/clubAdminFormat'
+import type { OpenEvent } from '../utils/clubAdminNavigation'
+import { isPastEvent } from '../utils/eventDates'
+import { cx } from '../utils/uiStyles'
+import { AdminHead, Choice, DateTile, MoneyBreakdown, MoneyEquation, Pill } from './ClubAdminUI'
+import ClubFinanceHistory, { type FeeFilter } from './ClubFinanceHistory'
 
 type Props = {
   accessToken: string
   clubId: string
   clubName: string
-  onMembers: () => void
+  onOpenEvent: OpenEvent
 }
 
-/*
- * Original Figma amount formatting.
- *
- * Currency is ILS instead of the prototype's USD.
- * Whole amounts do not require trailing decimals.
- */
-function formatMoney(
-  amount: string | null | undefined,
-  currency = 'ILS',
-) {
-  if (
-    amount === null ||
-    amount === undefined
-  ) {
-    return '—'
-  }
+type EventStatusFilter = 'ALL' | 'PUBLISHED' | 'CANCELLED'
 
-  return `${Number(amount).toLocaleString('en-US', {
-    maximumFractionDigits: 2,
-  })} ${currency}`
-}
+const STATUSES: [EventStatusFilter, string][] = [
+  ['ALL', 'All'],
+  ['PUBLISHED', 'Published'],
+  ['CANCELLED', 'Cancelled'],
+]
 
-export default function ClubAdminMoney({
-  accessToken,
-  clubId,
-  clubName,
-  onMembers,
-}: Props) {
-  const [year, setYear] =
-    useState<number | undefined>()
-
-  const {
-    data,
-    loading,
-    error,
-    refresh,
-  } = useClubFinances(
-    accessToken,
-    clubId,
-    year,
+export function YearSwitch({ year, currentYear, loading, onYear }: {
+  year: number | undefined
+  currentYear: number | undefined
+  loading: boolean
+  onYear: (year: number) => void
+}) {
+  const arrow = 'grid size-11 place-items-center rounded-full transition hover:bg-ink/10 disabled:cursor-not-allowed disabled:opacity-30'
+  return (
+    <div className="flex items-center gap-1.5 rounded-full border border-ink/20 bg-card p-1">
+      <button type="button" aria-label="Previous year" className={arrow}
+        disabled={loading || !year || year <= 2000}
+        onClick={() => year && onYear(year - 1)}>
+        <ChevronLeft size={17} />
+      </button>
+      <span className="min-w-[60px] text-center font-display text-[26px] leading-none">{year ?? '—'}</span>
+      <button type="button" aria-label="Next year" className={arrow}
+        disabled={loading || !year || !currentYear || year >= currentYear}
+        onClick={() => year && onYear(year + 1)}>
+        <ChevronRight size={17} />
+      </button>
+    </div>
   )
+}
 
-  const reportingYear =
-    data?.reportingPeriod.year ?? year
+export function EventRow({ item, registered, largest, onOpen }: {
+  item: ClubEventFinancialItem
+  registered: number | null | undefined
+  largest: number
+  onOpen: () => void
+}) {
+  const moneyIn = toAmount(item.netRevenue)
+  const spent = toAmount(item.expenses)
+  const net = roundAmount(moneyIn - spent)
+  const width = (value: number) =>
+    value > 0 ? `max(4px, ${(value / largest) * 100}%)` : '0%'
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="admin-lift flex w-full flex-wrap items-center gap-x-5 gap-y-3.5 rounded-[26px] border border-ink/10 bg-card py-3.5 pl-3.5 pr-6 text-left"
+    >
+      <DateTile eventId={item.eventId} date={item.startsAt} />
+      <span className="min-w-0 flex-[1_1_190px]">
+        <span className="block break-words text-lg font-bold">{item.title}</span>
+        <span className="block text-sm text-ink-2">
+          {item.status === 'CANCELLED'
+            ? 'Cancelled'
+            : typeof registered === 'number'
+              ? `${registered} registered`
+              : 'Open event'}
+          {item.expensesFiledAt && ', expenses filed'}
+        </span>
+      </span>
+      <span className="flex min-w-0 flex-[1_1_250px] flex-col gap-2 text-sm">
+        {[
+          { label: 'In', value: moneyIn, color: 'bg-plum' },
+          { label: 'Spent', value: spent, color: 'bg-rose' },
+        ].map(bar => (
+          <span key={bar.label} className="flex items-center gap-2.5">
+            <span className="w-[42px] text-ink-2">{bar.label}</span>
+            <span className="min-w-10 flex-1">
+              <span className={cx('block h-2.5 rounded-full', bar.color)} style={{ width: width(bar.value) }} />
+            </span>
+            <strong className="min-w-[52px] text-right">{amountText(bar.value)}</strong>
+          </span>
+        ))}
+      </span>
+      <span className="w-[116px] text-right">
+        <span className={cx('block break-words font-display text-[32px] leading-none', net < 0 && 'text-rose')}>
+          {net > 0 ? '+' : ''}{amountText(net)}
+        </span>
+        <span className="mt-1 block text-[13px] text-ink-2">
+          {net > 0 ? 'ILS kept' : net < 0 ? 'ILS from the club' : 'even'}
+        </span>
+      </span>
+    </button>
+  )
+}
 
-  const currentYear =
-    data?.reportingPeriod.currentYear
+function MembershipCard({ renewal, payments, total, active, onSelect }: {
+  renewal: boolean
+  payments: ConfirmedMembershipPayment[]
+  total: number
+  active: boolean
+  onSelect: () => void
+}) {
+  const fees = new Set(payments.map(payment => toAmount(payment.amount)))
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onSelect}
+      className={cx(
+        'admin-lift min-w-0 flex-[1_1_340px] rounded-[28px] px-7 py-6 text-left',
+        renewal ? 'bg-butter text-ink' : 'bg-[#22335a] text-paper',
+      )}
+    >
+      <span className={cx('block font-display text-[32px] italic leading-none', renewal ? 'text-rose' : 'text-butter')}>
+        {renewal ? 'Renewals' : 'First-time members'}
+      </span>
+      <span className="mt-5 flex items-baseline gap-3">
+        <span className="font-display text-[80px] leading-none">{payments.length}</span>
+        <span className="text-[17px]">
+          {payments.length === 1 ? 'person' : 'people'} {renewal ? 'stayed' : 'joined'}
+        </span>
+      </span>
+      <span className={cx('mt-4 flex justify-between gap-3 border-t pt-4 text-[17px]', renewal ? 'border-ink/20' : 'border-paper/20')}>
+        <span>{fees.size === 1 ? `${amountText([...fees][0])} ILS each` : 'Total paid'}</span>
+        <strong>{amountText(total)} ILS</strong>
+      </span>
+    </button>
+  )
+}
 
-  const currency =
-    data?.currency ?? 'ILS'
+export default function ClubAdminMoney({ accessToken, clubId, clubName, onOpenEvent }: Props) {
+  const [year, setYear] = useState<number>()
+  const [view, setView] = useState<'events' | 'memberships'>('events')
+  const [fee, setFee] = useState<FeeFilter>('ALL')
+  const [query, setQuery] = useState('')
+  const [status, setStatus] = useState<EventStatusFilter>('ALL')
+  const { data, loading, error, refresh } = useClubFinances(accessToken, clubId, year)
+  const managed = useClubOverviewEvents(accessToken, clubId)
 
-  const income = data?.income
+  const reportingYear = data?.reportingPeriod.year ?? year
+  const membership = toAmount(data?.income.membership)
+  const eventIn = toAmount(data?.events.netRevenue)
+  const spent = toAmount(data?.events.expenses)
+  const moneyIn = roundAmount(membership + eventIn)
+  const left = toAmount(data?.balance.amount)
 
-  const pending = data?.current.pendingCash
+  const events = data && reportingYear ? eventsInYear(data.events.items, reportingYear) : []
+  const search = query.trim().toLowerCase()
+  const listed = events.filter(item =>
+    (status === 'ALL' || item.status === status) &&
+    item.title.toLowerCase().includes(search))
+  const registered = new Map(
+    managed.events.map(event => [event.id, event.confirmedAttendeeCount]),
+  )
+  const largest = Math.max(1, ...events.flatMap(item => [
+    toAmount(item.netRevenue), toAmount(item.expenses),
+  ]))
+  const held = events.filter(item =>
+    item.status === 'PUBLISHED' &&
+    dateYear(item.startsAt) === reportingYear &&
+    isPastEvent({ startsAt: item.startsAt, startDate: null })).length
 
- const eventFinances = data?.events
-const balance = data?.balance
-
-  function money(
-    amount: string | null | undefined,
-  ) {
-    return formatMoney(
-      amount,
-      currency,
-    )
-  }
+  const payments = data?.history ?? []
+  const firstTime = payments.filter(payment => payment.feeType === 'FIRST_TIME')
+  const renewals = payments.filter(payment => payment.feeType === 'RENEWAL')
+  const sum = (list: ConfirmedMembershipPayment[]) =>
+    roundAmount(list.reduce((total, payment) => total + toAmount(payment.amount), 0))
 
   return (
     <>
-
-      {/* Original Figma PageHead */}
-
-      <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
-
-        <div>
-
-          <p className="mb-2 font-mono text-xs uppercase tracking-[0.2em] text-rose">
-            Finance
-          </p>
-
-          <h1 className="font-display text-5xl leading-none sm:text-6xl">
-            Money
-          </h1>
-
-          <p className="mt-3 max-w-xl text-ink-2">
-            Membership fees and event income are kept apart.
-            Only confirmed payments count toward your budget.
-          </p>
-
-        </div>
-
-        {/* Required annual reporting control */}
-
-        <div>
-
-          <p className="mb-2 text-center font-mono text-[10px] uppercase tracking-wider text-ink-2">
-            Reporting year
-          </p>
-
-          <div className="flex items-center gap-2 rounded-full border border-ink/20 bg-card p-1">
-
-            <button
-              type="button"
-              aria-label="Previous reporting year"
-              disabled={
-                loading ||
-                !reportingYear ||
-                reportingYear <= 2000
-              }
-              className="grid size-8 place-items-center rounded-full transition hover:bg-ink/10 disabled:cursor-not-allowed disabled:opacity-30"
-              onClick={() => {
-                if (reportingYear) {
-                  setYear(reportingYear - 1)
-                }
-              }}
-            >
-              <ChevronLeft size={17} />
-            </button>
-
-            <span className="min-w-14 text-center font-display text-xl">
-              {reportingYear ?? '—'}
-            </span>
-
-            <button
-              type="button"
-              aria-label="Next reporting year"
-              disabled={
-                loading ||
-                !reportingYear ||
-                !currentYear ||
-                reportingYear >= currentYear
-              }
-              className="grid size-8 place-items-center rounded-full transition hover:bg-ink/10 disabled:cursor-not-allowed disabled:opacity-30"
-              onClick={() => {
-                if (reportingYear) {
-                  setYear(reportingYear + 1)
-                }
-              }}
-            >
-              <ChevronRight size={17} />
-            </button>
-
-          </div>
-
-        </div>
-
-      </div>
+      <AdminHead
+        eyebrow="Money"
+        title="Your club's"
+        em="money"
+        action={
+          <YearSwitch
+            year={reportingYear}
+            currentYear={data?.reportingPeriod.currentYear}
+            loading={loading}
+            onYear={setYear}
+          />
+        }
+      />
 
       {error && (
-        <div className="mb-6 rounded-3xl border border-rose/30 bg-card p-5">
-
-          <p
-            role="alert"
-            className="text-sm text-rose"
-          >
-            {error}
-          </p>
-
-          <Btn
-            type="button"
-            size="sm"
-            v="ghost"
-            className="mt-3"
-            onClick={refresh}
-          >
-            Try again
-          </Btn>
-
+        <div role="alert" className="mt-6 rounded-3xl border border-rose/30 bg-card p-5">
+          <p className="text-sm text-[#6e1630]">{error}</p>
+          <Pill tone="ghost" className="mt-3" onClick={refresh}>Try again</Pill>
         </div>
       )}
+      {loading && <p role="status" className="mt-4 text-sm text-ink-2">Loading your club's money…</p>}
 
-      {/* Original Figma financial cards */}
+      <MoneyEquation
+        ready={Boolean(data)}
+        moneyIn={moneyIn}
+        spent={spent}
+        left={left}
+        inNote="ILS from events and memberships"
+        spentNote="ILS on events"
+        leftLabel="Your balance"
+        leftNote="ILS left to use"
+      />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-
-        <div className="min-w-0 rounded-3xl border border-ink/10 bg-lilac/40 p-5">
-
-          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-2">
-
-            <ArrowDownLeft size={14} />
-
-            Membership in
-
-          </p>
-
-          <p className="mt-2 break-words font-display text-3xl leading-tight xl:text-4xl">
-            {money(income?.membership)}
-          </p>
-
-        </div>
-
-        <div className="min-w-0 rounded-3xl border border-ink/10 bg-mint/60 p-5">
-
-          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-2">
-
-            <ArrowDownLeft size={14} />
-
-           Net event income
-
-          </p>
-
-          <p className="mt-2 break-words font-display text-3xl leading-tight xl:text-4xl">
-            {money(eventFinances?.netRevenue)}
-          </p>
-
-        </div>
-
-        <div className="min-w-0 rounded-3xl border border-ink/10 bg-rose-soft/70 p-5">
-
-          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-2">
-
-            <ArrowUpRight size={14} />
-
-            Expenses out
-
-          </p>
-
-          <p className="mt-2 break-words font-display text-3xl leading-tight xl:text-4xl">
-            {money(eventFinances?.expenses)}
-          </p>
-
-        </div>
-
-        <div className="min-w-0 rounded-3xl bg-plum p-5 text-white">
-
-          <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-white/70">
-
-            <Wallet size={14} />
-
-            Budget remaining
-
-          </p>
-
-          <p className="mt-2 break-words font-display text-3xl leading-tight xl:text-4xl">
-            {money(balance?.amount)}
-          </p>
-
-        </div>
-
+      <div role="group" aria-label="Break it down" className="mt-9 flex flex-wrap items-center gap-2.5">
+        <h2 className="mr-auto font-display text-[34px] leading-none">Where it comes from</h2>
+        <Choice active={view === 'events'} onClick={() => setView('events')}>Events</Choice>
+        <Choice active={view === 'memberships'} onClick={() => setView('memberships')}>Memberships</Choice>
       </div>
 
-      {/* Original budget formula */}
-
-     <p className="mt-3 text-sm text-ink-2">
-  Balance = membership income + net event revenue − event expenses.
-</p>
-
-      {loading && (
-        <p
-          role="status"
-          className="mt-3 text-sm text-ink-2"
-        >
-          Loading financial information...
-        </p>
-      )}
-
-      {/* Original compact pending payments panel */}
-
-      <section className="mt-6 rounded-3xl border border-dashed border-ink/10 bg-butter/30 p-5 sm:p-6">
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-
-          <div>
-
-            <p className="flex items-center gap-2 font-semibold">
-
-              <Clock size={16} />
-
-              Pending membership cash
-
-            </p>
-
-            <p className="text-sm text-ink-2">
-Current membership cash payments awaiting confirmation
-and outstanding event registration quotes.
-            </p>
-
-          </div>
-
-         <p className="min-w-0 max-w-full break-words font-display text-3xl leading-tight sm:text-4xl">
-  {money(pending?.amount)}
-</p>
-
-        </div>
-
-        <div className="mt-3 flex flex-wrap gap-2 text-sm">
-
-          <span className="inline-flex rounded-full bg-card px-3 py-1 text-xs font-semibold">
-
-            Membership {money(pending?.amount)}
-
-            {pending && (
-              <>
-                {' · '}
-                {pending.count}
-                {' '}
-                {pending.count === 1
-                  ? 'payment'
-                  : 'payments'}
-              </>
-            )}
-
-          </span>
-
-          <span className="inline-flex rounded-full bg-card px-3 py-1 text-xs font-semibold">
-
-Event registration quotes {money(eventFinances?.pendingAmount)}
-          </span>
-
-          {pending &&
-            pending.boardNomination.count > 0 && (
-              <span className="inline-flex rounded-full bg-card px-3 py-1 text-xs font-semibold">
-
-                Deanship{' '}
-
-                {money(
-                  pending.boardNomination.amount,
-                )}
-
-              </span>
-            )}
-
-        </div>
-
-      </section>
-
-      {/* Original Figma membership income panel */}
-
-      <section className="mt-6 rounded-3xl border border-ink/10 bg-card p-5 sm:p-6">
-
-        <div className="mb-4 flex items-center justify-between gap-3">
-
-          <h2 className="font-display text-2xl leading-none">
-            Membership income
-          </h2>
-
-          <Btn
-            type="button"
-            size="sm"
-            v="ghost"
-            onClick={onMembers}
-          >
-            Applications
-          </Btn>
-
-        </div>
-
-        <dl className="grid gap-3 text-sm sm:grid-cols-3">
-
-          <div className="min-w-0 rounded-2xl bg-paper p-4">
-
-            <dt className="text-ink-2">
-              Active members
-            </dt>
-
-            <dd className="mt-1 break-words font-display text-2xl xl:text-3xl">
-              {data?.current.activeMembers ?? '—'}
-            </dd>
-
-          </div>
-
-          <div className="rounded-2xl bg-paper p-4">
-
-            <dt className="text-ink-2">
-              Collected this period
-            </dt>
-
-            <dd className="mt-1 break-words font-display text-2xl xl:text-3xl">
-              {money(income?.membership)}
-            </dd>
-
-          </div>
-
-          <div className="rounded-2xl bg-paper p-4">
-
-            <dt className="text-ink-2">
-              Confirmed today
-            </dt>
-
-            <dd className="mt-1 break-words font-display text-2xl xl:text-3xl">
-
-              {reportingYear === currentYear
-                ? money(
-                    income?.confirmedToday.amount,
-                  )
-                : '—'}
-
-            </dd>
-
-          </div>
-
-        </dl>
-
-        {pending &&
-          pending.ordinary.count > 0 && (
-            <p className="mt-4 text-sm text-ink-2">
-
-              {pending.ordinary.count}
-              {' '}
-
-              {pending.ordinary.count === 1
-                ? 'application'
-                : 'applications'}
-
-              {' '}waiting on payments totaling{' '}
-
-              {money(pending.ordinary.amount)}.
-
-            </p>
-          )}
-
-        {pending &&
-          pending.boardNomination.count > 0 && (
-            <p className="mt-2 text-sm text-ink-2">
-
-              {pending.boardNomination.count}
-              {' '}board nomination payments awaiting
-              Deanship confirmation.
-
-            </p>
-          )}
-
-        {/* Additional financial information,
-            collapsed to preserve Figma proportions. */}
-
-        {income && (
-          <details className="mt-4 border-t border-ink/10 pt-3">
-
-            <summary className="cursor-pointer text-sm font-semibold text-ink-2">
-
-              Income breakdown
-
-            </summary>
-
-            <div className="mt-4 grid gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
-
-              {[
-                [
-                  'First-time memberships',
-                  income.firstTime,
-                ],
-                [
-                  'Renewals',
-                  income.renewal,
-                ],
-                [
-                  'Cash',
-                  income.cash,
-                ],
-                [
-                  'Online',
-                  income.online,
-                ],
-                [
-                  'Ordinary memberships',
-                  income.ordinary,
-                ],
-                [
-                  'Board nominations',
-                  income.boardNomination,
-                ],
-                [
-                  'Confirmed by club administrators',
-                  income.cashByAuthority.clubAdministrator,
-                ],
-                [
-                  'Confirmed by Deanship',
-                  income.cashByAuthority.deanship,
-                ],
-                [
-                  'Other cash confirmation authority',
-                  income.cashByAuthority.other,
-                ],
-              ].map(([label, amount]) => (
-                <div
-                  key={label}
-className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-ink/10 pb-2">
-
-                  <span className="text-ink-2">
-                    {label}
-                  </span>
-<span className="min-w-0 max-w-full break-words font-semibold">
-  {money(amount)}
-</span>
-
-                </div>
-              ))}
-
-            </div>
-
-            <p className="mt-4 text-xs text-ink-2">
-              These categories describe the same income
-              and must not be added together.
-              Confirmation authority does not establish
-              physical cash custody.
-            </p>
-
-          </details>
-        )}
-
-        {(data?.current.refundRequiredCount ?? 0) > 0 && (
-          <p className="mt-4 rounded-xl bg-rose-soft/60 px-3 py-2 text-sm">
-
-            {data?.current.refundRequiredCount}
-
-            {' '}payments require refund review and
-            are excluded from confirmed income.
-
+      {data && view === 'events' && (
+        <>
+          <p className="mt-2.5 text-base text-ink-2">
+            <strong className="text-ink">{held} {held === 1 ? 'event' : 'events'}</strong>
+            {' '}held in {reportingYear}. {amountText(eventIn)} ILS came in after refunds
+            and {amountText(spent)} ILS was spent.
           </p>
-        )}
-
-      </section>
-
-      {/* Sprint 6 confirmed payment history */}
-
-      {data && !error && (
-       <ClubFinanceHistory
-  key={`membership:${clubId}:${data.reportingPeriod.year}`}
-          payments={data.history}
-          clubName={clubName}
-          year={data.reportingPeriod.year}
-        />
+          {events.length === 0 ? (
+            <EmptyScene
+              className="mt-4"
+              scene="album"
+              title="Nothing to count yet"
+              text={`No event money in ${reportingYear} yet.`}
+            />
+          ) : (
+            <>
+            <MoneyBreakdown title="In detail" totals={data.events} />
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <div role="group" aria-label="Which events" className="mr-auto flex flex-wrap gap-2">
+                {STATUSES.map(([value, label]) => (
+                  <Choice key={value} active={status === value} onClick={() => setStatus(value)}>{label}</Choice>
+                ))}
+              </div>
+              <input
+                type="search"
+                value={query}
+                placeholder="Search events"
+                aria-label="Search events"
+                className={cx(adminInput, 'w-full min-w-0 sm:w-[260px]')}
+                onChange={event => setQuery(event.target.value)}
+              />
+            </div>
+            {listed.length === 0 && (
+              <EmptyScene
+                className="mt-4"
+                scene="search"
+                title="Looked everywhere, found nothing"
+                text="No event matches that."
+              />
+            )}
+            <ul className="mt-4 space-y-3">
+              {listed.map(item => (
+                <li key={item.eventId}>
+                  <EventRow
+                    item={item}
+                    registered={registered.get(item.eventId)}
+                    largest={largest}
+                    onOpen={() => onOpenEvent(item.eventId, 'money')}
+                  />
+                </li>
+              ))}
+            </ul>
+            </>
+          )}
+        </>
       )}
 
-     {data && !error && (
- <ClubEventFinanceReport
-  key={`events:${clubId}:${data.reportingPeriod.year}`}
-    data={data}
-  />
-)}
-
+      {data && view === 'memberships' && (
+        <>
+          <p className="mt-2.5 text-base text-ink-2">
+            <strong className="text-ink">
+              {payments.length} {payments.length === 1 ? 'membership' : 'memberships'}
+            </strong>
+            {' '}paid in {reportingYear}, {amountText(membership)} ILS in total.
+          </p>
+          <div className="mt-4 flex flex-wrap gap-4">
+            <MembershipCard renewal={false} payments={firstTime} total={sum(firstTime)}
+              active={fee === 'FIRST_TIME'} onSelect={() => setFee('FIRST_TIME')} />
+            <MembershipCard renewal payments={renewals} total={sum(renewals)}
+              active={fee === 'RENEWAL'} onSelect={() => setFee('RENEWAL')} />
+          </div>
+          <ClubFinanceHistory
+            key={`${clubId}:${data.reportingPeriod.year}`}
+            accessToken={accessToken}
+            clubId={clubId}
+            payments={payments}
+            clubName={clubName}
+            year={data.reportingPeriod.year}
+            fee={fee}
+            onFee={setFee}
+          />
+        </>
+      )}
     </>
   )
 }

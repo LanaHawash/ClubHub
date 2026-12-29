@@ -1,3 +1,4 @@
+import EmptyScene from './EmptyScene'
 import {
   useCallback,
   useEffect,
@@ -685,7 +686,7 @@ setSentMessages(current =>
 
   if (denial) {
     return (
-      <p role="alert" className="p-5 text-sm text-[#8a1f47]">
+      <p role="alert" className="p-5 text-sm text-[#6e1630]">
         {denial} Close and reopen the conversation to check access again.
       </p>
     )
@@ -694,7 +695,7 @@ setSentMessages(current =>
   if (history.error) {
     return (
       <div className="space-y-3 p-5">
-        <p role="alert" className="text-sm text-[#8a1f47]">
+        <p role="alert" className="text-sm text-[#6e1630]">
           {history.error}
         </p>
 
@@ -748,9 +749,14 @@ setSentMessages(current =>
         )}
 
         {messages.length === 0 && (
-          <p className="py-8 text-center text-sm text-ink-2">
-            No messages yet. Start the conversation below.
-          </p>
+          <EmptyScene
+            scene="cans"
+            size="sm"
+            bare
+            className="py-3"
+            title="Say hello"
+            text="No messages yet. Start the conversation below."
+          />
         )}
 
         {messages.map(message => {
@@ -804,7 +810,7 @@ setSentMessages(current =>
       </div>
 
       {actionError && (
-        <p role="alert" className="text-sm text-[#8a1f47]">
+        <p role="alert" className="text-sm text-[#6e1630]">
           {actionError}
         </p>
       )}

@@ -1,468 +1,122 @@
-import {
-  useCallback,
-  useState,
-} from 'react'
+import { useState } from 'react'
 
-import {
-  getManagedEvents,
-  getManagedEvent,
-} from '../api/events'
+import type { ManagementEvent } from '../api/events.types'
+import EmptyScene from '../components/EmptyScene'
+import { useStaffClubEvents } from '../hooks/useStaffClubEvents'
+import { eventSortTime, formatEventTime, hasEventEnded } from '../utils/eventDates'
+import { Choice, DateTile, Pill, SeatBar } from './ClubAdminUI'
+import { Chip } from './EventAdminUI'
+import { StaffEventChip } from './StaffEventUI'
 
-import {
-  useEventAdminResource,
-} from '../hooks/useEventAdminResource'
+type Tab = 'upcoming' | 'finished' | 'cancelled'
 
-import {
-  formatEventDate,
-  formatEventTime,
-} from '../utils/eventDates'
+const TABS: [Tab, string, string][] = [
+  ['upcoming', 'Coming up', 'No events are coming up.'],
+  ['finished', 'Finished', 'No events have finished yet.'],
+  ['cancelled', 'Cancelled', 'No events were cancelled.'],
+]
+const STEP = 20
 
-import {
-  Btn,
-  Panel,
-  Chip,
-  StatusChip,
-} from './EventAdminUI'
+function tabOf(event: ManagementEvent): Tab {
+  if (event.status === 'CANCELLED') return 'cancelled'
+  return hasEventEnded(event) ? 'finished' : 'upcoming'
+}
 
-import EventApprovalTracking from './EventApprovalTracking'
-import EventMaterialRevisionPanel from './EventMaterialRevisionPanel'
-import EventCancellationPanel from './EventCancellationPanel'
-import EventRosterPanel from './EventRosterPanel'
-import EventAttendancePanel from './EventAttendancePanel'
-import EventCertificatesPanel from './EventCertificatesPanel'
-import EventFinancialSummaryPanel from './EventFinancialSummaryPanel'
-import EventExpensesPanel from './EventExpensesPanel'
+function Seats({ event }: { event: ManagementEvent }) {
+  if (event.status === 'CANCELLED') return <span className="text-ink-2">Did not take place</span>
+  if (!event.registrationOpen) return <span className="text-ink-2">No registration needed</span>
+  const taken = event.confirmedAttendeeCount ?? null
+  if (event.capacity === null) {
+    return <span><strong>{taken ?? '—'}</strong> registered, no seat limit</span>
+  }
+  return (
+    <>
+      <SeatBar taken={taken} capacity={event.capacity} tone="bg-rose" />
+      <span className="mt-2 block"><strong>{taken ?? '—'}</strong> of {event.capacity} seats taken</span>
+    </>
+  )
+}
 
-type Props = {
+/** The events of one club, for Deanship and supervisors. */
+export default function StaffClubEvents({ accessToken, clubId, cancelAsked, onOpenEvent }: {
   accessToken: string
   clubId: string
-}
-
-type Status =
-  | 'PUBLISHED'
-  | 'CANCELLED'
-
-const PAGE_SIZE = 20
-
-export function StaffEventDetail({
-  accessToken,
-  eventId,
-  onBack,
-}: {
-  accessToken: string
-  eventId: string
-  onBack: () => void
+  /** Events the signed-in person is asked to cancel. */
+  cancelAsked: string[]
+  onOpenEvent: (eventId: string) => void
 }) {
-  const [refreshVersion, setRefreshVersion] =
-    useState(0)
+  const [tab, setTab] = useState<Tab>('upcoming')
+  const [shown, setShown] = useState(STEP)
+  const { events, loading, error, refresh } = useStaffClubEvents(accessToken, clubId)
 
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      const event = await getManagedEvent(
-        accessToken,
-        eventId,
-        signal,
-      )
-
-      if (
-        event.id !== eventId ||
-        (
-          event.managementRole !== 'SUPERVISOR' &&
-          event.managementRole !== 'DEANSHIP'
-        ) ||
-        (
-          event.status !== 'PUBLISHED' &&
-          event.status !== 'CANCELLED'
-        )
-      ) {
-        throw new Error(
-          'This event is unavailable for staff management.',
-        )
-      }
-
-      return event
-    },
-    [accessToken, eventId],
-  )
-
-  const {
-    data: event,
-    loading,
-    error,
-    refresh,
-  } = useEventAdminResource(
-    JSON.stringify([
-      accessToken,
-      eventId,
-    ]),
-    load,
-  )
-
-  function onChanged() {
-    setRefreshVersion(n => n + 1)
-    refresh()
-  }
+  const listed = (events ?? []).filter(event => tabOf(event) === tab).sort((a, b) =>
+    tab === 'upcoming' ? eventSortTime(a) - eventSortTime(b) : eventSortTime(b) - eventSortTime(a))
 
   return (
-    <div className="space-y-5">
-      <Btn
-        v="ghost"
-        size="sm"
-        onClick={onBack}
-      >
-        ← All club events
-      </Btn>
-
-      {loading && (
-        <p role="status" className="text-sm">
-          Loading event…
-        </p>
-      )}
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-xl bg-rose-soft p-4"
-        >
-          <p>{error}</p>
-
-          <Btn
-            className="mt-3"
-            size="sm"
-            v="ghost"
-            onClick={refresh}
-          >
-            Retry
-          </Btn>
-        </div>
-      )}
-
-      {event && !error && (
-        <>
-          <Panel>
-            <div className="flex flex-wrap items-center gap-2">
-              <StatusChip status={event.status} />
-
-              <Chip className="bg-paper-2">
-                Revision {event.revision}
-              </Chip>
-
-              {event.registrationFrozenAt && (
-                <Chip className="bg-butter">
-                  Registration frozen
-                </Chip>
-              )}
-            </div>
-
-            <h2 className="mt-4 font-display text-4xl">
-              {event.title}
-            </h2>
-
-            <p className="mt-2 text-sm text-ink-2">
-              Organized by {event.club.name}
-            </p>
-
-            <p className="mt-3 font-semibold">
-              {formatEventDate(event)}
-              {' · '}
-              {formatEventTime(event)}
-            </p>
-
-            <p className="mt-3 text-sm text-ink-2">
-              {event.description}
-            </p>
-
-            <dl className="mt-5 grid gap-4 rounded-2xl bg-paper p-4 text-sm sm:grid-cols-2">
-              <div>
-                <dt className="text-ink-2">
-                  Location / platform
-                </dt>
-
-                <dd className="font-semibold">
-                  {event.location ?? 'Not specified'}
-                </dd>
-              </div>
-
-              <div>
-                <dt className="text-ink-2">
-                  Capacity
-                </dt>
-
-                <dd className="font-semibold">
-                  {!event.registrationOpen
-                    ? 'Not applicable'
-                    : event.capacity ?? 'Unlimited'}
-                </dd>
-              </div>
-            </dl>
-          </Panel>
-
-          <EventApprovalTracking accessToken={accessToken} event={event} />
-
-          <EventMaterialRevisionPanel
-            key={event.id}
-            accessToken={accessToken}
-            event={event}
-            onChanged={onChanged}
-          />
-
-         <EventCancellationPanel
-  key={`cancellation:${event.id}`}
-  accessToken={accessToken}
-  eventId={event.id}
-  onChanged={onChanged}
-/>
-
-<EventRosterPanel
-  key={`roster:${event.id}`}
-  accessToken={accessToken}
-  eventId={event.id}
-  refreshVersion={refreshVersion}
-/>
-
-{event.status === 'PUBLISHED' &&
-  event.registrationOpen &&
-  event.issuesCertificate &&
-  !event.legacyHistorical &&
-  (
-    event.deliveryMode === 'IN_PERSON' ||
-    event.deliveryMode === 'ONLINE'
-  ) && (
-    <EventAttendancePanel
-      key={`attendance:${event.id}`}
-      accessToken={accessToken}
-      eventId={event.id}
-    />
-  )}
-{event.status === 'PUBLISHED' &&
-  !event.cancelledAt &&
-  !event.legacyHistorical &&
-  event.registrationOpen &&
-  event.issuesCertificate && (
-    <EventCertificatesPanel
-      key={`certificates:${event.id}`}
-      accessToken={accessToken}
-      eventId={event.id}
-    />
-  )}
-<EventFinancialSummaryPanel
-  key={`finances:${event.id}`}
-  accessToken={accessToken}
-  eventId={event.id}
-  refreshVersion={refreshVersion}
-/>
-
-<EventExpensesPanel
-  key={`${accessToken}:${event.id}`}
-  accessToken={accessToken}
-  event={event}
-/>
-        </>
-      )}
-    </div>
-  )
-}
-
-export default function StaffClubEvents({
-  accessToken,
-  clubId,
-}: Props) {
-  const [status, setStatus] =
-    useState<Status>('PUBLISHED')
-
-  const [page, setPage] = useState(1)
-
-  const [selectedEventId, setSelectedEventId] =
-    useState<string | null>(null)
-
-  const load = useCallback(
-    (signal: AbortSignal) =>
-      getManagedEvents(
-        accessToken,
-        clubId,
-        {
-          page,
-          limit: PAGE_SIZE,
-          status,
-        },
-        signal,
-      ),
-    [accessToken, clubId, page, status],
-  )
-
-  const {
-    data,
-    loading,
-    error,
-    refresh,
-  } = useEventAdminResource(
-    JSON.stringify([
-      accessToken,
-      clubId,
-      page,
-      status,
-    ]),
-    load,
-  )
-
-  const maxPage = Math.max(
-    1,
-    Math.ceil(
-      (data?.total ?? 0) / PAGE_SIZE,
-    ),
-  )
-
-  if (selectedEventId) {
-    return (
-      <StaffEventDetail
-        key={JSON.stringify([
-          accessToken,
-          selectedEventId,
-        ])}
-        accessToken={accessToken}
-        eventId={selectedEventId}
-        onBack={() => {
-          setSelectedEventId(null)
-          refresh()
-        }}
-      />
-    )
-  }
-
-  return (
-    <Panel
-      title="Club events"
-      action={
-        <Btn
-          v="ghost"
-          size="sm"
-          disabled={loading}
-          onClick={refresh}
-        >
-          Refresh
-        </Btn>
-      }
-    >
-      <p className="text-sm text-ink-2">
-        View approved events, registration rosters
-        and cancellation workflows.
-      </p>
-
-      <div className="my-5 flex flex-wrap gap-2">
-        {(
-          [
-            ['PUBLISHED', 'Published'],
-            ['CANCELLED', 'Cancelled'],
-          ] as const
-        ).map(([value, label]) => (
-          <Btn
-            key={value}
-            size="sm"
-            v={status === value ? 'ink' : 'ghost'}
-            aria-pressed={status === value}
-            onClick={() => {
-              setStatus(value)
-              setPage(1)
-            }}
-          >
-            {label}
-          </Btn>
+    <section aria-label="Club events">
+      <div role="group" aria-label="Which events" className="flex flex-wrap gap-2">
+        {TABS.map(([value, label]) => (
+          <Choice key={value} active={tab === value} onClick={() => {
+            setTab(value)
+            setShown(STEP)
+          }}>
+            {label}{events && ` · ${events.filter(event => tabOf(event) === value).length}`}
+          </Choice>
         ))}
       </div>
 
-      {loading && (
-        <p role="status" className="text-sm">
-          Loading events…
-        </p>
-      )}
-
       {error && (
-        <p
-          role="alert"
-          className="rounded-xl bg-rose-soft p-4 text-sm"
-        >
-          {error}
-        </p>
-      )}
-
-      {!loading &&
-        !error &&
-        data?.items.length === 0 && (
-          <p className="text-sm text-ink-2">
-            No {status.toLowerCase()} events found.
-          </p>
-        )}
-
-      {!error && (
-        <div className="space-y-3">
-          {data?.items.map(event => (
-            <article
-              key={event.id}
-              className="rounded-2xl border border-ink/10 p-4"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold">
-                  {event.title}
-                </h3>
-
-                <StatusChip status={event.status} />
-              </div>
-
-              <p className="mt-2 text-sm text-ink-2">
-                {formatEventDate(event)}
-                {' · '}
-                {formatEventTime(event)}
-              </p>
-
-              <p className="mt-2 text-sm">
-                Confirmed attendees:{' '}
-                {event.confirmedAttendeeCount ?? '—'}
-              </p>
-
-              <Btn
-                size="sm"
-                v="ghost"
-                className="mt-3"
-                onClick={() =>
-                  setSelectedEventId(event.id)
-                }
-              >
-                View event
-              </Btn>
-            </article>
-          ))}
+        <div role="alert" className="mt-4 flex flex-wrap items-center gap-3 rounded-[22px] bg-rose-soft px-5 py-3 text-[#6e1630]">
+          <p className="min-w-0 flex-1">{error}</p>
+          <Pill tone="ghost" onClick={refresh}>Try again</Pill>
         </div>
       )}
+      {loading && !events && <p role="status" className="mt-4 text-ink-2">Loading events…</p>}
+      {events && listed.length === 0 && (
+        <EmptyScene
+          className="mt-4"
+          scene={tab === 'cancelled' ? 'tea' : 'album'}
+          title={tab === 'cancelled' ? 'Nothing was cancelled' : 'Nothing here yet'}
+          text={TABS.find(item => item[0] === tab)?.[2]}
+        />
+      )}
 
-      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-ink-2">
-          Page {page} of {maxPage}
-        </p>
-
-        <div className="flex gap-2">
-          <Btn
-            size="sm"
-            v="ghost"
-            disabled={loading || page <= 1}
-            onClick={() =>
-              setPage(n => Math.max(1, n - 1))
-            }
+      <ul className="mt-4 space-y-3.5">
+        {listed.slice(0, shown).map(event => (
+          <li
+            key={event.id}
+            className="flex flex-wrap items-center gap-x-6 gap-y-3.5 rounded-[26px] border border-ink/10 bg-card py-[18px] pl-[18px] pr-6"
           >
-            Previous
-          </Btn>
-
-          <Btn
-            size="sm"
-            v="ghost"
-            disabled={loading || page >= maxPage}
-            onClick={() =>
-              setPage(n => n + 1)
-            }
-          >
-            Next
-          </Btn>
-        </div>
-      </div>
-    </Panel>
+            <DateTile eventId={event.id} date={event.startsAt ?? event.startDate} size={84} />
+            <div className="min-w-0 flex-[1_1_220px]">
+              <p className="flex flex-wrap gap-1.5">
+                <StaffEventChip event={event} />
+                {cancelAsked.includes(event.id) && (
+                  <Chip className="bg-butter text-ink">Asks to cancel</Chip>
+                )}
+                {event.registrationFrozenAt && event.status === 'PUBLISHED' && (
+                  <Chip className="bg-butter text-ink">Asks for a change</Chip>
+                )}
+              </p>
+              <h3 className="mt-2 break-words text-xl font-bold leading-tight">{event.title}</h3>
+              <p className="mt-0.5 break-words text-sm text-ink-2">
+                {[formatEventTime(event), event.location].filter(Boolean).join(', ')}
+              </p>
+            </div>
+            <div className="min-w-0 flex-[0_1_200px] text-sm max-sm:basis-full">
+              <Seats event={event} />
+            </div>
+            <Pill tone="ghost" aria-label={`View event: ${event.title}`} onClick={() => onOpenEvent(event.id)}>
+              View event
+            </Pill>
+          </li>
+        ))}
+      </ul>
+      {listed.length > shown && (
+        <Pill tone="ghost" className="mt-4" onClick={() => setShown(shown + STEP)}>
+          Show {Math.min(STEP, listed.length - shown)} more
+        </Pill>
+      )}
+    </section>
   )
 }

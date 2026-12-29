@@ -29,6 +29,8 @@ type Props = {
   accessToken: string
   event: ManagementEvent
   historyOnly?: boolean
+  /** The page shows the history somewhere else. */
+  hideHistory?: boolean
 }
 
 const approvalStyles = {
@@ -93,6 +95,7 @@ export default function EventApprovalTracking({
   accessToken,
   event,
   historyOnly = false,
+  hideHistory = false,
 }: Props) {
   const [showHistory, setShowHistory] =
     useState(false)
@@ -100,11 +103,12 @@ export default function EventApprovalTracking({
   const [retry, setRetry] =
     useState(0)
 
-  const canViewHistory =
+  const canViewHistory = !hideHistory && (
     event.managementRole === 'ORGANIZER' ||
     event.managementRole === 'COLLABORATOR' ||
     event.managementRole === 'SUPERVISOR' ||
     event.managementRole === 'DEANSHIP'
+  )
 
     const requestKey = JSON.stringify([
   accessToken,
@@ -339,7 +343,7 @@ const {
       {!waiting &&
         canViewHistory &&
         hasApprovalHistory && (
-          <div className="mb-4 flex justify-end">
+          <div className={historyOnly ? 'flex' : 'mb-4 flex justify-end'}>
             <Btn
               size="sm"
               v="ghost"

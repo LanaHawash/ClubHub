@@ -1,7 +1,4 @@
-import {
-  useRef,
-  useState,
-} from 'react'
+import { useState } from 'react'
 
 import {
   QrCode,
@@ -9,16 +6,9 @@ import {
   X,
 } from 'lucide-react'
 
-import {
-  recordShortCodeAttendance,
-  recordQrAttendance,
-} from '../api/eventAttendance'
-
 import EventQrScanner from './EventQrScanner'
 
-import {
-  EventApiError,
-} from '../api/events'
+import { useEventCheckIn, type CheckInFeedback } from '../hooks/useEventCheckIn'
 
 import {
   Btn,
@@ -38,12 +28,11 @@ type Props = {
   onBusyChange: (busy: boolean) => void
 }
 
-type Feedback = { kind: 'success' | 'error'; message: string }
 
 // Roster refreshes temporarily remove authorization data. The event's result
 // stays mounted while the form and camera remain subject to the original guards.
 export default function EventCheckInPanel({ showControls, ...props }: Props & { showControls: boolean }) {
-  const [feedback, setFeedback] = useState<Feedback | null>(null)
+  const [feedback, setFeedback] = useState<CheckInFeedback | null>(null)
   if (!showControls && !feedback) return null
 
   const success = feedback?.kind === 'success'
@@ -51,7 +40,7 @@ export default function EventCheckInPanel({ showControls, ...props }: Props & { 
     <Panel title="QR check-in" className="mt-6">
       {feedback && (
         <div className={'mb-3 flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ' +
-          (success ? 'bg-mint/60 text-[#16342a]' : 'bg-rose-soft text-[#8a1f47]')}>
+          (success ? 'bg-mint/60 text-[#16342a]' : 'bg-rose-soft text-[#6e1630]')}>
           {success && <CheckCircle2 size={18} aria-hidden="true" className="shrink-0" />}
           <p className="min-w-0 flex-1 break-words" role={success ? 'status' : 'alert'}>{feedback.message}</p>
           <button type="button" aria-label="Dismiss check-in feedback" onClick={() => setFeedback(null)}
@@ -73,147 +62,13 @@ function CheckInControls({
   disabled = false,
   onRecorded,
   onBusyChange,
-}: Props & { onFeedback: (feedback: Feedback | null) => void }) {
-  const [code, setCode] = useState('')
-
-  const [busy, setBusy] = useState(false)
-
-  const [scannerOpen, setScannerOpen] =
-  useState(false)
-
-  const setError = (message: string) => onFeedback({ kind: 'error', message })
-  const setSuccess = (message: string) => onFeedback({ kind: 'success', message })
-
-  const submissionLock = useRef(false)
-
- if (scannerOpen && (!recordingOpen || disabled)) {
-  setScannerOpen(false)
-}
-
-  const canSubmit =
-  recordingOpen &&
-  !disabled &&
-  !busy &&
-  !scannerOpen &&
-  code.trim().length > 0
-
-    async function submitQr(payload: string) {
-  setScannerOpen(false)
-
-  if (
-    submissionLock.current ||
-    !recordingOpen ||
-    disabled
-  ) {
-    return
-  }
-
-  submissionLock.current = true
-
-  setBusy(true)
-  onBusyChange(true)
-
-  onFeedback(null)
-
-  try {
-    const result =
-      await recordQrAttendance(
-        accessToken,
-        eventId,
-        {
-          payload,
-        },
-      )
-
-    setSuccess(
-      result.alreadyRecorded
-        ? 'This participant has already checked in.'
-        : 'Participant checked in successfully.',
-    )
-  } catch (cause) {
-    if (
-      cause instanceof EventApiError &&
-      cause.status === 429
-    ) {
-      setError(
-        'Too many check-in attempts. Please try again later.',
-      )
-    } else {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'Unable to check in this participant.',
-      )
-    }
-  } finally {
-    onRecorded()
-
-    submissionLock.current = false
-
-    setBusy(false)
-    onBusyChange(false)
-  }
-}
-
-  async function submitCode() {
-    if (
-      submissionLock.current ||
-      !canSubmit
-    ) {
-      return
-    }
-
-    const shortCode =
-      code.trim().toUpperCase()
-
-    submissionLock.current = true
-
-    setBusy(true)
-    onBusyChange(true)
-
-    onFeedback(null)
-
-    try {
-      const result =
-        await recordShortCodeAttendance(
-          accessToken,
-          eventId,
-          {
-            shortCode,
-          },
-        )
-
-      setSuccess(
-        result.alreadyRecorded
-          ? 'This participant has already checked in.'
-          : 'Participant checked in successfully.',
-      )
-
-      setCode('')
-    } catch (cause) {
-      if (
-        cause instanceof EventApiError &&
-        cause.status === 429
-      ) {
-        setError(
-          'Too many check-in attempts. Please try again later.',
-        )
-      } else {
-        setError(
-          cause instanceof Error
-            ? cause.message
-            : 'Unable to check in this participant.',
-        )
-      }
-    } finally {
-      onRecorded()
-
-      submissionLock.current = false
-
-      setBusy(false)
-      onBusyChange(false)
-    }
-  }
+}: Props & { onFeedback: (feedback: CheckInFeedback | null) => void }) {
+  const {
+    code, setCode, busy, scannerOpen, setScannerOpen,
+    canSubmit, submitCode, submitQr,
+  } = useEventCheckIn({
+    onFeedback, accessToken, eventId, recordingOpen, disabled, onRecorded, onBusyChange,
+  })
 
   return (
     <>

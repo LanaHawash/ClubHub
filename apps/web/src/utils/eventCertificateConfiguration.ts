@@ -225,7 +225,7 @@ export function validateCertificateConfigurationInput(
   validatePerson(
     errors,
     'signOff',
-    'Sign-off',
+    'Signature',
     configuration.signOff,
   )
 
@@ -299,7 +299,7 @@ export function applyCertificateLayoutPreset(
       textColor: '#FFF9EF',
       accentColor: '#D4AF37',
     },
-    ribbon: { ...classic, accentColor: '#6B315E' },
+    ribbon: { ...classic, accentColor: '#8A1C3B' },
   }[layout]
 
   return { ...configuration, layout, appearance }

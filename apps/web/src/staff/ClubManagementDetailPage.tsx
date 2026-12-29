@@ -17,6 +17,9 @@ import {
   formatMembershipDateTime,
 } from "../utils/membershipDates";
 import StaffClubEvents from "./StaffClubEvents";
+import StaffClubFinance from "./StaffClubFinance";
+import StaffEventDetail from "./StaffEventDetail";
+import { useOpenEvent } from "../hooks/useOpenEvent";
 import BoardNominationPaymentsPanel from "./BoardNominationPaymentsPanel";
 import BoardNominationsPanel from "./BoardNominationsPanel";
 import RegistrationPeriodMonth from "../components/RegistrationPeriodMonth";
@@ -91,6 +94,10 @@ type Supervisor = {
 type ClubManagementDetailPageProps = {
   clubId: string;
   accessToken: string;
+  initialTab?: "overview" | "finance";
+  /** Events the signed-in person is asked to cancel. */
+  cancelAsked: string[];
+  onEventChanged: () => void;
   onBack: () => void;
 };
 type OverviewSection =
@@ -239,6 +246,9 @@ export default function ClubManagementDetailPage(
 function ClubManagementDetailContent({
   clubId,
   accessToken,
+  initialTab = "overview",
+  cancelAsked,
+  onEventChanged,
   onBack,
 }: ClubManagementDetailPageProps) {
   const [club, setClub] = useState<Club | null>(null);
@@ -305,7 +315,8 @@ function ClubManagementDetailContent({
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [activeTab, setActiveTab] = useState<
     "overview" | "members" | "events" | "finance"
-  >("overview");
+  >(initialTab);
+  const openedEvent = useOpenEvent();
   const [overviewSection, setOverviewSection] =
     useState<OverviewSection>("profile");
 
@@ -1225,7 +1236,20 @@ if (previousConfigKey !== membershipConfigKey) {
   const heroTone = clubTone(club?.id ?? "");
 
   return (
-    <section className="mx-auto max-w-5xl anim-rise">
+    <>
+    {openedEvent.eventId && (
+      <div className="mx-auto max-w-[66rem] anim-rise">
+        <StaffEventDetail
+          key={openedEvent.eventId}
+          accessToken={accessToken}
+          eventId={openedEvent.eventId}
+          onChanged={onEventChanged}
+          backLabel={activeTab === "finance" ? "Club finance" : "All club events"}
+          onBack={openedEvent.close}
+        />
+      </div>
+    )}
+    <section hidden={openedEvent.eventId !== null} className="mx-auto max-w-5xl anim-rise">
       <button
         type="button"
         onClick={onBack}
@@ -2374,26 +2398,25 @@ if (previousConfigKey !== membershipConfigKey) {
       ])}
       accessToken={accessToken}
       clubId={club.id}
+      cancelAsked={cancelAsked}
+      onOpenEvent={openedEvent.open}
     />
   </div>
 )}
 
 {activeTab === "finance" && (
-  <div className="mt-10 rounded-3xl border border-ink/10 bg-card p-8">
-
-    <h2 className="font-display text-3xl capitalize">
-      {activeTab}
-    </h2>
-
-    <p className="mt-4 text-ink-2">
-      This section will be connected to its corresponding ClubHub API
-      in a later sprint.
-    </p>
-
+  <div className="mt-10">
+    <StaffClubFinance
+      key={club.id}
+      accessToken={accessToken}
+      clubId={club.id}
+      onOpenEvent={openedEvent.open}
+    />
   </div>
 )}
         </>
       )}
     </section>
+    </>
   );
 }

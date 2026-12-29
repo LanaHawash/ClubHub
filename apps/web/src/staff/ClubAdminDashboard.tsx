@@ -19,14 +19,19 @@ import ClubAdminEvents from './ClubAdminEvents'
 import ClubAdminEventDetail from './ClubAdminEventDetail'
 import ClubAdminEventEditor from './ClubAdminEventEditor'
 import ClubAdminInbox from './ClubAdminInbox'
-import type {
-  ManagementEvent,
-} from '../api/events.types'
+import type { ManagementEvent } from '../api/events.types'
+import type { EventNotification } from '../api/eventParticipation.types'
+import type { ClubConversation } from '../api/messages.types'
+import type { EventTab, InboxTab } from '../utils/clubAdminNavigation'
 
 import { useRequestState } from '../hooks/useRequestState'
-import { EventApiError } from '../api/events'
+import { EventApiError, markEventNotificationRead } from '../api/events'
 import { clearMessagingScope } from '../api/messagingPending'
 import { useMessagingUnreadCount } from '../hooks/useMessagingResources'
+import {
+  isNotificationUuid,
+  parseEventNotificationTarget,
+} from '../utils/eventNotificationTarget'
 import { useEventNotifications } from '../hooks/useEventNotifications'
 type Club = {
   id: string
@@ -64,10 +69,8 @@ const NAV = [
 export default function ClubAdminDashboard(props: Props) {
   return (
     <ClubAdminDashboardContent
-      key={JSON.stringify([
-        props.clubId,
-        props.accessToken,
-      ])}
+      // Not keyed by the access token: it renews every few minutes, and the open page must stay open.
+      key={props.clubId}
       {...props}
     />
   )
@@ -121,6 +124,49 @@ function finishEventEditor(
 
   window.scrollTo(0, 0)
 }
+// Where an event was opened from, so Back returns there.
+const [eventEntry, setEventEntry] = useState<{ from: Section; tab: EventTab }>(
+  { from: 'events', tab: 'summary' },
+)
+const [inboxEntry, setInboxEntry] = useState<{
+  tab: InboxTab
+  conversation?: ClubConversation
+  notification?: EventNotification
+}>({ tab: 'messages' })
+
+function openEventFrom(from: Section, eventId: string, tab: EventTab = 'summary') {
+  setEventEntry({ from, tab })
+  setEventEditor(null)
+  setSection('events')
+  openEventDetail(eventId)
+}
+
+function editEventFrom(from: Section, event: ManagementEvent) {
+  setEventEntry({ from, tab: 'summary' })
+  setSection('events')
+  editExistingEvent(event)
+}
+
+function openInbox(entry: typeof inboxEntry) {
+  setInboxEntry(entry)
+  setSection('messages')
+}
+
+function openNotification(notification: EventNotification) {
+  if (!notification.isRead) {
+    // The message still opens if marking it as read fails.
+    markEventNotificationRead(accessToken, notification.id)
+      .then(() => notifications.refresh(), () => {})
+  }
+  const canOpen =
+    isNotificationUuid(notification.eventId) &&
+    parseEventNotificationTarget(notification.targetReference) !== null
+  openInbox({
+    tab: 'notifications',
+    notification: canOpen ? notification : undefined,
+  })
+}
+
 function openEventDetail(eventId: string) {
   setSelectedEventId(eventId)
 
@@ -133,6 +179,7 @@ function openEventDetail(eventId: string) {
 
 function backToEventList() {
   setSelectedEventId(null)
+  setSection(eventEntry.from)
 
   window.scrollTo({
     top: 0,
@@ -296,6 +343,9 @@ if (section === 'events') {
         accessToken={accessToken}
 
         eventId={selectedEventId}
+        clubId={clubId}
+        initialTab={eventEntry.tab}
+        backLabel={NAV.find(([key]) => key === eventEntry.from)?.[1]}
 
         onBack={backToEventList}
 
@@ -312,13 +362,14 @@ if (section === 'events') {
 
       clubId={clubId}
 
-      onCreate={createNewEvent}
+      onCreate={() => {
+        setEventEntry({ from: 'events', tab: 'summary' })
+        createNewEvent()
+      }}
 
-      onOpen={event =>
-        openEventDetail(event.id)
-      }
+      onOpen={event => openEventFrom('events', event.id)}
 
-      onEdit={editExistingEvent}
+      onEdit={event => editEventFrom('events', event)}
     />
   )
 }
@@ -331,6 +382,11 @@ if (section === 'messages') {
       messagingAccessDenied={messagingAccessDenied}
       onMessagingChanged={messaging.refresh}
       notifications={notifications}
+      unreadMessages={messaging.unreadCount}
+      initialTab={inboxEntry.tab}
+      initialConversation={inboxEntry.conversation}
+      initialNotification={inboxEntry.notification}
+      onEditEvent={event => editEventFrom('messages', event)}
     />
   )
 }
@@ -344,10 +400,6 @@ if (section === 'members') {
       clubId={clubId}
 
       clubName={club.name}
-
-      onPayments={() => {
-        setSection('payments')
-      }}
     />
   )
 }
@@ -358,9 +410,7 @@ if (section === 'payments') {
       accessToken={accessToken}
       clubId={clubId}
       clubName={club.name}
-      onMembers={() => {
-        setSection('members')
-      }}
+      onOpenEvent={(eventId, tab) => openEventFrom('payments', eventId, tab)}
     />
   )
 }
@@ -368,35 +418,24 @@ if (section === 'payments') {
   return (
     <ClubAdminOverview
       key={`${clubId}:${accessToken}`}
-
       accessToken={accessToken}
-
       clubId={clubId}
-
       clubName={club.name}
-
-      onMembers={() => {
-        setSection('members')
-      }}
-
-
-
-      onEvents={() => {
+      notifications={notifications}
+      messagingAccessDenied={messagingAccessDenied}
+      onMembers={() => setSection('members')}
+      onEvents={() => setSection('events')}
+      onMoney={() => setSection('payments')}
+      onCreateEvent={() => {
+        setEventEntry({ from: '', tab: 'summary' })
+        createNewEvent()
         setSection('events')
       }}
-onCreateEvent={() => {
-  createNewEvent()
-  setSection('events')
-}}
-
-onOpenEvent={eventId => {
-  setEventEditor(null)
-  openEventDetail(eventId)
-  setSection('events')
-}}
-      onMessages={() => {
-        setSection('messages')
-      }}
+      onEditEvent={event => editEventFrom('', event)}
+      onOpenEvent={(eventId, tab) => openEventFrom('', eventId, tab)}
+      onInbox={(tab = 'messages') => openInbox({ tab })}
+      onConversation={conversation => openInbox({ tab: 'messages', conversation })}
+      onNotification={openNotification}
     />
   )
 }
@@ -464,6 +503,11 @@ onOpenEvent={eventId => {
                 <button key={key} type="button" onClick={() => {
   setEventEditor(null)
   setSelectedEventId(null)
+  setInboxEntry({ tab: 'messages' })
+  // The overview shows the newest notifications, not a leftover filter.
+  if (key !== 'messages') {
+    notifications.changeFilter('ALL')
+  }
   setSection(key)
 }} aria-current={active ? 'page' : undefined} className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-semibold transition ${active ? 'bg-ink text-paper' : 'hover:bg-ink/10'}`}>
 <Icon size={17} aria-hidden="true" />
@@ -475,7 +519,7 @@ onOpenEvent={eventId => {
   messaging.unreadCount > 0 && (
     <span
       aria-label={`${messaging.unreadCount} unread student messages`}
-      className="ml-auto rounded-full bg-rose-soft px-2 py-0.5 text-xs font-bold text-[#6e1630]"
+      className="ml-auto rounded-full bg-rose px-2 py-0.5 text-xs font-bold text-paper"
     >
       {messaging.unreadCount > 99
         ? '99+'
@@ -527,12 +571,12 @@ onOpenEvent={eventId => {
         </div>
       </aside>
       <main className="min-w-0 px-5 py-10 sm:px-8 lg:px-12">
-        <div className="mx-auto max-w-5xl anim-rise">
+        <div className="mx-auto max-w-[66rem] anim-rise">
           {loading ? <p className="text-ink-2">Loading club administration...</p> : error ? (
             <div role="alert" className="rounded-3xl border border-rose/30 bg-card p-6"><p className="text-rose">{error}</p><button type="button" onClick={onBack} className="mt-4 rounded-full border border-ink/20 px-4 py-2">Student site</button></div>
           ) : sectionBody()}
         </div>
-        <div className="mx-auto mt-10 flex max-w-5xl gap-4 text-sm font-semibold text-ink-2 lg:hidden">
+        <div className="mx-auto mt-10 flex max-w-[66rem] gap-4 text-sm font-semibold text-ink-2 lg:hidden">
 
   <button
     type="button"

@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
+import { useSupervisorClubs } from '../hooks/useSupervisorClubs'
 type Supervisor = {
   id: string
   fullName: string
@@ -37,6 +38,7 @@ export default function SupervisorsPage({ accessToken }: Props) {
   const [formError, setFormError] = useState('')
   const [formSuccess, setFormSuccess] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const assignedClubs = useSupervisorClubs(accessToken)
   const [updatingSupervisorId, setUpdatingSupervisorId] = useState<string | null>(null)
   const [statusError, setStatusError] = useState('')
   const [editingSupervisor, setEditingSupervisor] =
@@ -476,7 +478,7 @@ function handleCloseEdit() {
     {statusError}
   </div>
 )}
-      <div className="overflow-x-auto rounded-3xl border border-ink/10 bg-card">
+      <div className="relative overflow-x-auto rounded-3xl border border-ink/10 bg-card">
 
         <table className="w-full min-w-[38rem] text-left text-sm">
 
@@ -539,7 +541,7 @@ function handleCloseEdit() {
 
                   <td className="p-4">
                     <span className="text-ink-2">
-                      Not assigned yet
+                      {assignedClubs.textFor(supervisor.id)}
                     </span>
                   </td>
 

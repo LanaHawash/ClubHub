@@ -138,6 +138,7 @@ function refreshAccessToken(): Promise<RefreshResponse> {
 function App() {
   const [registrationUniversityId, setRegistrationUniversityId] = useState('')
   const [registrationToken, setRegistrationToken] = useState('')
+  const [eventsOnPast, setEventsOnPast] = useState(false)
   const [page, setPage] = useState<Page>(() => {
   const params = new URLSearchParams(window.location.search)
 
@@ -497,7 +498,10 @@ if (page === 'admin' || page === 'staff') {
           page={page === 'club' ? 'clubs' : page}
           onHome={() => setPage('home')}
           onClubs={() => setPage('clubs')}
-          onEvents={() => setPage('events')}
+          onEvents={() => {
+            setEventsOnPast(false)
+            setPage('events')
+          }}
           onNotifications={
   session?.account.role === 'STUDENT'
     ? () => {
@@ -547,7 +551,15 @@ if (page === 'admin' || page === 'staff') {
         {page === 'home' ? (
           <Home
             onSignIn={() => setPage('signin')}
-            onEvents={() => setPage('events')}
+            onEvents={() => {
+              setEventsOnPast(false)
+              setPage('events')
+            }}
+            onPastEvents={() => {
+              setEventsOnPast(true)
+              setPage('events')
+              window.scrollTo(0, 0)
+            }}
             onClubClick={openClub}
             isSignedIn={Boolean(session)}
             accessToken={
@@ -595,6 +607,7 @@ isSignedIn={Boolean(session)}
 />
         ) : page === 'events' ? (
 <Events
+  startWithPast={eventsOnPast}
   isSignedIn={Boolean(session)}
   onSignIn={() => setPage('signin')}
   onClubClick={openClub}
@@ -642,6 +655,7 @@ isSignedIn={Boolean(session)}
                   key={session.account.id}
                   notificationNavigationRequest={notificationNavigationRequest}
                   onEvents={() => {
+                    setEventsOnPast(false)
                     setPage('events')
                     window.scrollTo(0, 0)
                   }}

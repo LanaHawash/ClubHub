@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from 'react'
 import { markCelebrated, shouldCelebrate } from '../utils/certificatePresentation'
 import { cx } from './figmaUIUtils'
 
-const confettiTones = ["#f177a5", "#b293ed", "#f6cf51", "#70c8a5", "#f39c72"];
+const confettiTones = ["#a33a55", "#7d93c4", "#f6cf51", "#70c8a5", "#f39c72"];
 const reduceMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export default function CertificateConfetti({ storageKey }: { storageKey: string }) {

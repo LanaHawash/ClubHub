@@ -1,3 +1,4 @@
+import EmptyScene from '../components/EmptyScene'
 import { useEffect, useRef, useState } from 'react'
 import { Check, Users, X } from 'lucide-react'
 import {
@@ -11,6 +12,7 @@ import EventRevisionInbox from './EventRevisionInbox'
 
 import type {
   EventInvitation,
+  ManagementEvent,
 } from '../api/events.types'
 import DashboardNotifications from '../components/DashboardNotifications'
 
@@ -24,8 +26,12 @@ import {
   formatEventDeadline,
 } from '../utils/eventDates'
 
-import { Btn, Chip, PageHead } from './EventAdminUI'
-import { cx, inputCls } from '../utils/uiStyles'
+import type { ClubConversation } from '../api/messages.types'
+import type { EventNotification } from '../api/eventParticipation.types'
+import type { InboxTab } from '../utils/clubAdminNavigation'
+import { AdminHead, Choice, DateTile } from './ClubAdminUI'
+import { Btn, Chip } from './EventAdminUI'
+import { inputCls } from '../utils/uiStyles'
 import ClubAdminMessages from '../components/ClubAdminMessages'
 type Props = {
   accessToken: string
@@ -33,6 +39,11 @@ type Props = {
   messagingAccessDenied: boolean
   onMessagingChanged: () => void
   notifications: ReturnType<typeof useEventNotifications>
+  unreadMessages: number | null
+  initialTab?: InboxTab
+  initialConversation?: ClubConversation | null
+  initialNotification?: EventNotification | null
+  onEditEvent: (event: ManagementEvent) => void
 }
 
 const statusStyle = {
@@ -53,7 +64,14 @@ export default function ClubAdminInbox({
   messagingAccessDenied,
   onMessagingChanged,
   notifications,
+  unreadMessages,
+  initialTab = 'messages',
+  initialConversation,
+  initialNotification,
+  onEditEvent,
 }: Props) {
+  const [tab, setTab] = useState<InboxTab>(initialTab)
+  const [changeCount, setChangeCount] = useState(0)
 
 
   const [invitations, setInvitations] =
@@ -265,36 +283,72 @@ export default function ClubAdminInbox({
 
   return (
     <>
-      <PageHead
-        eyebrow="Communication"
-        title="Inbox"
-        sub={
-          pendingCount > 0
-            ? `Messages and notices for your club. ${pendingCount} collaboration invitation${pendingCount === 1 ? '' : 's'} awaiting your response.`
-            : 'Messages and notices for your club.'
-        }
-      />
+      <AdminHead eyebrow="Inbox" title="Messages and" em="news" />
 
-      <section className="mb-8">
-  <EventRevisionInbox
-    key={JSON.stringify([accessToken, clubId])}
-    accessToken={accessToken}
-    clubId={clubId}
-  />
-</section>
+      <div role="group" aria-label="Inbox sections" className="mb-4 mt-6 flex flex-wrap gap-2.5">
+        <Choice
+          active={tab === 'messages'}
+          count={messagingAccessDenied ? 0 : unreadMessages}
+          countLabel="unread"
+          onClick={() => setTab('messages')}
+        >
+          Student messages
+        </Choice>
+        <Choice active={tab === 'notifications'} count={notifications.unreadCount} countLabel="unread"
+          onClick={() => setTab('notifications')}>
+          Notifications
+        </Choice>
+        <Choice active={tab === 'invitations'} count={pendingCount} countLabel="to answer"
+          onClick={() => setTab('invitations')}>
+          Invitations
+        </Choice>
+        <Choice active={tab === 'changes'} count={changeCount} countLabel="to answer"
+          onClick={() => setTab('changes')}>
+          Event changes
+        </Choice>
+      </div>
 
-     <section className="mb-8">
-  <DashboardNotifications
-  key={`admin-notifications:${clubId}`}
-  accessToken={accessToken}
-  notifications={notifications}
-  context={{
-    mode: 'club-admin',
-    clubId,
-  }}
-/>
-</section>
+      {/* Every section stays mounted, so a half-written reply survives a tab change. */}
+      <section hidden={tab !== 'messages'}>
+        <h2 className="sr-only">From students</h2>
+        {messagingAccessDenied ? (
+          <div role="alert" className="rounded-[26px] border border-rose/30 bg-card p-6">
+            <p className="font-semibold text-[#6e1630]">
+              You no longer have access to this club's student messages.
+            </p>
+          </div>
+        ) : (
+          <ClubAdminMessages
+            accessToken={accessToken}
+            clubId={clubId}
+            onChanged={onMessagingChanged}
+            initialConversation={initialConversation}
+          />
+        )}
+      </section>
 
+      <section hidden={tab !== 'notifications'}>
+        <h2 className="sr-only">Notifications</h2>
+        <DashboardNotifications
+          key={`admin-notifications:${clubId}`}
+          accessToken={accessToken}
+          notifications={notifications}
+          context={{ mode: 'club-admin', clubId, onEditEvent }}
+          initialNotification={initialNotification}
+        />
+      </section>
+
+      <section hidden={tab !== 'changes'}>
+        <EventRevisionInbox
+          key={JSON.stringify([accessToken, clubId])}
+          accessToken={accessToken}
+          clubId={clubId}
+          onCount={setChangeCount}
+        />
+      </section>
+
+      <section hidden={tab !== 'invitations'}>
+        <h2 className="sr-only">Invitations</h2>
       {loading && (
         <p role="status" className="mb-8 text-sm text-ink-2">
           Loading collaboration invitations…
@@ -330,13 +384,16 @@ export default function ClubAdminInbox({
         </p>
       )}
 
-      {/* Sprint 8 collaboration invitation extension. */}
+      {!loading && !error && invitations.length === 0 && (
+        <EmptyScene
+          scene="door"
+          title="The door is open"
+          text="No invitations from other clubs."
+        />
+      )}
 
       {invitations.length > 0 && (
         <section className="mb-8">
-          <h2 className="mb-3 font-display text-2xl">
-            Collaboration invitations
-          </h2>
 
           <ul className="space-y-3">
             {invitations.map(invitation => {
@@ -354,57 +411,24 @@ export default function ClubAdminInbox({
               return (
                 <li
                   key={invitation.id}
-                  className={cx(
-                    'rounded-2xl border p-5',
-                    canRespond
-                      ? 'border-rose bg-card'
-                      : 'border-ink/10 bg-card',
-                  )}
+                  className="rounded-[26px] border border-ink/10 bg-card p-6"
                 >
-                  <div className="flex flex-wrap items-start gap-3">
-                    <Chip
-                      className={
-                        statusStyle[invitation.status]
-                      }
-                    >
-                      {statusLabel[invitation.status]}
-                    </Chip>
-
-                    <div className="min-w-0 flex-1">
-                      <p
-                        className={cx(
-                          canRespond && 'font-bold',
-                        )}
-                      >
-                        {e.club.name}
+                  <div className="flex flex-wrap items-center gap-4">
+                    <DateTile eventId={e.id} date={e.startsAt ?? e.startDate} size={84} />
+                    <div className="min-w-0 flex-[1_1_260px]">
+                      <Chip className={statusStyle[invitation.status]}>
+                        {statusLabel[invitation.status]}
+                      </Chip>
+                      <p className="mt-2 text-ink-2">
+                        <strong className="text-rose">{e.club.name}</strong> invited you to co-host
                       </p>
-
-                      <div className="mt-2 rounded-xl bg-paper p-3 text-sm leading-relaxed">
-                        <p className="font-semibold">
-                          {e.title}
-                        </p>
-
-                        <p className="mt-1 text-ink-2">
-                          {formatEventDate(e)}
-                          {' · '}
-                          {formatEventTime(e)}
-                        </p>
-
-                        <p className="text-ink-2">
-                          {e.deliveryMode === 'ONLINE'
-                            ? 'Online'
-                            : 'In person'}
-                          {e.location
-                            ? ` · ${e.location}`
-                            : ''}
-                        </p>
-                      </div>
-
-                      <p className="mt-2 text-xs text-ink-2">
-                        Proposal revision {e.revision}
+                      <h3 className="mt-1 break-words font-display text-[32px] leading-none">{e.title}</h3>
+                      <p className="mt-1.5 text-sm text-ink-2">
+                        {formatEventDate(e)}, {formatEventTime(e)}
+                        {' · '}
+                        {e.location || (e.deliveryMode === 'ONLINE' ? 'Online' : 'In person')}
                       </p>
                     </div>
-
                     <Btn
                       size="sm"
                       v="ghost"
@@ -714,28 +738,7 @@ export default function ClubAdminInbox({
         </section>
       )}
 
-    <section>
-  <h2 className="mb-3 font-display text-2xl">
-    From students
-  </h2>
-
- {messagingAccessDenied ? (
-  <div
-    role="alert"
-    className="rounded-2xl border border-rose/30 bg-card p-5"
-  >
-    <p className="text-sm font-semibold text-[#6e1630]">
-      You no longer have access to this club's student messages.
-    </p>
-  </div>
-) : (
-  <ClubAdminMessages
-    accessToken={accessToken}
-    clubId={clubId}
-    onChanged={onMessagingChanged}
-  />
-)}
-</section>
+      </section>
     </>
   )
 }

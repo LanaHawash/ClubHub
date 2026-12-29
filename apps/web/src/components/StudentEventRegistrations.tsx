@@ -1,7 +1,7 @@
+import EmptyScene from './EmptyScene'
 import { useEffect, useState } from 'react'
 
 import {
-  CalendarDays,
 } from 'lucide-react'
 
 import type {
@@ -184,26 +184,15 @@ export default function StudentEventRegistrations({
       {!loading &&
         registrations !== null &&
         events.length === 0 && (
-          <div className="rounded-3xl border border-dashed border-ink/25 p-8 text-center">
-
-            <CalendarDays
-              size={32}
-              className="mx-auto mb-3 text-ink-2"
-            />
-
-            <p className="text-ink-2">
-              No events match this filter.
-            </p>
-
-            <Btn
-              type="button"
-              className="mt-4"
-              onClick={onEvents}
-            >
-              Discover events
-            </Btn>
-
-          </div>
+          <EmptyScene
+            scene="search"
+            size="sm"
+            beside
+            title="Nothing in this list"
+            text="No events match this filter."
+          >
+            <Btn type="button" onClick={onEvents}>Discover events</Btn>
+          </EmptyScene>
         )}
 
       <ol className="relative ml-3 space-y-8 border-l-2 border-ink/15 pl-8">

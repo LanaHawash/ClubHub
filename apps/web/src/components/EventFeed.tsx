@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react'
+import EmptyScene from './EmptyScene'
+import { useCallback, useState, type ReactNode } from 'react'
 import { CheckCircle2 } from 'lucide-react'
 import { getMyEventRegistrations } from '../api/events'
 import { useEventAdminResource } from '../hooks/useEventAdminResource'
@@ -57,7 +58,8 @@ type EventFeedProps = {
   events: EventFeedData[]
   onEventClick?: (id: string) => void
   limit?: number
-  emptyMessage?: string
+  /** Shown when there are no events at all. */
+  empty?: ReactNode
   sortOrder?: 'asc' | 'desc'
   isPast?: boolean
     accessToken?: string | null
@@ -88,7 +90,13 @@ export default function EventFeed({
   refreshVersion = 0,
   onEventClick,
   limit = 5,
-  emptyMessage = 'Nothing scheduled here yet. Check back soon.',
+  empty = (
+    <EmptyScene
+      scene="excited"
+      title="No events yet. That is okay!"
+      text="The clubs are planning. New events show up here first."
+    />
+  ),
   sortOrder = 'asc',
   isPast = false,
   filterable = true,
@@ -154,6 +162,8 @@ export default function EventFeed({
 })
     .slice(0, limit)
 
+  if (events.length === 0) return empty
+
   return (
     <div>
       {filterable && (
@@ -174,9 +184,19 @@ export default function EventFeed({
       </div>
 )}
       {filteredEvents.length === 0 && (
-        <p className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">
-          {emptyMessage}
-        </p>
+        <EmptyScene
+          scene="search"
+          title="Looked everywhere, found nothing"
+          text="No event matches this type. Try another one."
+        >
+          <button
+            type="button"
+            onClick={() => setType('All')}
+            className="rounded-full border border-ink/20 px-5 py-2.5 text-sm font-semibold transition hover:border-ink"
+          >
+            Show all events
+          </button>
+        </EmptyScene>
       )}
 
       <ul className="divide-y divide-ink/15 border-y border-ink/15">
@@ -269,7 +289,7 @@ const percentage =
                   {!status && availability === 'FULL' && <Chip className="bg-ink/10">Full</Chip>}
                   {availability === 'OPEN' && hasCapacity && event.seatsLeft != null &&
                     event.seatsLeft > 0 && event.seatsLeft <= 10 && (
-                      <Chip className="bg-rose-soft text-[#8a1f47]">{event.seatsLeft} seats left</Chip>
+                      <Chip className="bg-rose-soft text-[#6e1630]">{event.seatsLeft} seats left</Chip>
                     )}
                 </div>
                 <h3 className="font-display text-3xl leading-tight group-hover:underline group-hover:decoration-rose group-hover:underline-offset-4">

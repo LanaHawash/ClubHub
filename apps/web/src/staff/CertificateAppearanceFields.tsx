@@ -1,13 +1,20 @@
-import { Award } from 'lucide-react'
 import type { EventCertificateConfiguration } from '../api/eventCertificateConfiguration.types'
 import { applyCertificateLayoutPreset } from '../utils/eventCertificateConfiguration'
-import { cx, inputCls } from '../utils/uiStyles'
+import { adminInput } from '../utils/clubAdminFormat'
+import { cx } from '../utils/uiStyles'
+import { Switch } from './ClubAdminUI'
 
 type CertificateAppearanceFieldsProps = {
   configuration: EventCertificateConfiguration
   onChange: (configuration: EventCertificateConfiguration) => void
   disabled?: boolean
   errors?: Record<string, string>
+}
+
+const samples = {
+  classic: ['#FFFDF7', '#8A5A24'],
+  midnight: ['#292A29', '#D4AF37'],
+  ribbon: ['#FFFDF7', '#8A1C3B'],
 }
 
 const descriptions = {
@@ -37,85 +44,77 @@ export default function CertificateAppearanceFields({
   }
 
   return (
-    <fieldset className="min-w-0 space-y-4" disabled={disabled}>
-      <legend className="mb-2 text-sm font-semibold">Template</legend>
-      <div className="grid gap-2 sm:grid-cols-3">
+    <fieldset className="min-w-0" disabled={disabled}>
+      <legend className="sr-only">Certificate style</legend>
+      <div className="flex flex-wrap gap-2">
         {(['classic', 'midnight', 'ribbon'] as const).map(layout => {
           const selected = configuration.layout === layout
-          const preset = applyCertificateLayoutPreset(configuration, layout)
+          const [paper, ink] = samples[layout]
           return (
             <button
               type="button"
               key={layout}
               aria-pressed={selected}
               className={cx(
-                'flex min-h-11 min-w-0 items-center gap-2 rounded-xl border-2 p-2.5 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plum',
-                selected ? 'border-ink bg-paper' : 'border-ink/15 hover:border-ink/40',
+                'min-w-0 flex-[1_1_90px] rounded-2xl px-2 py-2.5 text-center focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-rose disabled:cursor-not-allowed',
+                selected
+                  ? 'bg-[#e6ecf8] shadow-[inset_0_0_0_2px_var(--color-plum)]'
+                  : 'shadow-[inset_0_0_0_1px_rgb(18_26_46/.15)] enabled:hover:shadow-[inset_0_0_0_1px_rgb(18_26_46/.45)]',
               )}
-              onClick={() => { if (!selected) onChange(preset) }}
+              onClick={() => { if (!selected) onChange(applyCertificateLayoutPreset(configuration, layout)) }}
             >
               <span
                 aria-hidden="true"
-                className={cx('grid h-8 w-9 shrink-0 place-items-center rounded border',
-                  layout === 'midnight' ? 'bg-[#292a29] text-butter' : 'bg-[#fffcf4] text-ink')}
-                style={{ borderColor: appearance.accentColor }}
+                className="grid h-[50px] place-items-center rounded-lg font-display text-2xl leading-none"
+                style={{ background: paper, color: ink }}
               >
-                <Award size={15} />
+                Aa
               </span>
-              <span className="min-w-0 [overflow-wrap:anywhere]">
-                <span className="block font-bold capitalize">{layout}</span>
-                <span className="block text-ink-2">{descriptions[layout]}</span>
-              </span>
+              <span className="mt-1.5 block font-semibold capitalize">{layout}</span>
+              <span className="block text-[13px] text-ink-2">{descriptions[layout]}</span>
             </button>
           )
         })}
       </div>
-      {errors?.layout && <p role="alert" className="text-sm text-[#8a1f47]">{errors.layout}</p>}
-      <p className="text-xs text-ink-2">Changing styles applies its preset colors. Your wording stays the same.</p>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {colors.map(([key, label]) => {
+      {errors?.layout && <p role="alert" className="mt-2 text-sm font-semibold text-[#6e1630]">{errors.layout}</p>}
+      <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3.5">
+        {colors.filter(([key]) => key !== 'trimColor' || separate).map(([key, label]) => {
           const hex = appearance[key] ?? appearance.accentColor
-          const fallback = key === 'trimColor' && !separate
           const error = errors?.['appearance.' + key]
           const change = (color: string) => onChange({
             ...configuration, appearance: { ...appearance, [key]: color },
           })
           return (
             <div key={key} className="min-w-0">
-              <p className="mb-1.5 text-sm font-semibold">{label} color</p>
-              <div className="flex items-center gap-2">
+              <p className="mb-1.5 font-semibold">{label}</p>
+              <div className="flex gap-2">
                 <input
                   type="color"
-                  aria-label={label + ' color picker'}
-                  className="h-11 w-12 shrink-0 cursor-pointer rounded-lg border border-ink/25 bg-card p-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plum disabled:cursor-default"
-                  disabled={fallback}
+                  aria-label={label + ' colour'}
+                  className="h-[46px] w-12 shrink-0 cursor-pointer rounded-xl border border-ink/25 bg-card p-1 focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-rose disabled:cursor-default"
                   value={/^#[\da-f]{6}$/i.test(hex) ? hex : '#000000'}
                   onChange={event => change(event.target.value.toUpperCase())}
                 />
                 <input
-                  aria-label={label + ' hexadecimal color'}
-                  className={cx(inputCls, 'min-w-0 font-mono uppercase')}
-                  disabled={fallback}
+                  aria-label={label + ' colour code'}
+                  className={cx(adminInput, 'w-full min-w-0 !px-3 font-mono uppercase')}
                   value={hex}
+                  maxLength={7}
                   spellCheck={false}
                   aria-invalid={Boolean(error)}
                   onChange={event => change(event.target.value)}
                 />
               </div>
-              {error && <p role="alert" className="mt-1 text-sm text-[#8a1f47]">{error}</p>}
+              {error && <p role="alert" className="mt-1 text-sm font-semibold text-[#6e1630]">{error}</p>}
             </div>
           )
         })}
       </div>
-      <label className="flex items-center gap-2 text-sm font-semibold">
-        <input
-          type="checkbox"
-          className="size-5 accent-[var(--color-plum)]"
-          checked={separate}
-          onChange={event => toggleTrim(event.target.checked)}
-        />
-        Use a separate trim color
-      </label>
+      <div className="mt-2.5">
+        <Switch checked={separate} onChange={toggleTrim} disabled={disabled}>
+          Different colour for the trim
+        </Switch>
+      </div>
     </fieldset>
   )
 }

@@ -70,7 +70,7 @@ const tone = (e: Entry) =>
         ? 'bg-plum text-white'
         : e.pending
           ? 'border-2 border-dashed border-ink/50 bg-butter text-ink'
-          : 'bg-rose text-ink'
+          : 'bg-rose text-white'
 
 const dot = (e: Entry) =>
   e.inactive
@@ -511,7 +511,7 @@ const move = (delta: number) => {
 }
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-[2rem] border border-ink/10 bg-card shadow-[0_20px_50px_-30px_rgba(26,16,40,0.35)]">
+    <div className="min-w-0 overflow-hidden rounded-[2rem] border border-ink/10 bg-card shadow-[0_20px_50px_-30px_rgba(18,26,46,0.35)]">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/10 p-4 sm:p-5">
         <div aria-live="polite">
           <h3 className="font-display text-4xl leading-none">

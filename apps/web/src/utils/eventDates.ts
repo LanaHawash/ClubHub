@@ -40,6 +40,16 @@ export function isPastEvent(
   return event.startDate.slice(0, 10) < eventLocalDate(now)
 }
 
+/** An event counts as over once it ends, not once it starts. */
+export function hasEventEnded(
+  event: EventSchedule & { endsAt?: string | null },
+  now: Date = new Date(),
+): boolean {
+  return event.endsAt
+    ? new Date(event.endsAt).getTime() <= now.getTime()
+    : isPastEvent(event, now)
+}
+
 export function formatEventDate(
   event: EventSchedule,
 ): string {

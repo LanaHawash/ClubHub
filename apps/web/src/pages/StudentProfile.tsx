@@ -1,3 +1,4 @@
+import EmptyScene from '../components/EmptyScene'
 import { useEffect, useState } from 'react'
 
 import {
@@ -528,11 +529,11 @@ const profileClubs =
             {!membershipLoading &&
               !membershipError &&
               sortedMemberships.length === 0 && (
-                <div className="rounded-3xl border border-dashed border-ink/25 bg-card p-8 text-ink-2">
-
-                  You haven't joined any clubs yet.
-
-                </div>
+                <EmptyScene
+                  scene="door"
+                  title="The door is open"
+                  text="You haven't joined any clubs yet."
+                />
               )}
 
 {profileClubs.length > 0 && (

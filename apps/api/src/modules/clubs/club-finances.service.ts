@@ -1,9 +1,13 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
+  NotFoundException,
 } from '@nestjs/common';
 
 import {
+  AccountRole,
+  AccountStatus,
   Prisma,
 } from '../../generated/prisma/client';
 
@@ -45,6 +49,91 @@ export class ClubFinancesService {
   ) {}
 
   /**
+   * Club administrators see their own club, supervisors
+   * the clubs assigned to them and Deanship every club.
+   *
+   * Returns true for staff, whose access is view-only.
+   */
+  private async assertCanViewFinances(
+    clubId: string,
+
+    accountId: string,
+
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<boolean> {
+    const account =
+      await db.account.findUnique({
+        where: {
+          id: accountId,
+        },
+
+        select: {
+          role: true,
+
+          status: true,
+
+          supervisorProfile: {
+            select: {
+              id: true,
+            },
+          },
+        },
+      });
+
+    if (
+      account?.role !== AccountRole.DEANSHIP &&
+      account?.role !== AccountRole.SUPERVISOR
+    ) {
+      await this.adminAssignmentsService.assertCanManageClub(
+        clubId,
+
+        accountId,
+
+        db,
+      );
+
+      return false;
+    }
+
+    if (account.status !== AccountStatus.ACTIVE) {
+      throw new ForbiddenException(
+        'Your account cannot access club finances.',
+      );
+    }
+
+    const club =
+      await db.club.findUnique({
+        where: {
+          id: clubId,
+        },
+
+        select: {
+          supervisorId: true,
+        },
+      });
+
+    if (!club) {
+      throw new NotFoundException(
+        'Club not found.',
+      );
+    }
+
+    if (
+      account.role === AccountRole.SUPERVISOR &&
+      (
+        !account.supervisorProfile ||
+        club.supervisorId !== account.supervisorProfile.id
+      )
+    ) {
+      throw new ForbiddenException(
+        'You do not supervise this club.',
+      );
+    }
+
+    return true;
+  }
+
+  /**
    * Return confirmed membership income and
    * payment history for one reporting year.
    *
@@ -62,7 +151,7 @@ export class ClubFinancesService {
      * Authorization must happen before
      * reconciliation or financial data access.
      */
-    await this.adminAssignmentsService.assertCanManageClub(
+    const staff = await this.assertCanViewFinances(
       clubId,
 
       administratorAccountId,
@@ -104,9 +193,13 @@ export class ClubFinancesService {
      *
      * This prevents expired applications
      * from appearing as expected income.
+     *
+     * Staff have view-only access, so their
+     * requests never change any application.
      */
-    const liveApplications =
-      await this.prisma.membershipApplication.findMany({
+    const liveApplications = staff
+      ? []
+      : await this.prisma.membershipApplication.findMany({
         where: {
           clubId,
 
@@ -135,7 +228,7 @@ export class ClubFinancesService {
      * Administrative access may have changed
      * during lifecycle reconciliation.
      */
-    await this.adminAssignmentsService.assertCanManageClub(
+    await this.assertCanViewFinances(
       clubId,
 
       administratorAccountId,
@@ -143,7 +236,7 @@ export class ClubFinancesService {
 
     return this.prisma.$transaction(
       async tx => {
-        await this.adminAssignmentsService.assertCanManageClub(
+        await this.assertCanViewFinances(
           clubId,
 
           administratorAccountId,
@@ -675,7 +768,7 @@ export class ClubFinancesService {
         eventTotals.refundDue,
       );
 
-        await this.adminAssignmentsService.assertCanManageClub(
+        await this.assertCanViewFinances(
           clubId,
 
           administratorAccountId,

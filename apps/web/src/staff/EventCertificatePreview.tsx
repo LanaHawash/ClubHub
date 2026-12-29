@@ -8,7 +8,7 @@ import {
 } from '../utils/eventCertificateConfiguration'
 import CertificateSheet from '../components/CertificateSheet'
 import { certificatePresentation } from '../utils/certificatePresentation'
-import { Btn } from './EventAdminUI'
+import { Choice, Pill } from './ClubAdminUI'
 
 export type PreviewEvent = {
   title: string
@@ -87,18 +87,21 @@ function OfficialPreviewLink({ accessToken, eventId, serialized, participation, 
     }
   }
 
-  const linkStyle = 'text-sm font-semibold underline underline-offset-4 hover:text-plum disabled:opacity-60'
   return (
-    <div className="space-y-1 px-1">
-      {error && <p role="alert" className="text-sm text-[#8a1f47]">{error}</p>}
-      {invalid && <p className="text-sm text-ink-2">Correct the highlighted fields to open the PDF.</p>}
+    <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+      {error && <p role="alert" className="text-sm text-[#6e1630]">{error}</p>}
+      {invalid && <p className="text-sm text-ink-2">Fill in the missing boxes first.</p>}
       {url ? (
-        <a className={linkStyle} href={url} target="_blank" rel="noopener noreferrer">Open official PDF preview</a>
+        <a
+          className="inline-flex min-h-11 items-center rounded-full border border-ink/25 px-5 text-sm font-semibold focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-rose"
+          href={url} target="_blank" rel="noopener noreferrer"
+        >
+          Open as PDF
+        </a>
       ) : (
-        <button type="button" className={linkStyle} onClick={openPreview}
-          disabled={busy || invalid || paused} aria-busy={busy}>
-          {busy ? 'Preparing official PDF preview…' : 'Open official PDF preview'}
-        </button>
+        <Pill tone="ghost" onClick={openPreview} disabled={busy || invalid || paused} aria-busy={busy}>
+          {busy ? 'Preparing…' : 'Open as PDF'}
+        </Pill>
       )}
     </div>
   )
@@ -129,40 +132,33 @@ function PreviewSession({ event, official, configuration, disabled }: EventCerti
   })
 
   return (
-    <section className="min-w-0 space-y-3 rounded-2xl border border-ink/10 bg-paper-2 p-2.5 sm:p-3">
-      <h3 className="px-1 text-sm font-bold text-ink-2">Live preview · Sample student</h3>
-      <p className="px-1 text-sm text-ink-2">Preview only — not a valid certificate.</p>
-      <div role="group" aria-label="Preview participation" className="flex flex-wrap gap-2">
-        {(['ATTENDEE', 'ORGANIZER'] as const).map(type => (
-          <Btn
-            key={type}
-            size="sm"
-            v={type === participation ? 'ink' : 'ghost'}
-            aria-pressed={type === participation}
-            disabled={disabled}
-            onClick={() => setParticipation(type)}
-          >
-            {type === 'ATTENDEE' ? 'Attendee' : 'Organizer'}
-          </Btn>
-        ))}
+    <section aria-label="Certificate preview" className="min-w-0">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div role="group" aria-label="Preview for" className="mr-auto flex flex-wrap gap-2">
+          {(['ATTENDEE', 'ORGANIZER'] as const).map(type => (
+            <Choice key={type} active={type === participation} onClick={() => setParticipation(type)}>
+              {type === 'ATTENDEE' ? 'Attendee' : 'Organizer'}
+            </Choice>
+          ))}
+        </div>
+        {official && (
+          <OfficialPreviewLink
+            key={JSON.stringify([serialized, participation, disabled])}
+            accessToken={official.accessToken}
+            eventId={official.eventId}
+            participation={participation}
+            serialized={serialized}
+            invalid={invalid}
+            paused={Boolean(disabled)}
+          />
+        )}
       </div>
       {sheet ? (
-        <CertificateSheet certificate={sheet} />
+        <div className="shadow-[0_14px_34px_rgb(18_26_46/.18)]"><CertificateSheet certificate={sheet} /></div>
       ) : (
-        <p role="status" className="text-sm text-ink-2">
-          Complete the title, presented-to label and colors to see the design.
+        <p role="status" className="rounded-[26px] border border-ink/10 bg-card p-7 text-ink-2">
+          Write a title and the line above the name to see the certificate.
         </p>
-      )}
-      {official && (
-        <OfficialPreviewLink
-          key={JSON.stringify([serialized, participation, disabled])}
-          accessToken={official.accessToken}
-          eventId={official.eventId}
-          participation={participation}
-          serialized={serialized}
-          invalid={invalid}
-          paused={Boolean(disabled)}
-        />
       )}
     </section>
   )

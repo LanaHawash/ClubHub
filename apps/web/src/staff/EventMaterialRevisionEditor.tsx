@@ -29,19 +29,17 @@ import type {
   MaterialRevisionForm,
 } from '../utils/eventMaterialRevisionForm'
 
-import {
-  Btn,
-  Field,
-} from './EventAdminUI'
+import { Plus, X } from 'lucide-react'
+import { adminInput } from '../utils/clubAdminFormat'
+import { cx } from '../utils/uiStyles'
+import { AdminField, AdminMessage, Choice, Pill, Switch } from './ClubAdminUI'
 
-import { inputCls } from '../utils/uiStyles'
 
 type Props = {
   accessToken: string
   event: ManagementEvent
   revision?: EventRevisionRecord
-  onSaved: (revision: EventRevisionRecord) => void
-  onClose: () => void
+  onSaved: (revision: EventRevisionRecord, send: boolean) => void
 }
 
 type ClubDirectoryPage = {
@@ -56,7 +54,6 @@ export default function EventMaterialRevisionEditor({
   event,
   revision,
   onSaved,
-  onClose,
 }: Props) {
   const [form, setForm] = useState(
     () => createMaterialRevisionForm(
@@ -213,7 +210,7 @@ export default function EventMaterialRevisionEditor({
     setSelectedClub('')
   }
 
-  async function save() {
+  async function save(send: boolean) {
     if (lock.current || unavailable) {
       return
     }
@@ -245,7 +242,7 @@ export default function EventMaterialRevisionEditor({
             form.baseRevision
         ) {
           throw new Error(
-            'This revision changed elsewhere. Close the editor and reopen the latest draft.',
+            'This change was updated elsewhere. Close this window and open it again.',
           )
         }
       }
@@ -263,12 +260,12 @@ export default function EventMaterialRevisionEditor({
             input,
           )
 
-      onSaved(result)
+      onSaved(result, send)
     } catch (cause) {
       setError(
         cause instanceof Error
           ? cause.message
-          : 'Unable to save revision.',
+          : 'Unable to save this change.',
       )
     } finally {
       lock.current = false
@@ -276,294 +273,179 @@ export default function EventMaterialRevisionEditor({
     }
   }
 
+  const input = cx(adminInput, 'w-full min-w-0')
+  // Times kept with seconds would otherwise be refused by the time box.
+  const step = (value: string) =>
+    value.length === 16 || value === '' || value.endsWith(':00') ? 60 : 1
+
   return (
     <form
-      className="mt-4 space-y-5 rounded-2xl bg-paper p-4"
       onSubmit={ev => {
         ev.preventDefault()
-        void save()
+        void save(true)
       }}
     >
-      <div>
-        <h3 className="font-display text-2xl">
-          {revision
-            ? 'Edit revision draft'
-            : 'Propose material changes'}
-        </h3>
-
-        <p className="mt-2 text-sm text-ink-2">
-          All dates and times use Palestine local
-          time. The currently published event
-          remains unchanged until approval.
-        </p>
-      </div>
-
       {unavailable && (
-        <p role="alert" className="text-sm text-rose">
-          This revision can no longer be edited.
-          Reload the latest information.
-        </p>
+        <AdminMessage failed className="mb-4">
+          This change can no longer be edited. Close this window and open it again.
+        </AdminMessage>
       )}
 
-      <fieldset
-        disabled={busy || unavailable}
-        className="min-w-0 space-y-5"
-      >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Proposed start">
+      <fieldset disabled={busy || unavailable} className="min-w-0">
+        <div className="grid gap-3.5 sm:grid-cols-2">
+          <AdminField label="Starts">
             <input
               type="datetime-local"
-              step={1}
-              className={inputCls}
+              step={step(form.startsAt)}
+              className={input}
               required
               value={form.startsAt}
-              onChange={ev =>
-                set('startsAt', ev.target.value)
-              }
+              onChange={ev => set('startsAt', ev.target.value)}
             />
-          </Field>
-
-          <Field label="Proposed end (optional)">
+          </AdminField>
+          <AdminField label="Ends" optional>
             <input
               type="datetime-local"
-              step={1}
-              className={inputCls}
+              step={step(form.endsAt)}
+              className={input}
               value={form.endsAt}
-              onChange={ev =>
-                set('endsAt', ev.target.value)
-              }
+              onChange={ev => set('endsAt', ev.target.value)}
             />
-          </Field>
-
-          <Field label="Delivery mode">
-            <select
-              className={inputCls}
-              value={form.deliveryMode}
-              onChange={ev =>
-                set(
-                  'deliveryMode',
-                  ev.target.value as EventDeliveryMode,
-                )
-              }
-            >
-              <option value="IN_PERSON">
-                In person
-              </option>
-
-              {event.registrationOpen && (
-                <option value="ONLINE">
-                  Online
-                </option>
-              )}
-            </select>
-          </Field>
-
-          <Field
-            label={
-              form.deliveryMode === 'ONLINE'
-                ? 'Online platform'
-                : 'Location'
-            }
-          >
+          </AdminField>
+          <AdminField label={form.deliveryMode === 'ONLINE' ? 'Platform' : 'Place'}>
             <input
-              className={inputCls}
+              className={input}
               required
               maxLength={255}
               value={form.location}
-              onChange={ev =>
-                set('location', ev.target.value)
-              }
+              onChange={ev => set('location', ev.target.value)}
             />
-          </Field>
-
+          </AdminField>
           {event.registrationOpen && (
             <>
-              <Field label="Registration deadline">
-                <input
-                  type="datetime-local"
-                  step={1}
-                  className={inputCls}
-                  required
-                  value={form.registrationDeadlineAt}
-                  onChange={ev =>
-                    set(
-                      'registrationDeadlineAt',
-                      ev.target.value,
-                    )
-                  }
-                />
-              </Field>
-
-              <Field
-                label="Attendee capacity"
-                hint="Leave empty for unlimited seats."
-              >
+              <AdminField label="Seats">
                 <input
                   type="number"
                   min={1}
                   max={2147483647}
                   step={1}
-                  className={inputCls}
+                  placeholder="No limit"
+                  className={input}
                   value={form.capacity}
-                  onChange={ev =>
-                    set('capacity', ev.target.value)
-                  }
+                  onChange={ev => set('capacity', ev.target.value)}
                 />
-              </Field>
+              </AdminField>
+              <AdminField label="Registration closes">
+                <input
+                  type="datetime-local"
+                  step={step(form.registrationDeadlineAt)}
+                  className={input}
+                  required
+                  value={form.registrationDeadlineAt}
+                  onChange={ev => set('registrationDeadlineAt', ev.target.value)}
+                />
+              </AdminField>
             </>
           )}
         </div>
 
         {event.registrationOpen && (
-          <label className="flex items-center gap-3 rounded-xl bg-card p-4">
-            <input
-              type="checkbox"
-              checked={form.issuesCertificate}
-              onChange={ev =>
-                set(
-                  'issuesCertificate',
-                  ev.target.checked,
-                )
-              }
-            />
-
-            <span className="text-sm font-semibold">
-              Issues attendance certificates
-            </span>
-          </label>
+          <>
+            <div role="group" aria-label="How it happens" className="mt-4 flex flex-wrap gap-2">
+              {([['IN_PERSON', 'In person'], ['ONLINE', 'Online']] as [EventDeliveryMode, string][])
+                .map(([mode, label]) => (
+                  <Choice
+                    key={mode}
+                    active={form.deliveryMode === mode}
+                    onClick={() => set('deliveryMode', mode)}
+                  >
+                    {label}
+                  </Choice>
+                ))}
+            </div>
+            <div className="mt-2">
+              <Switch
+                checked={form.issuesCertificate}
+                onChange={checked => set('issuesCertificate', checked)}
+              >
+                Gives certificates
+              </Switch>
+            </div>
+          </>
         )}
 
-        <div>
-          <h4 className="font-semibold">
-            Proposed collaborating clubs
-          </h4>
-
-          <p className="mt-1 text-sm text-ink-2">
-            Every club included in the revised
-            proposal must accept it.
-          </p>
-
-          <div className="mt-3 space-y-2">
-            {form.collaboratingClubIds.length === 0 && (
-              <p className="text-sm text-ink-2">
-                No collaborating clubs selected.
-              </p>
-            )}
-
-            {form.collaboratingClubIds.map(id => (
-              <div
-                key={id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card p-3"
+        <p className="mt-2 font-semibold">Co-hosts</p>
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          {form.collaboratingClubIds.map(id => (
+            <span
+              key={id}
+              className="inline-flex max-w-full items-center rounded-full bg-lilac pl-4 pr-0.5 text-sm font-semibold text-plum"
+            >
+              <span className="min-w-0 break-words">{clubName(id)}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${clubName(id)}`}
+                className="grid size-10 shrink-0 place-items-center rounded-full focus-visible:outline-3 focus-visible:outline-rose"
+                onClick={() => set(
+                  'collaboratingClubIds',
+                  form.collaboratingClubIds.filter(value => value !== id),
+                )}
               >
-                <span className="break-all text-sm font-semibold">
-                  {clubName(id)}
-                </span>
-
-                <Btn
-                  size="sm"
-                  v="ghost"
-                  onClick={() =>
-                    set(
-                      'collaboratingClubIds',
-                      form.collaboratingClubIds.filter(
-                        value => value !== id,
-                      ),
-                    )
-                  }
-                >
-                  Remove
-                </Btn>
-              </div>
-            ))}
+                <X size={14} />
+              </button>
+            </span>
+          ))}
+          {form.collaboratingClubIds.length === 0 && (
+            <span className="text-ink-2">Only your club</span>
+          )}
+        </div>
+        {clubLoading && <p role="status" className="mt-2 text-sm text-ink-2">Loading clubs…</p>}
+        {clubError && <p role="alert" className="mt-2 text-sm text-[#6e1630]">{clubError}</p>}
+        {!clubLoading && !clubError && (
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <select
+              aria-label="Add a co-host"
+              className={cx(adminInput, 'min-w-0 flex-[1_1_200px]')}
+              value={selectedClub}
+              onChange={ev => setSelectedClub(ev.target.value)}
+            >
+              <option value="">Choose a club</option>
+              {availableClubs.map(club => (
+                <option key={club.id} value={club.id}>{club.name}</option>
+              ))}
+            </select>
+            <Pill
+              tone="ghost"
+              disabled={!selectedClub || form.collaboratingClubIds.length >= 100}
+              onClick={addClub}
+            >
+              <Plus size={14} aria-hidden="true" /> Add
+            </Pill>
           </div>
-
-          {clubLoading && (
-            <p className="mt-3 text-sm">
-              Loading clubs…
-            </p>
-          )}
-
-          {clubError && (
-            <p role="alert" className="mt-3 text-sm text-rose">
-              {clubError}
-            </p>
-          )}
-
-          {!clubLoading && !clubError && (
-            <div className="mt-3 flex flex-wrap gap-2">
-              <select
-                aria-label="Add collaborating club"
-                className={`${inputCls} min-w-48 flex-1`}
-                value={selectedClub}
-                onChange={ev =>
-                  setSelectedClub(ev.target.value)
-                }
-              >
-                <option value="">
-                  Select club
-                </option>
-
-                {availableClubs.map(club => (
-                  <option
-                    key={club.id}
-                    value={club.id}
-                  >
-                    {club.name}
-                  </option>
-                ))}
-              </select>
-
-              <Btn
-                disabled={
-                  !selectedClub ||
-                  form.collaboratingClubIds.length >= 100
-                }
-                onClick={addClub}
-              >
-                Add club
-              </Btn>
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-xl border border-ink/10 bg-card p-4 text-sm">
-          <p className="font-semibold">
-            Unchanged published configuration
-          </p>
-
-          <p className="mt-2 text-ink-2">
-            Pricing, category, registration
-            requirements and student eligibility
-            cannot be changed through a material
-            revision.
-          </p>
-        </div>
+        )}
       </fieldset>
 
-      {error && (
-        <p
-          role="alert"
-          className="rounded-xl bg-rose-soft p-3 text-sm"
-        >
-          {error}
-        </p>
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        <Btn
-          type="submit"
+      <p className="mt-5">
+        {event.registrationOpen
+          ? 'Registration pauses until the change is approved.'
+          : 'The event stays as it is until the change is approved.'}
+        {form.collaboratingClubIds.length > 0 && ' Every co-host has to agree first.'}
+      </p>
+      {error && <AdminMessage failed className="mt-4">{error}</AdminMessage>}
+      <div className="mt-4 flex flex-wrap gap-2.5">
+        <Pill type="submit" disabled={busy || unavailable}>
+          {busy ? 'Saving…' : 'Send for approval'}
+        </Pill>
+        <Pill
+          tone="ghost"
           disabled={busy || unavailable}
+          onClick={ev => {
+            // Uses the same required boxes as sending.
+            if (ev.currentTarget.form?.reportValidity()) void save(false)
+          }}
         >
-          {busy ? 'Saving…' : 'Save revision draft'}
-        </Btn>
-
-        <Btn
-          v="ghost"
-          disabled={busy}
-          onClick={onClose}
-        >
-          Close editor
-        </Btn>
+          Save for later
+        </Pill>
       </div>
     </form>
   )

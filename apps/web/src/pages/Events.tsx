@@ -1,3 +1,4 @@
+import EmptyScene from '../components/EmptyScene'
 import { useEffect, useMemo, useState } from 'react'
 
 import EventModal from '../components/EventModal'
@@ -24,13 +25,16 @@ export default function Events({
   onSignIn,
   accessToken = null,
   onClubClick,
+  startWithPast = false,
 }: {
   isSignedIn: boolean
   onSignIn: () => void
   accessToken?: string | null
   onClubClick?: (clubId: string) => void
+  /** Opens on Past Events. */
+  startWithPast?: boolean
 }) {
-      const [period, setPeriod] = useState<Period>('upcoming')
+      const [period, setPeriod] = useState<Period>(startWithPast ? 'past' : 'upcoming')
       const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
     const [retry, setRetry] = useState(0)
     const [refreshVersion, setRefreshVersion] =
@@ -176,10 +180,22 @@ return () => {
   refreshVersion={refreshVersion}
   sortOrder={period === 'upcoming' ? 'asc' : 'desc'}
   isPast={period === 'past'}
-  emptyMessage={
-    period === 'upcoming'
-      ? 'No upcoming events have been published yet. Explore Past Events to see university activities.'
-      : 'No past events are available yet.'
+  empty={
+    period === 'upcoming' ? (
+      <EmptyScene
+        scene="excited"
+        size="lg"
+        title="No events yet. That is okay!"
+        text="The clubs are planning. New events show up here first."
+      />
+    ) : (
+      <EmptyScene
+        scene="album"
+        size="lg"
+        title="The album is still empty"
+        text="Once events have happened, you can look back at them here."
+      />
+    )
   }
 />
         )}

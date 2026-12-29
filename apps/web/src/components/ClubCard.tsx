@@ -67,7 +67,7 @@ export default function ClubCard({
       onClick={onClick}
       disabled={!onClick}
       style={{ animationDelay: `${i * 60}ms` }}
-      className="anim-rise group flex w-full flex-col overflow-hidden rounded-3xl border border-ink/10 bg-card text-left transition duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_-18px_rgba(26,16,40,0.35)] disabled:cursor-default"
+      className="anim-rise group flex w-full flex-col overflow-hidden rounded-3xl border border-ink/10 bg-card text-left transition duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_-18px_rgba(18,26,46,0.35)] disabled:cursor-default"
     >
       <div className="relative">
         <ClubCover club={club} className="h-40" />

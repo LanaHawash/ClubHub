@@ -1,15 +1,11 @@
+import EmptyScene from '../components/EmptyScene'
 import {
   useEffect,
   useMemo,
   useState,
 } from 'react'
 
-import {
-  CalendarDays,
-  CalendarPlus,
-  Trash2,
-  Video,
-} from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 
 import {
   deleteEvent,
@@ -24,15 +20,15 @@ import {
   eventSortTime,
   formatEventDate,
   formatEventTime,
-  isPastEvent,
+  hasEventEnded,
 } from '../utils/eventDates'
 
-import { Btn, Chip, Empty, PageHead, StatusChip } from './EventAdminUI'
 import { cx } from '../utils/uiStyles'
+import { AdminHead, Choice, DateTile, Pill, SeatBar } from './ClubAdminUI'
+import { Btn, Chip, StatusChip } from './EventAdminUI'
 
 import { useRequestState } from '../hooks/useRequestState'
 
-import EventRegistrationProgress from './EventRegistrationProgress'
 
 type Props = {
   accessToken: string
@@ -49,8 +45,26 @@ type Tab =
 
 const labels = {
   upcoming: 'Upcoming',
-  review: 'Drafts & review',
+  review: 'In review',
   past: 'Past',
+} as const
+
+const emptyLists = {
+  upcoming: {
+    scene: 'easel',
+    title: 'A blank canvas',
+    text: 'Your next event starts here. What will it be?',
+  },
+  review: {
+    scene: 'tea',
+    title: 'All caught up',
+    text: 'No event is being written or waiting for approval.',
+  },
+  past: {
+    scene: 'album',
+    title: 'The album is still empty',
+    text: 'Once your events have happened, you can look back at them here.',
+  },
 } as const
 
 async function loadAllEvents(
@@ -231,7 +245,7 @@ const events = useMemo(
       upcoming: events.filter(
         event =>
           event.status === 'PUBLISHED' &&
-          !isPastEvent(event, now),
+          !hasEventEnded(event, now),
       ),
 
       review: events.filter(
@@ -244,7 +258,7 @@ const events = useMemo(
           ].includes(event.status) ||
           (
             event.status === 'CANCELLED' &&
-            !isPastEvent(event, now)
+            !hasEventEnded(event, now)
           ),
       ),
 
@@ -254,7 +268,7 @@ const events = useMemo(
             'PUBLISHED',
             'CANCELLED',
           ].includes(event.status) &&
-          isPastEvent(event, now),
+          hasEventEnded(event, now),
       ),
     }
   }, [
@@ -352,13 +366,13 @@ const events = useMemo(
     if (
       event.status === 'AWAITING_COLLABORATORS'
     ) {
-      return 'Waiting for collaboration consent or submission requirements.'
+      return 'Waiting for the invited clubs, or for missing details.'
     }
 
     if (
       event.status === 'PENDING_APPROVAL'
     ) {
-      return 'Waiting on the required supervisors and the Deanship.'
+      return 'Waiting for the supervisor and the Deanship.'
     }
 
     if (event.status === 'REJECTED') {
@@ -380,50 +394,22 @@ const events = useMemo(
 
   return (
     <>
-      <PageHead
+      <AdminHead
         eyebrow="Events"
-        title="Your events"
-        sub="Create, review and manage everything your club hosts."
+        title="Everything your club"
+        em="hosts"
         action={
-          <Btn
-            onClick={onCreate}
-            disabled={!onCreate}
-          >
-            <CalendarPlus size={17} />
-
-            New event
-          </Btn>
+          <Pill className="min-h-[50px] px-6 text-base" onClick={onCreate} disabled={!onCreate}>
+            <Plus size={17} aria-hidden="true" /> New event
+          </Pill>
         }
       />
 
-      <div
-        className="mb-6 flex flex-wrap gap-2"
-        role="tablist"
-        aria-label="Event status"
-      >
-        {(
-          Object.keys(labels) as Tab[]
-        ).map(k => (
-          <button
-            key={k}
-            type="button"
-            role="tab"
-            aria-selected={tab === k}
-            onClick={() => setTab(k)}
-            className={cx(
-              'rounded-full px-4 py-2 text-sm font-semibold transition',
-
-              tab === k
-                ? 'bg-ink text-paper'
-                : 'border border-ink/20 hover:bg-ink/10',
-            )}
-          >
-            {labels[k]}
-
-            <span className="ml-1 opacity-60">
-              {loading ? '—' : tabs[k].length}
-            </span>
-          </button>
+      <div role="group" aria-label="Which events" className="mb-5 mt-6 flex flex-wrap gap-2.5">
+        {(Object.keys(labels) as Tab[]).map(key => (
+          <Choice key={key} active={tab === key} onClick={() => setTab(key)}>
+            {labels[key]} · {loading ? '—' : tabs[key].length}
+          </Choice>
         ))}
       </div>
 
@@ -467,143 +453,86 @@ const events = useMemo(
           </Btn>
         </div>
       ) : list.length === 0 ? (
-        <Empty
-          title="Nothing here yet"
-          body={
-            tab === 'upcoming'
-              ? 'Published events appear here once all required approvals are in.'
-              : 'No events in this list.'
-          }
-          action={
-            tab === 'upcoming' && (
-              <Btn
-                onClick={onCreate}
-                disabled={!onCreate}
-              >
-                Create event
-              </Btn>
-            )
-          }
-        />
-      ) : (
-        <ul
-          className="space-y-3"
-          aria-busy={refreshing}
+        <EmptyScene
+          {...emptyLists[tab]}
+          size="lg"
         >
-          {list.map(e => {
-            const published =
-              e.status === 'PUBLISHED'
-
-            const cancelled =
-              e.status === 'CANCELLED'
-
+          {tab === 'upcoming' && (
+            <Btn onClick={onCreate} disabled={!onCreate}>
+              Create event
+            </Btn>
+          )}
+        </EmptyScene>
+      ) : (
+        <ul className="space-y-3.5" aria-busy={refreshing}>
+          {list.map(event => {
+            const live = event.status === 'PUBLISHED' || event.status === 'CANCELLED'
+            const taken = event.confirmedAttendeeCount ?? null
+            const editable = event.permissions.canEdit
+            const action = editable ? 'Edit' : tab === 'past' ? 'Open' : 'Manage'
             return (
               <li
-                key={e.id}
-                className="flex flex-col gap-4 rounded-3xl border border-ink/10 bg-card p-4 sm:flex-row sm:items-center"
+                key={event.id}
+                className="grid grid-cols-[84px_minmax(0,1fr)] items-center gap-x-6 gap-y-3.5 rounded-[26px] border border-ink/10 bg-card py-[18px] pl-[18px] pr-6 lg:min-h-[122px] lg:grid-cols-[84px_minmax(0,1fr)_210px_104px]"
               >
-                {e.imageUrl ? (
-                  <img
-                    src={e.imageUrl}
-                    alt=""
-                    className="h-24 w-full rounded-2xl object-cover sm:w-36"
-                  />
-                ) : (
-                  <div className="grid h-24 w-full shrink-0 place-items-center rounded-2xl bg-paper-2 text-ink-2 sm:w-36">
-                    <CalendarDays size={28} />
-                  </div>
-                )}
-
+                <DateTile eventId={event.id} date={event.startsAt ?? event.startDate} size={84} />
                 <button
                   type="button"
                   disabled={!onOpen}
-                  onClick={() => openEvent(e)}
-                  className="min-w-0 flex-1 text-left"
+                  onClick={() => openEvent(event)}
+                  className="min-w-0 rounded-lg text-left focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-rose"
                 >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <StatusChip
-                      status={e.status}
-                    />
-
-                    {e.deliveryMode === 'ONLINE' && (
-                      <Chip className="bg-lilac text-plum">
-                        <Video size={12} />
-
-                        Online
-                      </Chip>
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <StatusChip status={event.status} />
+                    {event.managementRole === 'COLLABORATOR' && (
+                      <Chip className="bg-lilac text-plum">Co-hosted</Chip>
                     )}
-
-                    {e.managementRole === 'COLLABORATOR' && (
-                      <Chip className="bg-paper-2 text-ink-2">
-                        Collaboration
-                      </Chip>
-                    )}
-                  </div>
-
-                  <p className="mt-2 truncate font-display text-3xl leading-none">
-                    {e.title}
-                  </p>
-
-                  <p className="mt-1 text-sm text-ink-2">
-                    {formatEventDate(e)}
-
-                    {' · '}
-
-                    {formatEventTime(e)}
-
-                    {' · '}
-
-                    {e.location || 'Location TBA'}
-                  </p>
-
-                    {published || cancelled ? (
-                    <EventRegistrationProgress
-  capacity={e.capacity}
-  registrationOpen={e.registrationOpen}
-  isFree={e.isFree}
-  confirmedCount={
-    e.confirmedAttendeeCount ?? null
-  }
-/>
-                    ) : (
-                    <p className="mt-3 text-sm text-ink-2">
-                      {reviewDescription(e)}
-                    </p>
-                  )}
+                  </span>
+                  <span className="mt-2 block break-words font-display text-3xl leading-none">{event.title}</span>
+                  <span className="mt-1.5 block text-sm text-ink-2">
+                    {formatEventDate(event)}, {formatEventTime(event)} ·{' '}
+                    {event.location || (event.deliveryMode === 'ONLINE' ? 'Online' : 'Place to be announced')}
+                  </span>
                 </button>
-
-                <div className="flex gap-2 sm:flex-col">
-                  <Btn
-                    size="sm"
-                    v="ghost"
-                    disabled={
-                      e.permissions.canEdit
-                        ? !onEdit && !onOpen
-                        : !onOpen
-                    }
-                    onClick={() =>
-                      editOrManage(e)
-                    }
+                <div className="col-span-2 min-w-0 text-sm lg:col-span-1">
+                  {!live ? (
+                    <p className="break-words">{reviewDescription(event)}</p>
+                  ) : event.registrationOpen ? (
+                    <>
+                      {event.capacity !== null && (
+                        <SeatBar taken={taken} capacity={event.capacity} />
+                      )}
+                      <p className={cx(event.capacity !== null && 'mt-2')}>
+                        <strong>{taken ?? '—'}</strong>
+                        {event.capacity !== null && ` of ${event.capacity}`} registered
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <strong>Open to everyone</strong>
+                      <p className="mt-0.5 text-ink-2">No registration</p>
+                    </>
+                  )}
+                </div>
+                <div className="col-span-2 flex gap-2 lg:col-span-1 lg:flex-col">
+                  <Pill
+                    className="flex-1"
+                    disabled={editable ? !onEdit && !onOpen : !onOpen}
+                    aria-label={`${action} ${event.title}`}
+                    onClick={() => editOrManage(event)}
                   >
-                    {e.permissions.canEdit
-                      ? 'Edit'
-                      : 'Manage'}
-                  </Btn>
-
-                  {e.permissions.canDelete && (
-                    <Btn
-                      size="sm"
-                      v="ghost"
-                      disabled={
-                        deletingId !== null
-                      }
-                      onClick={() =>
-                        void handleDelete(e)
-                      }
-                      aria-label="Delete draft"
+                    {action}
+                  </Pill>
+                  {event.permissions.canDelete && (
+                    <Pill
+                      tone="ghost"
+                      className="flex-1"
+                      disabled={deletingId !== null}
+                      aria-label={`Delete draft ${event.title}`}
+                      onClick={() => void handleDelete(event)}
                     >
-                      <Trash2 size={14} />
-                    </Btn>
+                      <Trash2 size={15} aria-hidden="true" /> Delete
+                    </Pill>
                   )}
                 </div>
               </li>

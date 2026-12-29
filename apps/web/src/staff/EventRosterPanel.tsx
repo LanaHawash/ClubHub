@@ -1,40 +1,14 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
-
 import { Download, Search } from 'lucide-react'
-
-import {
-  getEventRoster,
-  exportEventRoster,
-} from '../api/events'
-
-import type {
-  EventRoster,
-  EventRosterQuery,
-} from '../api/eventRoster.types.ts'
 
 import type {
   EventRegistrationStatus,
   EventParticipationType,
 } from '../api/eventRegistrations.types.ts'
-
-import {
-  useRequestState,
-} from '../hooks/useRequestState'
-
-import {
-  formatEventFee,
-} from '../utils/eventPresentation'
-
-import {
-  formatStudentEventDate,
-} from '../utils/studentEventPresentation'
-
-import { Btn, Panel } from './EventAdminUI'
+import { useEventRoster } from '../hooks/useEventRoster'
+import { formatEventFee } from '../utils/eventPresentation'
+import { formatStudentEventDate } from '../utils/studentEventPresentation'
 import { inputCls } from '../utils/uiStyles'
+import { Btn, Panel } from './EventAdminUI'
 
 type Props = {
   accessToken: string
@@ -42,165 +16,13 @@ type Props = {
   refreshVersion: number
 }
 
-const PAGE_SIZE = 20
-
-export default function EventRosterPanel({
-  accessToken,
-  eventId,
-  refreshVersion,
-}: Props) {
-  const [search, setSearch] = useState('')
-  const [status, setStatus] =
-    useState<EventRegistrationStatus | ''>('')
-
-  const [participation, setParticipation] =
-    useState<EventParticipationType | ''>('')
-
-  const [page, setPage] = useState(1)
-  const [retry, setRetry] = useState(0)
-  const [exporting, setExporting] = useState(false)
-  const [exportError, setExportError] = useState('')
-  const exportLock = useRef(false)
-
+export default function EventRosterPanel(props: Props) {
   const {
-    data,
-    loading,
-    error,
-    succeed,
-    fail,
-  } = useRequestState<EventRoster>(
-    JSON.stringify([
-      accessToken,
-      eventId,
-      search,
-      status,
-      participation,
-      page,
-      retry,
-      refreshVersion,
-    ]),
-  )
-
-  useEffect(() => {
-    const controller = new AbortController()
-
-    const query: EventRosterQuery = {
-      search: search.trim() || undefined,
-      status: status || undefined,
-      participationType: participation || undefined,
-      page,
-      limit: PAGE_SIZE,
-    }
-
-    let inProgress = false
-
-    async function load() {
-      if (inProgress || controller.signal.aborted) return
-
-      inProgress = true
-
-      try {
-        const result = await getEventRoster(
-          accessToken,
-          eventId,
-          query,
-          controller.signal,
-        )
-
-        if (!controller.signal.aborted) {
-          succeed(result)
-        }
-      } catch (cause) {
-        if (!controller.signal.aborted) {
-          fail(
-            cause instanceof Error
-              ? cause.message
-              : 'Unable to load registrations.',
-          )
-        }
-      } finally {
-        inProgress = false
-      }
-    }
-
-    const delay = window.setTimeout(
-      () => void load(),
-      250,
-    )
-
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void load()
-      }
-    }, 15000)
-
-    return () => {
-      controller.abort()
-      window.clearTimeout(delay)
-      window.clearInterval(interval)
-    }
-  }, [
-    accessToken,
-    eventId,
-    search,
-    status,
-    participation,
-    page,
-    succeed,
-    fail,
-  ])
-
-  async function downloadCsv() {
-    if (exportLock.current || !data || error) return
-
-    exportLock.current = true
-    setExporting(true)
-    setExportError('')
-
-    try {
-      const blob = await exportEventRoster(
-        accessToken,
-        eventId,
-        {
-          search: search.trim() || undefined,
-          status: status || undefined,
-          participationType: participation || undefined,
-        },
-      )
-
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-
-      link.href = url
-      link.download = 'event-roster.csv'
-
-      document.body.appendChild(link)
-
-      try {
-        link.click()
-      } finally {
-        link.remove()
-
-        window.setTimeout(() => {
-          URL.revokeObjectURL(url)
-        }, 1000)
-      }
-    } catch (cause) {
-      setExportError(
-        cause instanceof Error
-          ? cause.message
-          : 'Unable to export registrations.',
-      )
-    } finally {
-      exportLock.current = false
-      setExporting(false)
-    }
-  }
-
-  const totalPages = Math.max(
-    1,
-    Math.ceil((data?.total ?? 0) / PAGE_SIZE),
-  )
+    data, loading, error, retry,
+    search, setSearch, status, setStatus, participation, setParticipation,
+    page, setPage, totalPages,
+    exporting, exportError, downloadCsv,
+  } = useEventRoster(props)
 
   return (
     <Panel
@@ -296,7 +118,7 @@ export default function EventRosterPanel({
         <div role="alert" className="space-y-3">
           <p className="text-rose">{error}</p>
 
-          <Btn onClick={() => setRetry(n => n + 1)}>
+          <Btn onClick={retry}>
             Try again
           </Btn>
         </div>

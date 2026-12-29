@@ -162,7 +162,7 @@ function MessagingDialog({
 
         {error ? (
           <div className="space-y-3 p-5">
-            <p role="alert" className="text-sm text-[#8a1f47]">
+            <p role="alert" className="text-sm text-[#6e1630]">
               {error}
             </p>
 

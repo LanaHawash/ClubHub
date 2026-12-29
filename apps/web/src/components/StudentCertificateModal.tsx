@@ -81,7 +81,7 @@ function CertificateDialog({ accessToken, certificateId, onClose }: StudentCerti
         </header>
         {error ? (
           <div className="space-y-3 p-5">
-            <p role="alert" className="text-sm text-[#8a1f47]">{error}</p>
+            <p role="alert" className="text-sm text-[#6e1630]">{error}</p>
             <Btn v="ghost" onClick={retry}>Retry</Btn>
           </div>
         ) : !detail ? (
@@ -169,7 +169,7 @@ function IssuedDocument({ accessToken, certificateId, legacy }: Omit<StudentCert
     <>
       {error ? (
         <div className="space-y-2">
-          <p role="alert" className="text-sm text-[#8a1f47]">{error}</p>
+          <p role="alert" className="text-sm text-[#6e1630]">{error}</p>
           <Btn v="ghost" size="sm" onClick={() => { setError(''); setAttempt(n => n + 1) }}>Retry PDF</Btn>
         </div>
       ) : pdf ? legacy && (

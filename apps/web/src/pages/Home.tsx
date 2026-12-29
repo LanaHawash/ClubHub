@@ -1,3 +1,4 @@
+import EmptyScene from '../components/EmptyScene'
 import { useEffect, useState } from 'react'
 import { ArrowRight, Clock, MapPin, ChevronLeft, ChevronRight } from 'lucide-react'
 import ClubCard from '../components/ClubCard'
@@ -35,10 +36,12 @@ import {
 import {
   useStudentEventQuote,
 } from '../hooks/useStudentEventQuote'
+import Stage from '../components/regulars/Stage'
 import HomeAnnouncements from '../components/HomeAnnouncements'
 type HomeProps = {
   onSignIn: () => void
   onEvents: () => void
+  onPastEvents: () => void
   onClubClick: (clubId: string) => void
   isSignedIn: boolean
   accessToken?: string | null
@@ -49,6 +52,7 @@ type HomeProps = {
 export default function Home({
   onSignIn,
   onEvents,
+  onPastEvents,
   onClubClick,
   isSignedIn,
   accessToken = null,
@@ -101,6 +105,19 @@ const mapped = data
   void loadEvents()
   return () => controller.abort()
 }, [])
+const noEvents = !eventsLoading && !eventsError && upcomingEvents.length === 0
+
+const fullCalendar = (
+  <button
+    type="button"
+    onClick={onEvents}
+    className="inline-flex items-center gap-2 rounded-full border border-ink/20 px-5 py-3 text-sm font-semibold text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-plum"
+  >
+    Full calendar
+    <ArrowRight size={16} aria-hidden="true" />
+  </button>
+)
+
 const featuredEvents = upcomingEvents
   .slice(0, 3)
   .map(event => {
@@ -269,7 +286,7 @@ function changeSlide(direction: number) {
       className="absolute -left-40 top-10 size-[36rem] rounded-full bg-rose/25 blur-3xl"
     />
 
-    <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-5 pb-20 pt-14 sm:px-8 lg:grid-cols-[1.1fr_1fr] lg:pb-28 lg:pt-20">    
+    <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-5 pb-12 pt-14 sm:px-8 lg:grid-cols-[1.1fr_1fr] lg:pb-14 lg:pt-20">    
         <div>
       <div key={featuredEventData.id} className="anim-rise">
         <p className="mb-6 flex items-center gap-2 font-mono text-xs uppercase tracking-[0.2em] text-butter">
@@ -290,12 +307,12 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
 
        <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-white/80">
           <span className="inline-flex items-center gap-2">
-            <Clock size={16} aria-hidden="true" className="text-rose" />
+            <Clock aria-hidden="true" className="size-6 shrink-0 rounded-full bg-paper p-1 text-rose" />
 {featuredEventData.dateLabel}, {featuredEventData.time}
           </span>
 
           <span className="inline-flex items-center gap-2">
-            <MapPin size={16} aria-hidden="true" className="text-rose" />
+            <MapPin aria-hidden="true" className="size-6 shrink-0 rounded-full bg-paper p-1 text-rose" />
             {featuredEventData.location}
           </span>
           <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-1 text-xs font-semibold">
@@ -410,6 +427,56 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
     </div>
     </section>
     ) : (
+  !eventsLoading && !eventsError ? (
+  <section className="grain relative overflow-hidden bg-plum text-white">
+    <div className="relative mx-auto grid max-w-7xl items-center gap-10 px-5 pb-12 pt-14 sm:px-8 lg:grid-cols-[1.1fr_1fr] lg:pb-14 lg:pt-20">
+      <div>
+        <p className="font-mono text-xs uppercase tracking-[0.2em] text-butter">
+          Between shows
+        </p>
+
+        <h1 className="mt-6 font-display text-6xl leading-[0.93] sm:text-7xl xl:text-8xl">
+          The stage is <em className="text-butter">warming up</em>
+        </h1>
+
+        <p className="mt-6 max-w-lg text-lg text-white/75">
+          No events are planned right now. Find your club, so you hear first when one is.
+        </p>
+
+        <div className="mt-9 flex flex-wrap gap-3">
+          <button
+            type="button"
+            onClick={() => document.getElementById('clubs')?.scrollIntoView()}
+            className="inline-flex items-center gap-2 rounded-full bg-butter px-6 py-3 font-semibold text-ink transition hover:-translate-y-0.5"
+          >
+            Find a club
+            <ArrowRight size={18} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onPastEvents}
+            className="rounded-full border border-white/40 px-6 py-3 font-semibold transition-colors hover:bg-white hover:text-ink"
+          >
+            See past events
+          </button>
+        </div>
+      </div>
+
+      <div className="relative mx-auto w-full max-w-md lg:max-w-[520px]">
+        <div className="overflow-hidden rounded-t-[16rem] rounded-b-3xl">
+          <Stage />
+        </div>
+        <p
+          aria-hidden="true"
+          className="absolute -left-3 bottom-10 -rotate-4 rounded-2xl bg-butter px-6 py-3 font-display text-5xl leading-none text-ink shadow-xl sm:-left-6"
+        >
+          Soon
+        </p>
+      </div>
+    </div>
+  </section>
+  ) : (
   <section className="grain relative overflow-hidden bg-plum px-6 py-20 text-white">
     <div className="mx-auto max-w-7xl">
       <p className="mb-6 font-mono text-xs uppercase tracking-[0.2em] text-butter">
@@ -438,16 +505,19 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
       </button>
     </div>
   </section>
+)
 )}
-    <HomeAnnouncements
-  accessToken={announcementAccessToken}
-/>
+    <div className="border-b border-ink/10 bg-paper-2/60 py-10">
+      <div className="mx-auto max-w-7xl px-5 sm:px-8">
+        <HomeAnnouncements accessToken={announcementAccessToken} />
+      </div>
+    </div>
     {/* Club discovery section */}
 <section
   id="clubs"
-  className="relative overflow-hidden bg-paper pt-10 pb-16 md:pt-14"
+  className="relative overflow-hidden bg-paper pt-10 pb-10 md:pt-14 md:pb-12"
 >
-  <div className="relative z-10 mx-auto max-w-7xlpx-5 sm:px-8">
+  <div className="relative z-10 mx-auto max-w-7xl px-5 sm:px-8">
 
     <p className="mb-4 font-mono text-xs uppercase tracking-[0.2em] text-rose">
       Find your club
@@ -474,7 +544,7 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
             id: 'faculty',
             number: '02',
             title: 'By faculty',
-            description: 'Communities for a wholefaculty.',
+            description: 'Communities for a whole faculty.',
           },
           {
             id: 'general',
@@ -534,9 +604,11 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
             ))}
           </div>
         ) : (
-          <p className="rounded-3xl border border-dashed border-ink/20 p-10 text-center text-ink-2">
-            No clubs in this category yet.
-          </p>
+          <EmptyScene
+            scene="search"
+            title="Nobody here yet"
+            text="No clubs in this category yet. Try another one."
+          />
         )
       )}
     </div>
@@ -548,7 +620,7 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
   <section id="events" className="bg-card">
     <div className="mx-auto max-w-7xl px-5 sm:px-8">
 
-      <div className="pb-6 pt-20 md:pt-24">
+      <div className="pb-6 pt-10 md:pt-12">
 
         <p className="mb-3 font-mono text-xs uppercase tracking-[0.2em] text-rose">
           Events feed
@@ -559,16 +631,24 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
           <em className="text-rose">on campus</em>
         </h2>
 
+        {noEvents ? (
+          <EmptyScene
+            scene="excited"
+            size="lg"
+            bare
+            className="pb-6 pt-4"
+            title="No events yet. That is okay!"
+            text="The clubs are planning. New events show up here first."
+          >
+            {fullCalendar}
+          </EmptyScene>
+        ) : (
         <div className="mt-10 grid gap-5 md:grid-cols-3">
   {eventsLoading ? (
     <p className="text-sm text-ink-2">Loading upcoming events...</p>
   ) : eventsError ? (
     <p role="alert" className="text-sm text-rose">
       Unable to load upcoming events: {eventsError}
-    </p>
-  ) : upcomingEvents.length === 0 ? (
-    <p className="text-sm text-ink-2">
-      No upcoming events available.
     </p>
   ) : (
     upcomingEvents.slice(0, 3).map((event) => (
@@ -587,24 +667,19 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
     ))
   )}
 </div>
+        )}
 
       </div>
 
     </div>
   </section>
   {/* Event feed â€” structure from Figma Home.tsx */}
+{!noEvents && (
 <section className="bg-card pb-16 pt-6">
   <div className="mx-auto max-w-7xl px-5 sm:px-8">
 
     <div className="mb-6 flex justify-end">
-  <button
-    type="button"
-    onClick={onEvents}
-    className="inline-flex items-center gap-2 rounded-full border border-ink/20 px-5 py-3 text-sm font-semibold text-ink transition-colors hover:border-ink hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-plum"
-  >
-    Full calendar
-    <ArrowRight size={16} aria-hidden="true" />
-  </button>
+  {fullCalendar}
 </div>
 
 <EventFeed
@@ -614,11 +689,11 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
     const event = upcomingEvents.find((item) => item.id === id)
     if (event) setSelectedEvent(event)
   }}
-  emptyMessage="No upcoming events available."
 />
 
   </div>
 </section>
+)}
 
 
 

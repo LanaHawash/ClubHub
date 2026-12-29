@@ -199,6 +199,8 @@ test('E exact history actions, metadata, audience, predecessor and successor', a
       (await card.getByRole('button').allTextContents()).map((x) => x.trim()),
       buttons,
     )
+    // Account and replacement codes sit behind this so they are not in the way.
+    await card.getByText('Record details').click()
     const body = await card.innerText()
     for (const value of [
       'Policy',

@@ -168,7 +168,7 @@ export function Field({ label, hint, err, children }: { label: string; hint?: st
       <span className="mb-1.5 block text-sm font-semibold">{label}</span>
       {children}
       {hint && !err && <span className="mt-1.5 block text-xs text-ink-2">{hint}</span>}
-      {err && <span role="alert" className="mt-1.5 block text-sm font-medium text-[#8a1f47]">{err}</span>}
+      {err && <span role="alert" className="mt-1.5 block text-sm font-medium text-[#6e1630]">{err}</span>}
     </label>
   );
 }

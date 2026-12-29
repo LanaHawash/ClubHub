@@ -4,9 +4,9 @@ import {
   useState,
 } from 'react'
 
-import {
-  Btn,
-} from '../components/PaymentUI'
+import type { ClubMember } from '../api/clubMembers.types'
+import { amountText, formatAdminDate } from '../utils/clubAdminFormat'
+import { PersonPhoto, Pill, SoftBlock, SoftRow } from './ClubAdminUI'
 
 import {
   getPendingCashPayments,
@@ -24,31 +24,19 @@ type Props = {
   accessToken: string
   clubId: string
   clubName: string
+
+  /** Used to show photos of students who were members before. */
+  members: ClubMember[]
   onPaymentConfirmed: () => void
 }
 
-function formatDate(value: string) {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Hebron',
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(new Date(value))
-}
 
-function formatAmount(
-  amount: string,
-  currency: string,
-) {
-  return `${Number(amount).toLocaleString('en-US', {
-    maximumFractionDigits: 2,
-  })} ${currency}`
-}
 
 export default function ClubMemberApplications({
   accessToken,
   clubId,
   clubName,
+  members,
   onPaymentConfirmed,
 }: Props) {
   const [payments, setPayments] =
@@ -212,116 +200,70 @@ export default function ClubMemberApplications({
     }
   }
 
+  const photos = new Map(
+    members.map(member => [member.universityId, member.profilePhotoUrl]),
+  )
+
   return (
-    <section className="mb-6 rounded-3xl border border-ink/10 bg-card p-5 sm:p-6">
-
-      <div className="mb-4 flex items-center justify-between gap-3">
-
-        <h2 className="font-display text-2xl leading-none">
-          Applications
-        </h2>
-
-      </div>
-
+    <>
       {loading && (
-        <p role="status" className="text-ink-2">
-          Loading applications...
-        </p>
+        <p role="status" className="mt-6 text-ink-2">Loading membership fees…</p>
       )}
-
       {error && (
-        <div>
-
-          <p role="alert" className="text-sm text-rose">
-            {error}
-          </p>
-
-          <Btn
-            type="button"
-            size="sm"
-            v="ghost"
-            className="mt-3"
-            onClick={refresh}
-          >
-            Try again
-          </Btn>
-
+        <div className="mt-6 rounded-[26px] border border-rose/30 bg-card p-6">
+          <p role="alert" className="text-[#6e1630]">{error}</p>
+          <Pill tone="ghost" className="mt-3" onClick={refresh}>Try again</Pill>
         </div>
       )}
-
       {success && !error && (
-        <p
-          role="status"
-          className="mb-3 rounded-xl bg-mint/40 px-3 py-2 text-sm"
-        >
+        <p role="status" className="mt-6 rounded-[22px] bg-mint px-6 py-4 font-semibold text-[#16342a]">
           {success}
         </p>
       )}
-
-      {!loading && !error && (
-        payments.length === 0 ? (
-          <p className="text-ink-2">
-            No applications waiting.
-          </p>
-        ) : (
-          <ul className="divide-y divide-ink/10">
-
-            {payments.map(payment => (
-              <li
-                key={payment.paymentId}
-                className="flex flex-wrap items-center gap-3 py-3"
-              >
-
-                <div className="min-w-0 flex-1">
-
-                  <p className="font-semibold">
-                    {payment.student.fullName}
-                  </p>
-
-                  <p className="text-sm text-ink-2">
-
-                    {payment.feeType === 'RENEWAL'
-                      ? 'Renewal'
-                      : 'First-time membership'}
-
-                    {' · pays '}
-
-                    {formatAmount(
-                      payment.amount,
-                      payment.currency,
-                    )}
-
-                    {' in person by '}
-
-                    {formatDate(
-                      payment.paymentDeadlineAt,
-                    )}
-
-                  </p>
-
+      {!loading && !error && payments.length === 0 && !success && (
+        <p className="mt-6 rounded-[22px] bg-mint px-6 py-4 font-semibold text-[#16342a]">
+          No membership fees are waiting to be collected.
+        </p>
+      )}
+      {!loading && !error && payments.length > 0 && (
+        <SoftBlock
+          className="mt-6"
+          title="Membership fees to collect"
+          count={payments.length}
+          rows={payments.length}
+          intro="Membership starts once you confirm the cash."
+        >
+          {payments.map(payment => {
+            const { fullName, universityId } = payment.student
+            return (
+              <SoftRow key={payment.paymentId}>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <div className="flex min-w-0 flex-[1_1_240px] items-center gap-3">
+                    <PersonPhoto name={fullName} photoUrl={photos.get(universityId)} seed={universityId} size={48} />
+                    <div className="min-w-0">
+                      <p className="break-words text-lg font-bold leading-snug text-rose">{fullName}</p>
+                      <p className="text-sm">
+                        {payment.feeType === 'RENEWAL' ? 'Renewal' : 'First time'},{' '}
+                        {amountText(payment.amount)} ILS, pay by {formatAdminDate(payment.paymentDeadlineAt)}
+                      </p>
+                    </div>
+                  </div>
+                  <Pill
+                    disabled={submitting}
+                    aria-label={`Cash received from ${fullName}`}
+                    onClick={() => {
+                      setSuccess(null)
+                      setConfirmationError(null)
+                      setSelectedPayment(payment)
+                    }}
+                  >
+                    Cash received
+                  </Pill>
                 </div>
-
-                <Btn
-                  type="button"
-                  size="sm"
-                  v="butter"
-                  disabled={submitting}
-                  onClick={() => {
-                    setSuccess(null)
-
-                    setConfirmationError(null)
-
-                    setSelectedPayment(payment)
-                  }}
-                >
-                  Confirm payment
-                </Btn>
-
-              </li>
-            ))}
-
-          </ul>
-        )
+              </SoftRow>
+            )
+          })}
+        </SoftBlock>
       )}
 
       {selectedPayment && !error && (
@@ -337,7 +279,6 @@ export default function ClubMemberApplications({
           }}
         />
       )}
-
-    </section>
+    </>
   )
 }

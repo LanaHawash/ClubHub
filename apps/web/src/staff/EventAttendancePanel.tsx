@@ -1,7 +1,4 @@
-import {
-  useRef,
-  useState,
-} from 'react'
+import { useState } from 'react'
 
 import {
   CheckCircle2,
@@ -11,16 +8,11 @@ import {
   Users,
 } from 'lucide-react'
 
-import {
-  recordManualAttendance,
-  finalizeEventAttendance,
-} from '../api/eventAttendance'
-
 import type {
-  EventAttendanceParticipant,
   EventAttendanceStatus,
 } from '../api/eventAttendance.types'
 
+import { useAttendanceActions } from '../hooks/useAttendanceActions'
 import {
   useEventAttendance,
 } from '../hooks/useEventAttendance'
@@ -68,7 +60,7 @@ const ATTENDANCE_STYLES:
       'bg-ink/5 text-ink-2',
 
     ABSENT:
-      'bg-rose-soft text-[#8a1f47]',
+      'bg-rose-soft text-[#6e1630]',
   }
 
 function FilterPills<T extends string>({ label, options, value, onChange }: {
@@ -113,12 +105,18 @@ export default function EventAttendancePanel(props: Props) {
   return <AttendancePanelView {...props} resource={resource} />
 }
 
-export function AttendancePanelView({
+function AttendancePanelView({
   accessToken,
   eventId,
   resource,
 }: Props & { resource: ReturnType<typeof useEventAttendance> }) {
-  const { data, loading, error, refresh } = resource
+  const {
+    data, loading, error, refresh,
+    busy, actionError, success, setCheckInBusy,
+    finalized, issued, canRecordAttendance,
+    recordingAllowed, manualAllowed, canFinalize,
+    updateAttendance, finalizeAttendance,
+  } = useAttendanceActions({ accessToken, eventId, resource })
 
   const [search, setSearch] =
     useState('')
@@ -128,55 +126,6 @@ export function AttendancePanelView({
 
   const [participationFilter, setParticipationFilter] =
     useState<ParticipationFilter>('ALL')
-
-  const [busy, setBusy] =
-    useState<string | null>(null)
-
-  const [actionError, setActionError] =
-    useState('')
-
-  const [success, setSuccess] =
-    useState('')
-
-  const actionLock = useRef(false)
-
-  const [checkInBusy, setCheckInBusy] =
-  useState(false)
-
-  const finalized =
-    Boolean(data?.attendanceFinalizedAt)
-
-  const issued =
-    Boolean(data?.certificatesIssuedAt)
-
-    const canRecordAttendance =
-  data?.access === 'PRIMARY_ADMIN' ||
-  data?.access === 'COLLABORATOR_ADMIN'
-
- const recordingAllowed =
-  Boolean(
-    canRecordAttendance &&
-    data?.recordingOpen &&
-    !finalized &&
-    !issued &&
-    !loading &&
-    !error,
-  )
-
-  const manualAllowed =
-    recordingAllowed &&
-    data?.deliveryMode === 'ONLINE'
-
- const canFinalize =
-  Boolean(
-    data?.canFinalize &&
-    data.access === 'PRIMARY_ADMIN' &&
-    !finalized &&
-    !issued &&
-    !loading &&
-    !error &&
-    !checkInBusy,
-  )
 
   const normalizedSearch =
     search.trim().toLowerCase()
@@ -206,105 +155,6 @@ export function AttendancePanelView({
         matchesParticipation
       )
     })
-
-  async function updateAttendance(
-    participant: EventAttendanceParticipant,
-    present: boolean,
-  ) {
-    if (
-      actionLock.current ||
-      !manualAllowed
-    ) {
-      return
-    }
-
-    actionLock.current = true
-
-    setBusy(participant.registrationId)
-    setActionError('')
-    setSuccess('')
-
-    try {
-      await recordManualAttendance(
-        accessToken,
-        eventId,
-        {
-          registrationId:
-            participant.registrationId,
-
-          present,
-        },
-      )
-
-      setSuccess(
-        present
-          ? 'Attendance recorded successfully.'
-          : 'Attendance corrected successfully.',
-      )
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : 'Unable to update attendance.',
-      )
-    } finally {
-      refresh()
-
-      actionLock.current = false
-      setBusy(null)
-    }
-  }
-
-  async function finalizeAttendance() {
-    if (
-      actionLock.current ||
-      !canFinalize
-    ) {
-      return
-    }
-
-    const confirmed = window.confirm(
-      'Finalize attendance for this event? ' +
-      'Participants without recorded attendance ' +
-      'will be marked absent. Attendance cannot ' +
-      'be changed after finalization.',
-    )
-
-    if (!confirmed) {
-      return
-    }
-
-    actionLock.current = true
-
-    setBusy('FINALIZE')
-    setActionError('')
-    setSuccess('')
-
-    try {
-      const result =
-        await finalizeEventAttendance(
-          accessToken,
-          eventId,
-        )
-
-      setSuccess(
-        result.alreadyFinalized
-          ? 'Attendance was already finalized.'
-          : `Attendance finalized. ${result.presentCount} present, ${result.absentCount} absent.`,
-      )
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : 'Unable to finalize attendance.',
-      )
-    } finally {
-      refresh()
-
-      actionLock.current = false
-      setBusy(null)
-    }
-  }
 
  return (
   <>
@@ -365,7 +215,7 @@ export function AttendancePanelView({
       {actionError && (
         <p
           role="alert"
-          className="mb-4 rounded-xl bg-rose-soft p-3 text-sm text-[#8a1f47]"
+          className="mb-4 rounded-xl bg-rose-soft p-3 text-sm text-[#6e1630]"
         >
           {actionError}
         </p>

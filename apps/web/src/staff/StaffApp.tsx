@@ -18,9 +18,7 @@ import SupervisorClubsPage from './SupervisorClubsPage'
 import StaffApprovals from './StaffApprovals'
 import DeanshipOverview from './DeanshipOverview'
 import SupervisorOverview from './SupervisorOverview'
-import EventRevisionInbox from './EventRevisionInbox'
-import { PageHead } from './EventAdminUI'
-import DashboardNotifications from '../components/DashboardNotifications'
+import StaffNotifications from './StaffNotifications'
 
 import {
   useEventNotifications,
@@ -30,6 +28,9 @@ import {
 import {
   useStaffEventApprovals,
 } from '../hooks/useStaffEventApprovals'
+
+import { useStaffRequests } from '../hooks/useStaffRequests'
+import { staffName } from '../utils/staffRequests'
 
 type StaffRole = 'DEANSHIP' | 'SUPERVISOR'
 
@@ -63,7 +64,10 @@ export default function StaffApp({
   useStaffEventApprovals(accessToken)
   const notifications =
   useEventNotifications(accessToken)
-  const [selectedApprovalId, setSelectedApprovalId] =
+  const isDeanship = role === 'DEANSHIP'
+  const requests =
+  useStaffRequests(accessToken, isDeanship, eventApprovals)
+  const [selectedRequest, setSelectedRequest] =
   useState<string | null>(null)
 
 
@@ -71,25 +75,47 @@ export default function StaffApp({
   const [selectedClubId, setSelectedClubId] =
   useState<string | null>(null) 
 
+  // The money list on the overview opens a club straight on its finances.
+  const [clubTab, setClubTab] =
+    useState<'overview' | 'finance'>('overview')
+
+  function openClubMoney(clubId: string) {
+    openSection('clubs')
+    setSelectedClubId(clubId)
+    setClubTab('finance')
+  }
+
+  const cancelAsked = requests.items
+    .filter(item => item.kind === 'cancellation')
+    .map(item => item.eventId)
+
     function openClubManagement(clubId: string) {
       setSelectedClubId(clubId)
       window.scrollTo(0, 0)
     }
 
     function backToClubs() {
+      setClubTab('overview')
       setSelectedClubId(null)
       window.scrollTo(0, 0)
     }
 
-  const isDeanship = role === 'DEANSHIP'
+  function openSection(next: Section) {
+    setSection(next)
+    setSelectedRequest(null)
+    setSelectedClubId(null)
+    setClubTab('overview')
+    window.scrollTo(0, 0)
+  }
 
-  // Use the account email until the supervisor profile
-  // is available from the API.
-  const firstName = name?.trim().split(/\s+/)[0]
+  function openRequest(key: string | null) {
+    setSection('approvals')
+    setSelectedRequest(key)
+    window.scrollTo(0, 0)
+  }
 
-  const displayName = isDeanship
-    ? 'Deanship'
-    : firstName || 'Supervisor'
+  const person = staffName(name)
+  const displayName = isDeanship ? 'Deanship' : person.full
 
   const navigation: {
   key: Section
@@ -132,15 +158,6 @@ export default function StaffApp({
     : []),
 ]as const
 
-  const currentSection = navigation.find(
-    (item) => item.key === section,
-  )
-
-  const initials = displayName
-    .replace(/^(Prof\.|Dr\.)\s+/i, '')
-    .charAt(0)
-    .toUpperCase()
-
   return (
     <div className="min-h-screen bg-paper text-ink lg:grid lg:grid-cols-[17rem_1fr]">
       {/* STAFF SIDEBAR */}
@@ -153,12 +170,12 @@ export default function StaffApp({
               {isDeanship ? (
                 <Users size={22} aria-hidden="true" />
               ) : (
-                initials
+                person.initials
               )}
             </span>
 
             <div className="min-w-0">
-              <p className="truncate font-display text-2xl leading-none">
+              <p className="break-words font-display text-2xl leading-none">
                 {displayName}
               </p>
 
@@ -180,11 +197,7 @@ export default function StaffApp({
                 <button
                   key={key}
                   type="button"
-onClick={() => {
-  setSection(key)
-  setSelectedClubId(null)
-  setSelectedApprovalId(null)
-}}
+                  onClick={() => openSection(key)}
                   aria-current={active ? 'page' : undefined}
                   className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-semibold transition ${
                     active
@@ -201,21 +214,21 @@ onClick={() => {
   notifications.unreadCount > 0 && (
     <span
       aria-label={`${notifications.unreadCount} unread event notifications`}
-      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white"
+      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white ring-[1.5px] ring-paper"
     >
       {notifications.unreadCount}
     </span>
   )}
 
 {key === 'approvals' &&
-  !eventApprovals.loading &&
-  !eventApprovals.error &&
-  eventApprovals.pendingCount > 0 && (
+  !requests.loading &&
+  !requests.error &&
+  requests.count > 0 && (
     <span
-      aria-label={`${eventApprovals.pendingCount} pending approvals`}
-      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white"
+      aria-label={`${requests.count} pending approvals`}
+      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white ring-[1.5px] ring-paper"
     >
-      {eventApprovals.pendingCount}
+      {requests.count}
     </span>
   )}
                 </button>
@@ -248,193 +261,94 @@ onClick={() => {
 
       {/* MAIN CONTENT */}
 <main className="min-w-0 px-5 py-10 sm:px-8 lg:px-12">
-{isDeanship && section === 'overview' ? (
-  <div className="anim-rise">
-
-    <DeanshipOverview
-      key={accessToken}
-      accessToken={accessToken}
-      approvals={eventApprovals}
-      onOpenApprovals={() => {
-        setSelectedApprovalId(null)
-        setSection('approvals')
-        window.scrollTo(0, 0)
-      }}
-      onOpenSupervisors={() => {
-        setSelectedClubId(null)
-        setSection('supervisors')
-        window.scrollTo(0, 0)
-      }}
-    />
-
-    <div className="mt-10 flex gap-4 text-sm font-semibold text-ink-2 lg:hidden">
-      <button
-        type="button"
-        onClick={onStudentSite}
-      >
-        Student site
-      </button>
-
-      <button
-        type="button"
-        onClick={onSignOut}
-      >
-        Sign out
-      </button>
-    </div>
-
-  </div>
-) : !isDeanship && section === 'overview' ? (
-  <div className="anim-rise">
-
-    <SupervisorOverview
-      key={accessToken}
-      accessToken={accessToken}
-      name={name}
-      approvals={eventApprovals}
-      onOpenApprovals={() => {
-        setSelectedApprovalId(null)
-        setSection('approvals')
-        window.scrollTo(0, 0)
-      }}
-      onOpenClub={clubId => {
-        setSelectedClubId(clubId)
-        setSection('clubs')
-        window.scrollTo(0, 0)
-      }}
-    />
-
-    <div className="mt-10 flex gap-4 text-sm font-semibold text-ink-2 lg:hidden">
-      <button
-        type="button"
-        onClick={onStudentSite}
-      >
-        Student site
-      </button>
-
-      <button
-        type="button"
-        onClick={onSignOut}
-      >
-        Sign out
-      </button>
-    </div>
-
-  </div>
-) : section === 'notifications' ? (
-  <div className="mx-auto max-w-5xl anim-rise">
-    <PageHead eyebrow="Notification center" title="Requests for you" />
-    <DashboardNotifications
-      key={`staff-notifications:${accountId}`}
-      accessToken={accessToken}
-      notifications={notifications}
-      context={{ mode: 'staff', accountId }}
-    />
-  </div>
-) : section === 'approvals' ? (
-  <div className="mx-auto max-w-5xl anim-rise">
-<StaffApprovals
-  key={`${role}:${accessToken}:${selectedApprovalId ?? 'all'}`}
-  accessToken={accessToken}
-  approvals={eventApprovals}
-  selectedApprovalId={selectedApprovalId}
-/>
-
-<div className="mt-6">
-  <EventRevisionInbox
-    key={JSON.stringify([accountId, accessToken])}
-    accessToken={accessToken}
-    accountId={accountId}
-  />
-</div>
-
-    <div className="mt-10 flex gap-4 text-sm font-semibold text-ink-2 lg:hidden">
-      <button
-        type="button"
-        onClick={onStudentSite}
-      >
-        Student site
-      </button>
-
-      <button
-        type="button"
-        onClick={onSignOut}
-      >
-        Sign out
-      </button>
-    </div>
-  </div>
-) : isDeanship && section === 'announcements' ? (
-  <AnnouncementsManagementPage
-    key={JSON.stringify([accountId, accessToken])}
-    accessToken={accessToken}
-  />
-) : isDeanship && section === 'supervisors' ? (
-  <SupervisorsPage accessToken={accessToken} />
-) : !isDeanship && section === 'clubs' ? (
-  <SupervisorClubsPage
-    key={`${accessToken}:${selectedClubId ?? 'all'}`}
-    accessToken={accessToken}
-    initialClubId={selectedClubId}
-  />
-) : isDeanship && section === 'clubs' ? (
-          selectedClubId ? (
-            <ClubManagementDetailPage
-              clubId={selectedClubId}
-              accessToken={accessToken}
-              onBack={backToClubs}
-            />
-          ) : (
-            <ClubsManagementPage
-              accessToken={accessToken}
-              onClubSelect={openClubManagement}
-            />
-          )
-        ) : (
-          <>
-        <div className="mx-auto max-w-5xl anim-rise">
-
-          <p className="mb-3 font-mono text-xs uppercase tracking-[0.2em] text-rose">
-            {isDeanship ? 'Deanship' : 'Supervisor'}
-          </p>
-
-          <h1 className="font-display text-5xl leading-tight sm:text-6xl">
-            {section === 'overview' ? (
-              <>
-                Good to see you,{' '}
-                <em className="text-rose">
-                  {isDeanship
-                    ? "Dean's office"
-                    : displayName}
-                </em>
-                .
-              </>
+        {section === 'overview' ? (
+          <div className="mx-auto max-w-[66rem] anim-rise">
+            {isDeanship ? (
+              <DeanshipOverview
+                accessToken={accessToken}
+                requests={requests}
+                onOpenApprovals={() => openRequest(null)}
+                onReview={openRequest}
+                onOpenSupervisors={() => openSection('supervisors')}
+                onOpenClubs={() => openSection('clubs')}
+                onOpenClubMoney={openClubMoney}
+              />
             ) : (
-              currentSection?.label
+              <SupervisorOverview
+                accessToken={accessToken}
+                name={name}
+                requests={requests}
+                onOpenApprovals={() => openRequest(null)}
+                onReview={openRequest}
+                onOpenClub={clubId => {
+                  openSection('clubs')
+                  setSelectedClubId(clubId)
+                }}
+                onOpenClubMoney={openClubMoney}
+              />
             )}
-          </h1>
-
-          <p className="mt-3 text-ink-2">
-            {section === 'overview'
-              ? isDeanship
-                ? 'Every club, every event waiting on a decision, and who supervises what.'
-                : 'Only the clubs assigned to you appear here.'
-              : 'This section will be connected to its corresponding Figma screen and ClubHub API.'}
-          </p>
-        </div>
+          </div>
+        ) : section === 'notifications' ? (
+          <div className="mx-auto max-w-[66rem] anim-rise">
+            <StaffNotifications
+              key={accountId}
+              accessToken={accessToken}
+              accountId={accountId}
+              notifications={notifications}
+              requests={requests}
+              onReview={openRequest}
+            />
+          </div>
+        ) : section === 'approvals' ? (
+          <div className="mx-auto max-w-[66rem] anim-rise">
+            <StaffApprovals
+              key={accountId}
+              accessToken={accessToken}
+              accountId={accountId}
+              isDeanship={isDeanship}
+              approvals={eventApprovals}
+              requests={requests}
+              selected={selectedRequest}
+              onSelect={openRequest}
+            />
+          </div>
+        ) : section === 'announcements' ? (
+          <AnnouncementsManagementPage
+            key={JSON.stringify([accountId, accessToken])}
+            accessToken={accessToken}
+          />
+        ) : section === 'supervisors' ? (
+          <SupervisorsPage accessToken={accessToken} />
+        ) : !isDeanship ? (
+          <SupervisorClubsPage
+            key={`${accessToken}:${selectedClubId ?? 'all'}`}
+            accessToken={accessToken}
+            initialClubId={selectedClubId}
+            initialTab={clubTab}
+            cancelAsked={cancelAsked}
+            onEventChanged={requests.refresh}
+          />
+        ) : selectedClubId ? (
+          <ClubManagementDetailPage
+            clubId={selectedClubId}
+            accessToken={accessToken}
+            initialTab={clubTab}
+            cancelAsked={cancelAsked}
+            onEventChanged={requests.refresh}
+            onBack={backToClubs}
+          />
+        ) : (
+          <ClubsManagementPage
+            accessToken={accessToken}
+            onClubSelect={openClubManagement}
+          />
+        )}
 
         {/* MOBILE ACTIONS */}
-        <div className="mx-auto mt-10 flex max-w-5xl gap-4 text-sm font-semibold text-ink-2 lg:hidden">
-          <button type="button" onClick={onStudentSite}>
-            Student site
-          </button>
-
-          <button type="button" onClick={onSignOut}>
-            Sign out
-          </button>
+        <div className="mx-auto mt-10 flex max-w-[66rem] gap-4 text-sm font-semibold text-ink-2 lg:hidden">
+          <button type="button" className="min-h-11" onClick={onStudentSite}>Student site</button>
+          <button type="button" className="min-h-11" onClick={onSignOut}>Sign out</button>
         </div>
-          </>
-          )}
       </main>
     </div>
   )

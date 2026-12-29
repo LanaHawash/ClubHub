@@ -39,7 +39,14 @@ import {
 
   RolesGuard,
 )
-@Roles(AccountRole.STUDENT)
+@Roles(
+  AccountRole.STUDENT,
+
+  // Staff can look at a club's finances, see ClubFinancesService.
+  AccountRole.SUPERVISOR,
+
+  AccountRole.DEANSHIP,
+)
 export class ClubFinancesController {
   constructor(
     private readonly clubFinancesService:

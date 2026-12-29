@@ -1,3 +1,4 @@
+import EmptyScene from './EmptyScene'
 import {
   useCallback,
   useState,
@@ -276,11 +277,13 @@ export default function StudentEventInvitations({
       {!loading && !error && data && (
         <>
           {data.items.length === 0 && (
-            <p className="rounded-3xl border border-dashed border-ink/25 p-8 text-center text-ink-2">
-              No active event invitations.
-              Eligible confirmed registrations and
-              organizer participation will appear here.
-            </p>
+            <EmptyScene
+              scene="megaphone"
+              size="sm"
+              beside
+              title="Your next invite lands here"
+              text="No active event invitations. Register for an event or help organize one to get yours."
+            />
           )}
 
           <ul className="grid gap-4 sm:grid-cols-2">

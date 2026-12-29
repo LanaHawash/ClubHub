@@ -1,3 +1,4 @@
+import EmptyScene from '../components/EmptyScene'
 import { useState } from 'react'
 import { Search } from 'lucide-react'
 import ClubCard from '../components/ClubCard'
@@ -56,9 +57,10 @@ export default function Clubs({ onClubClick, accessToken = null }: ClubsProps) {
     {!loading && !error && (filteredClubs.length ? <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
       {visibleClubs.map((club, i) => <ClubCard key={club.id} i={i} club={{ ...club, scope: scopeLabel(club.scope) }}
         badgeStatus={accessToken ? badges[club.id] : null} onClick={() => onClubClick(club.id)} />)}
-    </div> : <p className="mt-10 rounded-3xl border border-dashed border-ink/25 p-12 text-center text-ink-2">
-      {clubs.length === 0 ? 'No clubs available yet.' : 'No clubs match your search or filters.'}
-    </p>)}
+    </div> : clubs.length === 0
+      ? <EmptyScene className="mt-10" scene="ladder" size="lg" title="Getting things ready" text="No clubs available yet." />
+      : <EmptyScene className="mt-10" scene="search" size="lg" title="Looked everywhere, found nothing"
+          text="No clubs match your search or filters." />)}
     {!loading && !error && totalPages > 1 && <nav aria-label="Club pagination" className="mt-12 flex flex-wrap items-center justify-center gap-3">
       <button type="button" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className="rounded-full border border-ink/20 px-5 py-2 text-sm font-semibold transition hover:border-ink disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
       {Array.from({ length: totalPages }, (_, index) => index + 1).map(pageNumber => <button key={pageNumber} type="button"

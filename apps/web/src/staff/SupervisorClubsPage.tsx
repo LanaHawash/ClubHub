@@ -1,3 +1,4 @@
+import EmptyScene from '../components/EmptyScene'
 import {
   useEffect,
   useState,
@@ -9,6 +10,9 @@ import {
 } from 'lucide-react'
 
 import StaffClubEvents from './StaffClubEvents'
+import StaffClubFinance from './StaffClubFinance'
+import StaffEventDetail from './StaffEventDetail'
+import { useOpenEvent } from '../hooks/useOpenEvent'
 
 import {
   Btn,
@@ -62,6 +66,10 @@ type ClubPlacement = {
 type Props = {
   accessToken: string
   initialClubId?: string | null
+  initialTab?: 'overview' | 'finance'
+  /** Events the signed-in person is asked to cancel. */
+  cancelAsked: string[]
+  onEventChanged: () => void
 }
 
 type ClubTab =
@@ -112,6 +120,9 @@ function audienceHint(classification: string) {
 export default function SupervisorClubsPage({
   accessToken,
   initialClubId,
+  initialTab = 'overview',
+  cancelAsked,
+  onEventChanged,
 }: Props) {
   const [clubs, setClubs] =
     useState<SupervisorClub[]>([])
@@ -130,7 +141,9 @@ const [selectedClubId, setSelectedClubId] =
     initialClubId ?? null,
   )
   const [tab, setTab] =
-    useState<ClubTab>('overview')
+    useState<ClubTab>(initialTab)
+
+  const openedEvent = useOpenEvent()
 
   // Folder data. If any of it fails to load, clubs still show, in "Not yet filed".
   const [faculties, setFaculties] =
@@ -384,7 +397,18 @@ const [selectedClubId, setSelectedClubId] =
       selectedClub.status === 'ACTIVE'
 
     return (
-      <section>
+      <>
+      {openedEvent.eventId && (
+        <StaffEventDetail
+          key={openedEvent.eventId}
+          accessToken={accessToken}
+          eventId={openedEvent.eventId}
+          onChanged={onEventChanged}
+          backLabel={tab === 'finance' ? 'Club finance' : 'All club events'}
+          onBack={openedEvent.close}
+        />
+      )}
+      <section hidden={openedEvent.eventId !== null}>
 
         <button
           type="button"
@@ -589,26 +613,22 @@ const [selectedClubId, setSelectedClubId] =
     ])}
     accessToken={accessToken}
     clubId={selectedClub.id}
+    cancelAsked={cancelAsked}
+    onOpenEvent={openedEvent.open}
   />
 )}
 
 {tab === 'finance' && (
-
-          <div className="rounded-3xl border border-ink/10 bg-card p-8">
-
-            <h2 className="font-display text-3xl capitalize">
-              {tab}
-            </h2>
-
-            <p className="mt-4 text-ink-2">
-              This section will be connected in a later sprint.
-            </p>
-
-          </div>
-
-        )}
+  <StaffClubFinance
+    key={selectedClub.id}
+    accessToken={accessToken}
+    clubId={selectedClub.id}
+    onOpenEvent={openedEvent.open}
+  />
+)}
 
       </section>
+      </>
     )
   }
 
@@ -693,17 +713,12 @@ const [selectedClubId, setSelectedClubId] =
 
       {clubs.length === 0 ? (
 
-        <div className="rounded-3xl border-2 border-dashed border-ink/20 p-10 text-center">
-
-          <h2 className="font-display text-3xl">
-            No clubs assigned
-          </h2>
-
-          <p className="mt-2 text-ink-2">
-            Your assigned clubs will appear here.
-          </p>
-
-        </div>
+        <EmptyScene
+          scene="door"
+          size="lg"
+          title="No clubs assigned"
+          text="Your assigned clubs will appear here."
+        />
 
       ) : (
 

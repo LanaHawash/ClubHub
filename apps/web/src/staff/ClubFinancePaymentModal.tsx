@@ -1,7 +1,5 @@
-import {
-  CheckCircle2,
-  Receipt,
-} from 'lucide-react'
+import { CheckCircle2 } from 'lucide-react'
+import { PersonPhoto } from './ClubAdminUI'
 
 import {
   Btn,
@@ -21,12 +19,14 @@ import {
 
 type Props = {
   payment: ConfirmedMembershipPayment
+  photoUrl?: string | null
   clubName: string
   onClose: () => void
 }
 
 export default function ClubFinancePaymentModal({
   payment,
+  photoUrl,
   clubName,
   onClose,
 }: Props) {
@@ -89,14 +89,20 @@ export default function ClubFinancePaymentModal({
       <Eyebrow className="text-rose">
         Payment details
       </Eyebrow>
-
-      <span className="mt-5 grid size-14 place-items-center rounded-full bg-mint">
-        <Receipt size={25} />
-      </span>
-
-      <h2 className="mt-4 font-display text-4xl">
-        Membership payment
-      </h2>
+      <div className="mt-5 flex items-center gap-4">
+        <PersonPhoto
+          name={payment.student.fullName}
+          photoUrl={photoUrl}
+          seed={payment.student.universityId}
+          size={84}
+        />
+        <div className="min-w-0">
+          <h2 className="break-words font-display text-4xl leading-none">
+            {payment.student.fullName}
+          </h2>
+          <p className="mt-2 text-ink-2">Membership payment</p>
+        </div>
+      </div>
 
       <div className="mt-5 rounded-2xl bg-lilac/50 p-5">
 

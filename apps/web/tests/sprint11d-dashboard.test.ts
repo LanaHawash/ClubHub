@@ -279,7 +279,22 @@ test('dashboard keeps cash, renewal, board, reconciliation and retry actions wit
     'Paid fee',
   ])
     assert.ok(text.includes(expected), text)
-  assert.doesNotMatch(text, /Expired unpaid|Free cancellation/)
+const history = apps.locator('section').filter({
+  has: page.getByRole('heading', {
+    name: 'Application history',
+    exact: true,
+  }),
+})
+
+const primaryPayments = apps.locator('ul').first()
+
+assert.doesNotMatch(
+  await primaryPayments.innerText(),
+  /Expired unpaid|Free cancellation/,
+)
+
+assert.match(await history.innerText(), /Expired unpaid/)
+assert.match(await history.innerText(), /Free cancellation/)
   await apps.getByText('Retry payment', { exact: true }).click()
   assert.equal(await page.evaluate(() => (window as any).chosen), 'Renewal fee')
 })
@@ -288,7 +303,10 @@ test('finalized unpaid application remains accessible outside the primary paymen
     apps: [membership('Finalized robotics', 'EXPIRED', 'FAILED')],
   })
   await ready()
-  assert.doesNotMatch(await apps.innerText(), /Finalized robotics/)
+  assert.doesNotMatch(
+  await apps.locator('ul').first().innerText(),
+  /Finalized robotics/,
+)
   assert.match(await page.locator('main').innerText(), /Finalized robotics/)
 })
 test('past refunds, late captures and previous generations survive; free and unpaid rows stay out', async (t) => {
@@ -472,7 +490,11 @@ test('a free membership card does not synthesize a payment', async (t) => {
   const { page, apps, ready } = await dashboard(t, { freeMember: true })
   await ready()
   await page.getByText('Free member').waitFor()
-  assert.match(await apps.innerText(), /No applications or payments/)
+ const text = await apps.innerText()
+
+assert.match(text, /No membership payments in/)
+assert.match(text, /No event payments in/)
+assert.match(text, /No historical applications in/)
   assert.doesNotMatch(await apps.innerText(), /Arts|ILS/)
 })
 
@@ -511,7 +533,12 @@ test('expired unpaid registrations retain detailed failed history only', async (
   await list.getByText('Payment and refund history').click()
   await list.getByText('Payment history (1)').click()
   await list.getByText('Unsuccessful', { exact: true }).waitFor()
-  assert.equal(await panel.count(), 0)
+ assert.equal(await panel.locator('li').count(), 0)
+
+assert.doesNotMatch(
+  await panel.innerText(),
+  /Old unpaid/,
+)
 })
 
 test('mismatched history identity cannot attach to the current account', async (t) => {
@@ -574,19 +601,49 @@ test('full cash and online refunds remain visible across voluntary and material 
 })
 
 test('older monthly refund remains reachable across an empty month', async (t) => {
+  const submittedAt = at(-24 * 80)
+
   const { apps, ready } = await dashboard(t, {
     apps: [
       membership('Older captured', 'EXPIRED', 'REFUNDED', {
-        submittedAt: at(-24 * 80),
+        submittedAt,
       }),
     ],
   })
+
   await ready()
+
+  const targetMonth = new Intl.DateTimeFormat('en-GB', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'Asia/Hebron',
+  }).format(new Date(submittedAt))
+
   const previous = apps.getByLabel('Previous month')
-  for (let i = 0; i < 4 && (await previous.isEnabled()); i++)
+  const monthLabel = apps.locator('[aria-live="polite"]').first()
+
+  assert.doesNotMatch(await apps.innerText(), /Older captured/)
+
+  let crossedEmptyMonth = false
+
+  for (let i = 0; i < 12; i++) {
+    if ((await monthLabel.innerText()) === targetMonth) break
+
+    assert.equal(await previous.isEnabled(), true)
+
     await previous.click()
+
+    if ((await monthLabel.innerText()) !== targetMonth) {
+      assert.doesNotMatch(await apps.innerText(), /Older captured/)
+      crossedEmptyMonth = true
+    }
+  }
+
+  assert.equal(await monthLabel.innerText(), targetMonth)
+  assert.equal(crossedEmptyMonth, true)
   assert.match(await apps.innerText(), /Older captured/)
   assert.match(await apps.innerText(), /Refunded/)
+  assert.equal(await previous.isEnabled(), true)
 })
 
 

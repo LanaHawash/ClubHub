@@ -31,6 +31,7 @@ import {
 
 import {
   markEventNotificationRead,
+  deleteEventNotification,
 } from '../api/events'
 
 import {
@@ -66,12 +67,20 @@ const filters: {
   { value: 'READ', label: 'Read' },
 ]
 
-function NoticeRow({ notice, busy, updating, onRead, onOpen }: {
+function NoticeRow({
+  notice,
+  busy,
+  updating,
+  onRead,
+  onOpen,
+  onDelete,
+}: {
   notice: EventNotification
   busy: boolean
   updating: boolean
   onRead: () => void
   onOpen?: () => void
+  onDelete: () => void
 }) {
   const Icon = /PAYMENT|REFUND/.test(notice.kind) ? Wallet : CalendarCheck
   return (
@@ -112,11 +121,16 @@ function NoticeRow({ notice, busy, updating, onRead, onOpen }: {
   </time>
 </div>
       </div>
-      <button type="button" disabled aria-label="Delete notification unavailable"
-        title="Deleting notifications is unavailable"
-        className="h-fit cursor-not-allowed rounded-full p-1.5 text-ink-2 opacity-60">
-        <Trash2 size={14} />
-      </button>
+      <button
+  type="button"
+  disabled={busy}
+  onClick={onDelete}
+  aria-label={`Delete notification: ${notice.title}`}
+  title="Delete notification"
+  className="h-fit rounded-full p-1.5 text-ink-2 transition hover:bg-rose-soft hover:text-rose disabled:cursor-not-allowed disabled:opacity-60"
+>
+  <Trash2 size={14} aria-hidden="true" />
+</button>
     </li>
   )
 }
@@ -182,6 +196,33 @@ export default function DashboardNotifications({
       setBusyId(null)
     }
   }
+  async function handleDelete(
+  notificationId: string,
+) {
+  if (lock.current) return
+
+  lock.current = true
+  setBusyId(notificationId)
+  setActionError(null)
+
+  try {
+    await deleteEventNotification(
+      accessToken,
+      notificationId,
+    )
+
+    refreshAfterAction()
+  } catch (cause) {
+    setActionError(
+      cause instanceof Error
+        ? cause.message
+        : 'Unable to delete notification.',
+    )
+  } finally {
+    lock.current = false
+    setBusyId(null)
+  }
+}
 
   // Club administrators have read a notification once they open it.
   function openForClub(notification: EventNotification) {
@@ -225,8 +266,15 @@ if (selectedNotification) {
     const read = () => void markRead(notification.id)
 
     return (
-      <NoticeRow key={notification.id} notice={notification}
-        busy={busy} updating={updating} onRead={read} onOpen={canOpen ? open : undefined} />
+     <NoticeRow
+  key={notification.id}
+  notice={notification}
+  busy={busy}
+  updating={updating}
+  onRead={read}
+  onOpen={canOpen ? open : undefined}
+  onDelete={() => void handleDelete(notification.id)}
+/>
     )
   }
 
@@ -374,6 +422,16 @@ if (selectedNotification) {
                     Open
                   </Pill>
                 )}
+                <button
+                  type="button"
+                  disabled={busyId !== null}
+                  onClick={() => void handleDelete(notification.id)}
+                  aria-label={`Delete notification: ${notification.title}`}
+                  title="Delete notification"
+                  className="rounded-full p-2 text-ink-2 transition hover:bg-rose-soft hover:text-rose disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>
               </li>
             )
           })}

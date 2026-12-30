@@ -628,6 +628,22 @@ export function markEventNotificationRead(
   )
 }
 
+export function deleteEventNotification(
+  accessToken: string,
+  notificationId: string,
+) {
+  return eventRequest<{
+    id: string
+    deleted: boolean
+  }>(
+    `/notifications/${id(notificationId)}`,
+    {
+      method: 'DELETE',
+      accessToken,
+    },
+  )
+}
+
 // EVENT EXPENSES
 
 function expenseSnapshotHeaders(

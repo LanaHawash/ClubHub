@@ -1,7 +1,11 @@
 import EmptyScene from '../components/EmptyScene'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { Trash2 } from 'lucide-react'
 
-import { markEventNotificationRead } from '../api/events'
+import {
+  markEventNotificationRead,
+  deleteEventNotification,
+} from '../api/events'
 import type { EventNotification } from '../api/eventParticipation.types'
 import EventNotificationDestination from '../components/EventNotificationDestination'
 import type { useEventNotifications } from '../hooks/useEventNotifications'
@@ -56,7 +60,7 @@ export default function StaffNotifications({
   const [opened, setOpened] = useState<EventNotification | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [actionError, setActionError] = useState('')
-
+const lock = useRef(false)
   const {
     data, loading, error, refresh, page, setPage, pageCount,
     state, changeFilter, unreadCount, refreshAfterAction,
@@ -64,20 +68,52 @@ export default function StaffNotifications({
   const items = data?.items ?? []
   const events = useStaffNotificationEvents(accessToken, items.map(item => item.eventId))
 
-  async function markRead(id: string) {
-    if (busyId !== null) return
-    setBusyId(id)
-    setActionError('')
-    try {
-      await markEventNotificationRead(accessToken, id)
-      if (state === 'ALL') refresh()
-      else refreshAfterAction()
-    } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : 'The notification could not be updated.')
-    } finally {
-      setBusyId(null)
-    }
+ async function markRead(id: string) {
+  if (lock.current) return
+
+  lock.current = true
+  setBusyId(id)
+  setActionError('')
+
+  try {
+    await markEventNotificationRead(accessToken, id)
+
+    if (state === 'ALL') refresh()
+    else refreshAfterAction()
+  } catch (cause) {
+    setActionError(
+      cause instanceof Error
+        ? cause.message
+        : 'The notification could not be updated.',
+    )
+  } finally {
+    lock.current = false
+    setBusyId(null)
   }
+}
+
+async function handleDelete(id: string) {
+  if (lock.current) return
+
+  lock.current = true
+  setBusyId(id)
+  setActionError('')
+
+  try {
+    await deleteEventNotification(accessToken, id)
+
+    refreshAfterAction()
+  } catch (cause) {
+    setActionError(
+      cause instanceof Error
+        ? cause.message
+        : 'The notification could not be deleted.',
+    )
+  } finally {
+    lock.current = false
+    setBusyId(null)
+  }
+}
 
   if (opened) {
     return (
@@ -211,6 +247,16 @@ export default function StaffNotifications({
                       {index === 0 ? 'Review' : 'Open'}
                     </Pill>
                   )}
+                  <button
+  type="button"
+  disabled={busyId !== null}
+  onClick={() => void handleDelete(notice.id)}
+  aria-label={`Delete notification: ${notice.title}`}
+  title="Delete notification"
+  className="rounded-full p-2 text-ink-2 transition hover:bg-rose-soft hover:text-rose disabled:cursor-not-allowed disabled:opacity-60"
+>
+  <Trash2 size={16} aria-hidden="true" />
+</button>
                 </li>
               )
             })}

@@ -3,7 +3,9 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
-
+import {
+  getLocalBoardDate,
+} from '../../shared/membership/board-term';
 import { Prisma } from '../../generated/prisma/client';
 
 import {
@@ -259,18 +261,68 @@ private async isStudentParticipatingInClub(
     return true;
   }
 
-  const registration = await tx.eventRegistration.findFirst({
+  const today = getLocalBoardDate(now);
+
+const boardAppointment =
+  await tx.boardAppointment.findFirst({
     where: {
-      accountId: studentAccountId,
-      status: 'CONFIRMED',
-      event: {
-        clubId,
+      studentId: account.universityStudentId,
+      clubId,
+
+      endedAt: null,
+
+      startDate: {
+        lte: today,
       },
+
+      OR: [
+        {
+          endDate: null,
+        },
+        {
+          endDate: {
+            gte: today,
+          },
+        },
+      ],
     },
+
     select: {
       id: true,
     },
   });
+
+if (boardAppointment) {
+  return true;
+}
+
+ const registration = await tx.eventRegistration.findFirst({
+  where: {
+    accountId: studentAccountId,
+
+    status: 'CONFIRMED',
+
+    event: {
+      OR: [
+        {
+          clubId,
+        },
+        {
+          collaborators: {
+            some: {
+              clubId,
+              status: 'ACCEPTED',
+            },
+          },
+        },
+      ],
+    },
+  },
+
+  select: {
+    id: true,
+  },
+});
 
   return registration !== null;
 }

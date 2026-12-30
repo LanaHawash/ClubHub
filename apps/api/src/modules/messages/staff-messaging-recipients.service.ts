@@ -6,7 +6,9 @@ import {
 import { Prisma } from '../../generated/prisma/client';
 
 import { PrismaService } from '../../shared/prisma/prisma.service';
-
+import {
+  getLocalBoardDate,
+} from '../../shared/membership/board-term';
 import {
   StaffMessagingAuthorizationService,
   StaffMessagingScope,
@@ -118,6 +120,10 @@ export class StaffMessagingRecipientsService {
   ): Promise<RecipientCandidate[]> {
     const term = search?.trim() ?? '';
 
+    const now = new Date();
+
+    const today = getLocalBoardDate(now);
+
     const candidates: RecipientCandidate[] = [];
 
     const where: Prisma.AccountWhereInput = {
@@ -148,33 +154,74 @@ export class StaffMessagingRecipientsService {
         {
           role: 'STUDENT',
           OR: [
+           {
+  universityStudent: {
+    is: {
+      memberships: {
+        some: {
+          clubId: scope.clubId,
+          activatedAt: {
+            lte: now,
+          },
+          expiresAt: {
+            gt: now,
+          },
+        },
+      },
+    },
+  },
+},
+{
+  universityStudent: {
+    is: {
+      boardAppointments: {
+        some: {
+          clubId: scope.clubId,
+
+          endedAt: null,
+
+          startDate: {
+            lte: today,
+          },
+
+          OR: [
             {
-              universityStudent: {
-                is: {
-                  memberships: {
-                    some: {
-                      clubId: scope.clubId,
-                      activatedAt: {
-                        lte: new Date(),
-                      },
-                      expiresAt: {
-                        gt: new Date(),
-                      },
-                    },
-                  },
-                },
-              },
+              endDate: null,
             },
             {
-              eventRegistrations: {
-                some: {
-                  status: 'CONFIRMED',
-                  event: {
-                    clubId: scope.clubId,
-                  },
-                },
+              endDate: {
+                gte: today,
               },
             },
+          ],
+        },
+      },
+    },
+  },
+},
+           {
+  eventRegistrations: {
+    some: {
+      status: 'CONFIRMED',
+
+      event: {
+        OR: [
+          {
+            clubId: scope.clubId,
+          },
+          {
+            collaborators: {
+              some: {
+                clubId: scope.clubId,
+                status: 'ACCEPTED',
+              },
+            },
+          },
+        ],
+      },
+    },
+  },
+},
             {
               clubAdminAssignments: {
                 some: {

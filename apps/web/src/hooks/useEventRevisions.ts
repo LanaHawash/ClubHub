@@ -12,7 +12,7 @@ import {
   submitEventRevision,
   withdrawEventRevision,
 } from '../api/events'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import type { ManagementEvent } from '../api/events.types'
 import type { EventRevisionRecord } from '../api/eventRevisions.types'
 import { useEventAdminResource } from './useEventAdminResource'
@@ -29,6 +29,8 @@ export function useEventRevisions({
   event,
   onChanged,
 }: Options) {
+  const confirmAction = useConfirmation()
+
   const [page, setPage] = useState(1)
 
   const [selectedId, setSelectedId] =
@@ -219,16 +221,26 @@ useEffect(() => {
       )
     ) return
 
-    if (
-      action === 'withdraw' &&
-      !window.confirm(
-        revision.state === 'DRAFT'
-          ? 'Delete this change? The event stays as it is.'
-          : 'Take this change back? The event stays as it is and registration opens again.',
-      )
-    ) return
+   if (action === 'withdraw') {
+  const confirmed = await confirmAction(
+    revision.state === 'DRAFT'
+      ? 'Delete this change? The event stays as it is.'
+      : 'Take this change back? The event stays as it is and registration opens again.',
+    {
+      title: revision.state === 'DRAFT'
+        ? 'Delete change?'
+        : 'Withdraw change?',
+      confirmLabel: revision.state === 'DRAFT'
+        ? 'Delete'
+        : 'Withdraw',
+      destructive: true,
+    },
+  )
 
-    lock.current = true
+  if (!confirmed || lock.current) return
+}
+
+lock.current = true
     setBusy(true)
     setActionError('')
     setSuccess('')

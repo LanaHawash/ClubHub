@@ -16,6 +16,7 @@ import {
   membershipUtcToInclusiveClosingDate,
   formatMembershipDateTime,
 } from "../utils/membershipDates";
+import { useConfirmation } from '../components/ConfirmationProvider'
 import StaffClubEvents from "./StaffClubEvents";
 import StaffClubFinance from "./StaffClubFinance";
 import StaffEventDetail from "./StaffEventDetail";
@@ -251,6 +252,8 @@ function ClubManagementDetailContent({
   onEventChanged,
   onBack,
 }: ClubManagementDetailPageProps) {
+  const confirmAction = useConfirmation();
+
   const [club, setClub] = useState<Club | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -508,13 +511,18 @@ if (previousConfigKey !== membershipConfigKey) {
       return;
     }
 
-    const confirmed = window.confirm(
-      "Cancel this scheduled registration window?\n\n" +
-        "The window will remain in registration history, " +
-        "but it will no longer open automatically.\n\n" +
-        "Other scheduled registration windows will not be affected.\n\n" +
-        "This action cannot be undone.",
-    );
+   const confirmed = await confirmAction(
+  "Cancel this scheduled registration window?\n\n" +
+    "The window will remain in registration history, " +
+    "but it will no longer open automatically.\n\n" +
+    "Other scheduled registration windows will not be affected.\n\n" +
+    "This action cannot be undone.",
+  {
+    title: "Cancel scheduled registration?",
+    confirmLabel: "Cancel registration window",
+    destructive: true,
+  },
+);
 
     if (!confirmed) return;
 
@@ -574,12 +582,17 @@ if (previousConfigKey !== membershipConfigKey) {
   async function closeRegistrationWindow(windowId: string) {
     if (!club || closingWindowId) return;
 
-    const confirmed = window.confirm(
-      "Close this registration window now?\n\n" +
-        "Students will no longer be allowed to register during " +
-        "this window once registration enforcement is connected.\n\n" +
-        "This action cannot be undone.",
-    );
+ const confirmed = await confirmAction(
+  "Close this registration window now?\n\n" +
+    "Students will no longer be allowed to register during " +
+    "this window once registration enforcement is connected.\n\n" +
+    "This action cannot be undone.",
+  {
+    title: "Close registration?",
+    confirmLabel: "Close registration",
+    destructive: true,
+  },
+);
 
     if (!confirmed) return;
 
@@ -1084,11 +1097,20 @@ if (previousConfigKey !== membershipConfigKey) {
 
     const archiving = club.status === "ACTIVE";
 
-    const confirmed = window.confirm(
-      archiving
-        ? `Are you sure you want to archive "${club.name}"?`
-        : `Are you sure you want to activate "${club.name}"?`,
-    );
+   const confirmed = await confirmAction(
+  archiving
+    ? `Are you sure you want to archive "${club.name}"?`
+    : `Are you sure you want to activate "${club.name}"?`,
+  {
+    title: archiving
+      ? "Archive club?"
+      : "Activate club?",
+    confirmLabel: archiving
+      ? "Archive club"
+      : "Activate club",
+    destructive: archiving,
+  },
+);
 
     if (!confirmed) return;
 

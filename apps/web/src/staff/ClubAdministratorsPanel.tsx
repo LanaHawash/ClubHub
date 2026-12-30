@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 type Position = 'PRESIDENT' | 'SECOND_ADMIN'
 type BoardAppointment = {
   id: string
@@ -48,6 +48,8 @@ function ClubAdministratorsContent({
   clubId,
   accessToken,
 }: Props) {
+  const confirmAction = useConfirmation()
+
   const [assignments, setAssignments] = useState<Assignment[]>([])
   const [board, setBoard] = useState<BoardAppointment[]>([])
   const [selection, setSelection] = useState<Record<Position, string>>({ PRESIDENT: '', SECOND_ADMIN: '' })
@@ -212,7 +214,18 @@ const reload = useCallback(
   }
 
   async function revoke(assignment: Assignment) {
-    if (busy || !window.confirm('Revoke this administrator’s access? Their student account and club history will remain intact.')) return
+   if (busy) return
+
+const confirmed = await confirmAction(
+  'Revoke this administrator’s access? Their student account and club history will remain intact.',
+  {
+    title: 'Revoke administrator access?',
+    confirmLabel: 'Revoke access',
+    destructive: true,
+  },
+)
+
+if (!confirmed) return
     setBusy(true)
     setError('')
     setNotice('')

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
 import { useSupervisorClubs } from '../hooks/useSupervisorClubs'
+import { useConfirmation } from '../components/ConfirmationProvider'
 type Supervisor = {
   id: string
   fullName: string
@@ -24,6 +25,8 @@ type Props = {
 }
 
 export default function SupervisorsPage({ accessToken }: Props) {
+  const confirmAction = useConfirmation()
+
   const [supervisors, setSupervisors] = useState<Supervisor[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -211,11 +214,20 @@ export default function SupervisorsPage({ accessToken }: Props) {
   const isActive = supervisor.account.status === 'ACTIVE'
   const nextStatus = isActive ? 'DISABLED' : 'ACTIVE'
 
-  const confirmed = window.confirm(
-    isActive
-      ? `Deactivate ${supervisor.fullName}? This supervisor will no longer be able to sign in.`
-      : `Reactivate ${supervisor.fullName}? This supervisor will be able to sign in again.`
-  )
+  const confirmed = await confirmAction(
+  isActive
+    ? `Deactivate ${supervisor.fullName}? This supervisor will no longer be able to sign in.`
+    : `Reactivate ${supervisor.fullName}? This supervisor will be able to sign in again.`,
+  {
+    title: isActive
+      ? 'Deactivate supervisor?'
+      : 'Reactivate supervisor?',
+    confirmLabel: isActive
+      ? 'Deactivate'
+      : 'Reactivate',
+    destructive: isActive,
+  },
+)
 
   if (!confirmed) return
 

@@ -28,6 +28,7 @@ import {
   getStudentMemberships,
   cancelCashApplication,
 } from '../api/membership'
+import { useConfirmation } from '../components/ConfirmationProvider'
 import type {
   PaymentMethod,
   MembershipAction,
@@ -314,6 +315,7 @@ function ClubPageContent({
 
   isSignedIn,
 }: ClubPageProps) {
+  const confirmAction = useConfirmation()
   const [club, setClub] = useState<ApiClub | null>(null)
   const [leadership, setLeadership] = useState<Leadership | null>(null)
   const [loading, setLoading] = useState(true)
@@ -479,13 +481,18 @@ async function handleCancelCashApplication() {
     return
   }
 
-  const confirmed = window.confirm(
-    'Cancel your membership application?\n\n' +
-    'Only cancel if you have not already handed over your cash payment.\n\n' +
-    'You can apply again if membership registration is still open.',
-  )
+ const confirmed = await confirmAction(
+  'Cancel your membership application?\n\n' +
+  'Only cancel if you have not already handed over your cash payment.\n\n' +
+  'You can apply again if membership registration is still open.',
+  {
+    title: 'Cancel membership application?',
+    confirmLabel: 'Cancel application',
+    destructive: true,
+  },
+)
 
-  if (!confirmed) return
+if (!confirmed || cancellationRef.current) return
 
   cancellationRef.current = true
   setCancelingApplication(true)

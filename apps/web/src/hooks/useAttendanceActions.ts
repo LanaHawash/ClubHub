@@ -4,6 +4,7 @@ import {
   recordManualAttendance,
   finalizeEventAttendance,
 } from '../api/eventAttendance'
+import { useConfirmation } from '../components/ConfirmationProvider'
 import type { EventAttendanceParticipant } from '../api/eventAttendance.types'
 import type { useEventAttendance } from './useEventAttendance'
 
@@ -13,6 +14,8 @@ export function useAttendanceActions({ accessToken, eventId, resource }: {
   eventId: string
   resource: ReturnType<typeof useEventAttendance>
 }) {
+  const confirmAction = useConfirmation()
+
   const { data, loading, error, refresh } = resource
 
   const [busy, setBusy] =
@@ -120,16 +123,21 @@ export function useAttendanceActions({ accessToken, eventId, resource }: {
       return
     }
 
-    const confirmed = alreadyAsked || window.confirm(
-      'Finalize attendance for this event? ' +
-      'Participants without recorded attendance ' +
-      'will be marked absent. Attendance cannot ' +
-      'be changed after finalization.',
-    )
+   const confirmed = alreadyAsked || await confirmAction(
+  'Finalize attendance for this event? ' +
+  'Participants without recorded attendance ' +
+  'will be marked absent. Attendance cannot ' +
+  'be changed after finalization.',
+  {
+    title: 'Finalize attendance?',
+    confirmLabel: 'Finalize',
+    destructive: true,
+  },
+)
 
-    if (!confirmed) {
-      return
-    }
+if (!confirmed || actionLock.current) {
+  return
+}
 
     actionLock.current = true
 

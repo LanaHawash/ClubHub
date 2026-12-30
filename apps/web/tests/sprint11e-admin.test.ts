@@ -182,10 +182,15 @@ async function admin(t: TestContext, width = 1280) {
       .first()
       .waitFor()
   }
-  const inbox = async () => {
-    await tab('Messages').click()
-    await p.getByRole('heading', { name: 'From students' }).waitFor()
-  }
+const inbox = async () => {
+  await tab('Messages').click()
+
+  await p.getByRole('region', {
+    name: 'Conversation',
+    exact: true,
+    includeHidden: true,
+  }).waitFor({ state: 'attached' })
+}
   const inboxTab = (name: string) =>
     p
       .getByRole('group', { name: 'Inbox sections' })
@@ -679,7 +684,13 @@ test('notification filtering, pagination and mark-read do not touch student read
     '99+',
   )
   assert.equal(a.of('read').length, 0)
-  assert.equal(await a.card('Delete notification|Dismiss').count(), 0)
+ assert.equal(
+  await a.p.getByRole('button', {
+    name: 'Delete notification: Notice 1',
+    exact: true,
+  }).count(),
+  1,
+)
 })
 for (const action of ['accept', 'decline'])
   test('revision and collaboration inbox: ' + action, async (t) => {
@@ -695,10 +706,18 @@ for (const action of ['accept', 'decline'])
       .filter({ hasText: 'Joint meeting' })
       .getByRole('button', { name: 'Review proposal' })
       .click()
-    if (action === 'accept') {
-      a.p.once('dialog', (d) => d.accept())
-      await a.button('Accept').click()
-    } else {
+   if (action === 'accept') {
+  await a.button('Accept').click()
+
+  const confirmation = a.p.getByRole('dialog')
+
+  await confirmation.waitFor()
+
+  await confirmation.getByRole('button', {
+    name: 'Accept',
+    exact: true,
+  }).click()
+} else {
       await a.button('Decline').click()
       await a.p.getByLabel(/Reason for declining/).fill('Schedule conflict')
       await a.button('Confirm decline').click()

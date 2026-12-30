@@ -1,4 +1,5 @@
 import { StrictMode } from 'react'
+import { ConfirmationProvider } from '../src/components/ConfirmationProvider'
 import { setMessagingSession } from '../src/api/messagingPending'
 import { createRoot } from 'react-dom/client'
 import Dashboard from '../src/pages/Dashboard'
@@ -65,6 +66,12 @@ Object.assign(window, {
           }
         />
       )
-    root.render(<StrictMode>{content}</StrictMode>)
+   root.render(
+  <StrictMode>
+    <ConfirmationProvider>
+      {content}
+    </ConfirmationProvider>
+  </StrictMode>,
+)
   },
 })

@@ -7,9 +7,22 @@ import { ClubsModule } from '../clubs/clubs.module';
 
 import { MessagesController } from './messages.controller';
 import { MessagesService } from './messages.service';
+
 import {
   MessagesRateLimitGuard,
 } from './messages-rate-limit.guard';
+
+import {
+  StaffMessagingController,
+} from './staff-messaging.controller';
+
+import {
+  StaffMessagingService,
+} from './staff-messaging.service';
+
+import {
+  StaffMessagingAuthorizationService,
+} from './staff-messaging-authorization.service';
 
 @Module({
   imports: [
@@ -26,11 +39,14 @@ import {
 
   controllers: [
     MessagesController,
+    StaffMessagingController,
   ],
 
   providers: [
     MessagesService,
     MessagesRateLimitGuard,
+    StaffMessagingService,
+    StaffMessagingAuthorizationService,
   ],
 
   exports: [

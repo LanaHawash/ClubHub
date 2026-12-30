@@ -95,3 +95,10 @@ export class MarkStaffConversationReadDto
   @Matches(/^(0|[1-9]\d{0,18})$/)
   throughSequence!: string;
 }
+export class StaffRecipientQueryDto
+  extends StaffMessagingScopeDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(150)
+  search?: string;
+}

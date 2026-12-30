@@ -15,7 +15,9 @@ import {
 import { Throttle } from '@nestjs/throttler';
 
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-
+import {
+  StaffMessagingRecipientsService,
+} from './staff-messaging-recipients.service';
 import {
   CreateStaffConversationDto,
   StaffConversationQueryDto,
@@ -23,6 +25,7 @@ import {
   SendStaffMessageDto,
   MarkStaffConversationReadDto,
   StaffMessagingScopeDto,
+  StaffRecipientQueryDto,
 } from './dto/staff-messaging.dto';
 
 import {
@@ -43,9 +46,25 @@ type StaffMessageRequest = {
 @UseGuards(JwtAuthGuard)
 export class StaffMessagingController {
   constructor(
-    private readonly staffMessagingService:
-      StaffMessagingService,
-  ) {}
+  private readonly staffMessagingService:
+    StaffMessagingService,
+
+  private readonly staffMessagingRecipientsService:
+    StaffMessagingRecipientsService,
+) {}
+
+@Get('recipients')
+@Header('Cache-Control', 'private, no-store')
+listRecipients(
+  @Req() request: StaffMessageRequest,
+  @Query() query: StaffRecipientQueryDto,
+) {
+  return this.staffMessagingRecipientsService.listRecipients(
+    request.user.id,
+    query,
+    query.search,
+  );
+}
 
   @Get('conversations')
   @Header('Cache-Control', 'private, no-store')

@@ -24,6 +24,10 @@ import {
   StaffMessagingAuthorizationService,
 } from './staff-messaging-authorization.service';
 
+import {
+  StaffMessagingRecipientsService,
+} from './staff-messaging-recipients.service';
+
 @Module({
   imports: [
     AuthModule,
@@ -42,12 +46,13 @@ import {
     StaffMessagingController,
   ],
 
-  providers: [
-    MessagesService,
-    MessagesRateLimitGuard,
-    StaffMessagingService,
-    StaffMessagingAuthorizationService,
-  ],
+ providers: [
+  MessagesService,
+  MessagesRateLimitGuard,
+  StaffMessagingService,
+  StaffMessagingAuthorizationService,
+  StaffMessagingRecipientsService,
+],
 
   exports: [
     MessagesService,

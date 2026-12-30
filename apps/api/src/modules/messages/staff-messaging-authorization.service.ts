@@ -101,7 +101,10 @@ export class StaffMessagingAuthorizationService {
   recipientAccountId: string,
   recipientScope: StaffMessagingScope,
 ): Promise<void> {
-  if (senderAccountId === recipientAccountId) {
+ if (
+  senderAccountId.toLowerCase() ===
+  recipientAccountId.toLowerCase()
+) {
     throw new BadRequestException(
       'You cannot start a conversation with yourself.',
     );
@@ -141,7 +144,8 @@ export class StaffMessagingAuthorizationService {
   if (
     senderScope.context === 'CLUB_ADMIN' &&
     recipientScope.context === 'CLUB_ADMIN' &&
-    senderScope.clubId === recipientScope.clubId
+    senderScope.clubId?.toLowerCase() ===
+    recipientScope.clubId?.toLowerCase()
   ) {
     return;
   }

@@ -483,23 +483,37 @@ changeFilter('ALL')
   accessToken={accessToken}
 />
 
-          {/* Real monthly application and payment history */}
+    {/* Unified applications and payment section */}
 
-          {!loading && !error && data && (
-            <MembershipApplications
-              applications={data.applications}
-              onClub={onClub}
-            />
-          )}
-
-          {eventRegistrations && (
-            <StudentEventPaymentSummary
-              key={account.id}
-              accessToken={accessToken}
-              registrations={eventRegistrations}
-              onOpen={id => setPaymentSelection({ id })}
-            />
-          )}
+{!loading && !error && data ? (
+  <MembershipApplications
+    key={account.id}
+    applications={data.applications}
+    onClub={onClub}
+  >
+    {(selectedMonth, onEarliestMonthChange) =>
+      eventRegistrations && (
+        <StudentEventPaymentSummary
+          key={account.id}
+          accessToken={accessToken}
+          registrations={eventRegistrations}
+          selectedMonth={selectedMonth}
+          onEarliestMonthChange={onEarliestMonthChange}
+          onOpen={id => setPaymentSelection({ id })}
+        />
+      )
+    }
+  </MembershipApplications>
+) : (
+  eventRegistrations && (
+    <StudentEventPaymentSummary
+      key={account.id}
+      accessToken={accessToken}
+      registrations={eventRegistrations}
+      onOpen={id => setPaymentSelection({ id })}
+    />
+  )
+)}
 
           <StudentEventRegistrations
             paymentSelection={paymentSelection}

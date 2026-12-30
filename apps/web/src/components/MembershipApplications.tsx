@@ -3,7 +3,7 @@ import {
   useRef,
   useState,
 } from 'react'
-
+import type { ReactNode } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -16,11 +16,25 @@ import type {
   StudentMembershipApplication,
 } from '../api/membership.types'
 
-import { isVisibleStudentPayment } from '../utils/studentPaymentVisibility'
+import {
+  isVisibleStudentPayment,
+  hasOutstandingMembershipObligation,
+} from '../utils/studentPaymentVisibility'
+import {
+  getMonthIndex,
+  formatMonth,
+  getPaymentMonth,
+  matchesPaymentMonth,
+  getMembershipPaymentDates,
+} from '../utils/studentPaymentMonths'
 
 type Props = {
   applications: StudentMembershipApplication[]
   onClub: (clubId: string) => void
+ children?: (
+  selectedMonth: number,
+  onEarliestMonthChange: (month: number | null) => void,
+) => ReactNode
 }
 
 type ApplicationPresentation = {
@@ -145,51 +159,18 @@ function getPaymentMethod(
   }
 }
 
-/*
- * Represent each calendar month as a sequential number.
- * This makes navigation across different years simple.
- */
-function getMonthIndex(date: Date) {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Hebron',
-    year: 'numeric',
-    month: 'numeric',
-  }).formatToParts(date)
-
-  const year = Number(
-    parts.find(part => part.type === 'year')?.value,
-  )
-
-  const month = Number(
-    parts.find(part => part.type === 'month')?.value,
-  )
-
-  return year * 12 + month - 1
-}
-
-function formatMonth(index: number) {
-  const year = Math.floor(index / 12)
-
-  const month = index % 12
-
-  return new Intl.DateTimeFormat('en-GB', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(
-    new Date(Date.UTC(year, month, 1)),
-  )
-}
-
 export default function MembershipApplications({
   applications,
   onClub,
+  children,
 }: Props) {
   const [currentMonth, setCurrentMonth] =
     useState(() => getMonthIndex(new Date()))
 
   const [selectedMonth, setSelectedMonth] =
     useState(() => getMonthIndex(new Date()))
+    const [earliestEventMonth, setEarliestEventMonth] =
+  useState<number | null>(null)
 
   const listRef = useRef<HTMLUListElement>(null)
 
@@ -239,36 +220,57 @@ export default function MembershipApplications({
 
   const paymentApplications = applications.filter(isVisibleStudentPayment)
 
-  const earliestMonth = applications.reduce(
-    (earliest, application) =>
-      Math.min(
-        earliest,
-        getMonthIndex(
-          new Date(application.submittedAt),
-        ),
-      ),
-    currentMonth,
+ const earliestMonth = applications.reduce(
+  (earliest, application) => {
+    const dates = [
+      application.submittedAt,
+      ...getMembershipPaymentDates(application),
+    ]
+
+    return dates.reduce((month, date) => {
+      const paymentMonth = getPaymentMonth(date)
+
+      return paymentMonth === null
+        ? month
+        : Math.min(month, paymentMonth)
+    }, earliest)
+  },
+  currentMonth,
+)
+
+ const visibleApplications = paymentApplications
+  .filter(application =>
+    hasOutstandingMembershipObligation(application) ||
+    matchesPaymentMonth(
+      selectedMonth,
+      ...getMembershipPaymentDates(application),
+    ),
+  )
+  .sort(
+    (a, b) =>
+      Number(hasOutstandingMembershipObligation(b)) -
+      Number(hasOutstandingMembershipObligation(a)) ||
+      new Date(b.submittedAt).getTime() -
+      new Date(a.submittedAt).getTime(),
   )
 
-  const visibleApplications = paymentApplications
-    .filter(
-      application =>
-        getMonthIndex(
-          new Date(application.submittedAt),
-        ) === selectedMonth,
-    )
-    .sort(
-      (a, b) =>
-        new Date(b.submittedAt).getTime() -
-        new Date(a.submittedAt).getTime(),
-    )
-
-  const historicalApplications = applications.filter(application =>
+ const historicalApplications = applications.filter(
+  application =>
     !isVisibleStudentPayment(application) &&
-    getMonthIndex(new Date(application.submittedAt)) === selectedMonth)
+    matchesPaymentMonth(
+      selectedMonth,
+      application.submittedAt,
+    ),
+)
 
-  const canGoBack =
-    selectedMonth > earliestMonth
+const earliestAvailableMonth = Math.min(
+  earliestMonth,
+  earliestEventMonth ?? currentMonth,
+  currentMonth - 12,
+)
+
+const canGoBack =
+  selectedMonth > earliestAvailableMonth
 
   const canGoForward =
     selectedMonth < currentMonth
@@ -332,9 +334,12 @@ export default function MembershipApplications({
     }
   }, [selectedMonth])
 
-  return (
-    <>
-    <section className="min-w-0">
+ return (
+    <section
+      id="applications-payments"
+      className="min-w-0"
+    >
+    <div className="min-w-0">
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
 
@@ -384,7 +389,13 @@ export default function MembershipApplications({
         </div>
 
       </div>
+<h3 className="mb-3 font-display text-2xl">
+  Membership applications &amp; payments
+</h3>
 
+<p className="mb-3 text-xs text-ink-2">
+  Outstanding payments and unresolved refunds remain visible across months.
+</p>
       <div className="overflow-hidden rounded-3xl border border-ink/10 bg-card">
 
         <ul
@@ -404,7 +415,7 @@ export default function MembershipApplications({
 
           {visibleApplications.length === 0 && (
             <li className="p-8 text-center text-sm text-ink-2">
-              No applications or payments in{' '}
+              No membership payments in{' '}
               {formatMonth(selectedMonth)}.
             </li>
           )}
@@ -549,19 +560,29 @@ export default function MembershipApplications({
         {visibleApplications.length > 3 && (
           <div className="border-t border-ink/10 px-5 py-3 text-center text-xs text-ink-2">
 
-            {visibleApplications.length} applications this month.
-            Scroll to view more.
+          {visibleApplications.length} records. Scroll to view more.
 
           </div>
         )}
 
       </div>
 
-    </section>
-    {historicalApplications.length > 0 && (
+       </div>
+
+   {children?.(
+  selectedMonth,
+  setEarliestEventMonth,
+)}
+
+    {(
       <section className="mt-5 rounded-3xl border border-ink/10 bg-card p-5">
         <h3 className="font-display text-2xl">Application history</h3>
         <p className="text-xs text-ink-2">{formatMonth(selectedMonth)}</p>
+        {historicalApplications.length === 0 && (
+  <p className="mt-3 text-sm text-ink-2">
+    No historical applications in {formatMonth(selectedMonth)}.
+  </p>
+)}
         <ul className="divide-y divide-ink/10">
           {historicalApplications.map(application => (
             <li key={application.id} className="py-3">
@@ -574,7 +595,7 @@ export default function MembershipApplications({
           ))}
         </ul>
       </section>
-    )}
-    </>
+        )}
+    </section>
   )
 }

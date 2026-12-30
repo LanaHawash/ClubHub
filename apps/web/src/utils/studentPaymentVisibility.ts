@@ -27,3 +27,46 @@ export function isVisibleStudentPayment(
     application.status === 'PAYMENT_PROCESSING' ||
     application.status === 'PAID'
 }
+export function hasOutstandingMembershipObligation(
+  application: StudentMembershipApplication,
+): boolean {
+  const payment = application.payment
+
+  if (
+    application.status === 'PENDING_PAYMENT' ||
+    application.status === 'PAYMENT_PROCESSING'
+  ) {
+    return true
+  }
+
+  if (
+    payment?.status === 'REFUND_REQUIRED' ||
+    payment?.status === 'PROCESSING'
+  ) {
+    return true
+  }
+
+  const unresolvedAttemptStatuses = [
+    'INITIATED',
+    'PROCESSING',
+    'UNKNOWN',
+    'LATE_SUCCESS_REFUND_REQUIRED',
+  ]
+
+  if (
+    payment?.latestAttempt &&
+    unresolvedAttemptStatuses.includes(
+      payment.latestAttempt.status,
+    )
+  ) {
+    return true
+  }
+
+  return application.paymentHistory?.some(item =>
+    item.status === 'REFUND_REQUIRED' ||
+    item.status === 'PROCESSING' ||
+    item.attempts.some(attempt =>
+      unresolvedAttemptStatuses.includes(attempt.status),
+    ),
+  ) ?? false
+}

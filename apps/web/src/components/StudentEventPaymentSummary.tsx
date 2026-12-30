@@ -4,16 +4,37 @@ import type { EventPaymentHistory } from '../api/eventPayments.types'
 import { getEventPaymentHistory } from '../api/events'
 import { useRequestState } from '../hooks/useRequestState'
 import { eventPaymentStatusLabel, eventRefundStatusLabel } from '../utils/eventPaymentPresentation'
-import { hasPendingEventObligation, isVisibleEventPayment } from '../utils/eventStudentPaymentVisibility'
+import {
+  hasPendingEventObligation,
+  isVisibleEventPayment,
+  hasOutstandingEventPayment,
+} from '../utils/eventStudentPaymentVisibility'
+
+import {
+  getEventPaymentDates,
+  matchesPaymentMonth,
+  formatMonth,
+  getPaymentMonth,
+} from '../utils/studentPaymentMonths'
 import { formatStudentEventDate } from '../utils/studentEventPresentation'
 
 type Props = {
   accessToken: string
   registrations: EventRegistration[]
   onOpen: (id: string) => void
+  selectedMonth?: number
+  onEarliestMonthChange?: (
+  month: number | null,
+) => void
 }
 
-export default function StudentEventPaymentSummary({ accessToken, registrations, onOpen }: Props) {
+export default function StudentEventPaymentSummary({
+  accessToken,
+  registrations,
+  onOpen,
+  selectedMonth,
+  onEarliestMonthChange,
+}: Props) {
   const key = JSON.stringify([accessToken, registrations.map(r => [r.id, r.generation, r.status, r.paymentStatus])])
   const { data, loading, succeed } = useRequestState<{
     histories: EventPaymentHistory[]
@@ -47,10 +68,52 @@ export default function StudentEventPaymentSummary({ accessToken, registrations,
     void load()
     return () => controller.abort()
   }, [accessToken, registrations, succeed])
+const eventPaymentMonths = (
+  data?.histories ?? []
+).flatMap(history =>
+  history.payments
+    .filter(isVisibleEventPayment)
+    .flatMap(payment =>
+      getEventPaymentDates(payment)
+        .map(getPaymentMonth)
+        .filter(
+          (month): month is number =>
+            month !== null,
+        ),
+    ),
+)
 
+const earliestEventMonth =
+  eventPaymentMonths.length > 0
+    ? eventPaymentMonths.reduce(
+        (earliest, month) =>
+          Math.min(earliest, month),
+      )
+    : null
+
+useEffect(() => {
+  if (!loading) {
+    onEarliestMonthChange?.(
+      earliestEventMonth,
+    )
+  }
+}, [
+  loading,
+  earliestEventMonth,
+  onEarliestMonthChange,
+])
   const rows = registrations.flatMap(registration => {
     const history = data?.histories.find(item => item.registrationId === registration.id)
-    const payments = history?.payments.filter(isVisibleEventPayment) ?? []
+   const payments = history?.payments
+  .filter(isVisibleEventPayment)
+  .filter(payment =>
+    selectedMonth === undefined ||
+    hasOutstandingEventPayment(payment) ||
+    matchesPaymentMonth(
+      selectedMonth,
+      ...getEventPaymentDates(payment),
+    ),
+  ) ?? []
     const pending = hasPendingEventObligation(registration)
     const processing = pending ? payments.find(payment =>
       payment.generation === registration.generation &&
@@ -60,13 +123,30 @@ export default function StudentEventPaymentSummary({ accessToken, registrations,
     return pending || payments.length ? [{ registration, payments: payments.filter(payment => payment !== processing), pending, processing }] : []
   })
   const errors = data?.errors ?? []
-  if (!loading && !errors.length && !rows.length) return null
   return (
     <div className="mt-5 rounded-3xl border border-ink/10 bg-card p-5">
       <h3 className="font-display text-2xl">Event payments</h3>
-      <p className="text-xs text-ink-2">All dates · select an event to view its registration and payment details.</p>
+      <p className="text-xs text-ink-2">
+  {selectedMonth === undefined
+    ? 'All dates'
+    : formatMonth(selectedMonth)}
+  {' · Select an event to view its registration and payment details.'}
+</p>
+
+{selectedMonth !== undefined && (
+  <p className="mt-1 text-xs text-ink-2">
+    Outstanding payments and unresolved refunds remain visible across months.
+  </p>
+)}
       {loading && <p role="status" className="mt-2 text-sm">Loading event payments…</p>}
       {errors.map(error => <p key={error.id} role="alert" className="mt-2 text-sm">{registrations.find(registration => registration.id === error.id)?.event.title}: <span>{error.message}</span></p>)}
+      {!loading && !errors.length && !rows.length && (
+  <p className="mt-3 text-sm text-ink-2">
+    {selectedMonth === undefined
+      ? 'No event payments.'
+      : `No event payments in ${formatMonth(selectedMonth)}.`}
+  </p>
+)}
       <ul id="event-payments" className="mt-3 divide-y divide-ink/10">
         {rows.map(({ registration, payments, pending, processing }) => (
           <li key={registration.id} className="py-3">

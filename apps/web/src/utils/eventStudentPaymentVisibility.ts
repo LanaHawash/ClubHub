@@ -15,3 +15,20 @@ export function hasPendingEventObligation(registration: EventRegistration): bool
   return registration.status === 'PENDING_PAYMENT' &&
     registration.participationType === 'ATTENDEE' && Number(registration.amountDue) > 0
 }
+
+export function hasOutstandingEventPayment(
+  payment: EventPaymentHistoryItem,
+): boolean {
+  return (
+    payment.status === 'PROCESSING' ||
+    payment.status === 'REFUND_REQUIRED' ||
+    Boolean(
+      payment.refund &&
+      payment.refund.status !== 'COMPLETED'
+    ) ||
+    payment.attempts.some(attempt =>
+      isUnresolvedEventAttempt(attempt.status) ||
+      attempt.status === 'LATE_SUCCESS_REFUND_REQUIRED'
+    )
+  )
+}

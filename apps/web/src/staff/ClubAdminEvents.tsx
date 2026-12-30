@@ -21,6 +21,7 @@ import {
   formatEventDate,
   formatEventTime,
   hasEventEnded,
+  isPastEvent,
 } from '../utils/eventDates'
 
 import { cx } from '../utils/uiStyles'
@@ -242,11 +243,11 @@ const events = useMemo(
 
   const tabs = useMemo(() => {
     return {
-      upcoming: events.filter(
-        event =>
-          event.status === 'PUBLISHED' &&
-          !hasEventEnded(event, now),
-      ),
+     upcoming: events.filter(
+  event =>
+    event.status === 'PUBLISHED' &&
+    !isPastEvent(event, now),
+),
 
       review: events.filter(
         event =>
@@ -262,14 +263,17 @@ const events = useMemo(
           ),
       ),
 
-      past: events.filter(
-        event =>
-          [
-            'PUBLISHED',
-            'CANCELLED',
-          ].includes(event.status) &&
-          hasEventEnded(event, now),
-      ),
+     past: events.filter(
+  event =>
+    (
+      event.status === 'PUBLISHED' &&
+      isPastEvent(event, now)
+    ) ||
+    (
+      event.status === 'CANCELLED' &&
+      hasEventEnded(event, now)
+    ),
+),
     }
   }, [
     events,

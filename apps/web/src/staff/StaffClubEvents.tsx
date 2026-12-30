@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { ManagementEvent } from '../api/events.types'
 import EmptyScene from '../components/EmptyScene'
 import { useStaffClubEvents } from '../hooks/useStaffClubEvents'
-import { eventSortTime, formatEventTime, hasEventEnded } from '../utils/eventDates'
+import { eventSortTime, formatEventTime, isPastEvent } from '../utils/eventDates'
 import { Choice, DateTile, Pill, SeatBar } from './ClubAdminUI'
 import { Chip } from './EventAdminUI'
 import { StaffEventChip } from './StaffEventUI'
@@ -11,15 +11,15 @@ import { StaffEventChip } from './StaffEventUI'
 type Tab = 'upcoming' | 'finished' | 'cancelled'
 
 const TABS: [Tab, string, string][] = [
-  ['upcoming', 'Coming up', 'No events are coming up.'],
-  ['finished', 'Finished', 'No events have finished yet.'],
+  ['upcoming', 'Upcoming', 'No upcoming events.'],
+  ['finished', 'Past', 'No past events yet.'],
   ['cancelled', 'Cancelled', 'No events were cancelled.'],
 ]
 const STEP = 20
 
 function tabOf(event: ManagementEvent): Tab {
   if (event.status === 'CANCELLED') return 'cancelled'
-  return hasEventEnded(event) ? 'finished' : 'upcoming'
+  return isPastEvent(event) ? 'finished' : 'upcoming'
 }
 
 function Seats({ event }: { event: ManagementEvent }) {

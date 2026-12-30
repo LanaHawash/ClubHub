@@ -101,4 +101,15 @@ export class StaffRecipientQueryDto
   @IsString()
   @MaxLength(150)
   search?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @IsOptional()
+  @IsUUID()
+  cursor?: string;
 }

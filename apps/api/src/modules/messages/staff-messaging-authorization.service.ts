@@ -4,8 +4,8 @@ import {
   Injectable,
 } from '@nestjs/common';
 import {
-  getLocalBoardDate,
-} from '../../shared/membership/board-term';
+  participatingStudentWhere,
+} from './staff-messaging-eligibility';
 import { Prisma } from '../../generated/prisma/client';
 
 import {
@@ -117,6 +117,30 @@ export class StaffMessagingAuthorizationService {
     senderAccountId,
     senderScope,
   );
+    await this.assertRecipientAccessForAuthorizedSender(
+    tx,
+    senderAccountId,
+    senderScope,
+    recipientAccountId,
+    recipientScope,
+  );
+}
+
+async assertRecipientAccessForAuthorizedSender(
+  tx: Prisma.TransactionClient,
+  senderAccountId: string,
+  senderScope: StaffMessagingScope,
+  recipientAccountId: string,
+  recipientScope: StaffMessagingScope,
+): Promise<void> {
+  if (
+    senderAccountId.toLowerCase() ===
+    recipientAccountId.toLowerCase()
+  ) {
+    throw new BadRequestException(
+      'You cannot start a conversation with yourself.',
+    );
+  }
 
   await this.assertContextAccess(
     tx,
@@ -226,65 +250,11 @@ private async isStudentParticipatingInClub(
   studentAccountId: string,
   clubId: string,
 ): Promise<boolean> {
-  const account = await tx.account.findUnique({
+  const student = await tx.account.findFirst({
     where: {
       id: studentAccountId,
-    },
-    select: {
-      universityStudentId: true,
-    },
-  });
 
-  if (!account?.universityStudentId) {
-    return false;
-  }
-
-  const now = new Date();
-
-  const membership = await tx.membership.findFirst({
-    where: {
-      studentId: account.universityStudentId,
-      clubId,
-      activatedAt: {
-        lte: now,
-      },
-      expiresAt: {
-        gt: now,
-      },
-    },
-    select: {
-      id: true,
-    },
-  });
-
-  if (membership) {
-    return true;
-  }
-
-  const today = getLocalBoardDate(now);
-
-const boardAppointment =
-  await tx.boardAppointment.findFirst({
-    where: {
-      studentId: account.universityStudentId,
-      clubId,
-
-      endedAt: null,
-
-      startDate: {
-        lte: today,
-      },
-
-      OR: [
-        {
-          endDate: null,
-        },
-        {
-          endDate: {
-            gte: today,
-          },
-        },
-      ],
+      ...participatingStudentWhere(clubId),
     },
 
     select: {
@@ -292,39 +262,7 @@ const boardAppointment =
     },
   });
 
-if (boardAppointment) {
-  return true;
-}
-
- const registration = await tx.eventRegistration.findFirst({
-  where: {
-    accountId: studentAccountId,
-
-    status: 'CONFIRMED',
-
-    event: {
-      OR: [
-        {
-          clubId,
-        },
-        {
-          collaborators: {
-            some: {
-              clubId,
-              status: 'ACCEPTED',
-            },
-          },
-        },
-      ],
-    },
-  },
-
-  select: {
-    id: true,
-  },
-});
-
-  return registration !== null;
+  return student !== null;
 }
 
 }

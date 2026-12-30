@@ -63,6 +63,8 @@ listRecipients(
     request.user.id,
     query,
     query.search,
+    query.limit,
+    query.cursor,
   );
 }
 

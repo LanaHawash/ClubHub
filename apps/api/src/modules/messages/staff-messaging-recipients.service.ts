@@ -1,14 +1,15 @@
 import {
   ForbiddenException,
   Injectable,
+  BadRequestException,
 } from '@nestjs/common';
 
 import { Prisma } from '../../generated/prisma/client';
 
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import {
-  getLocalBoardDate,
-} from '../../shared/membership/board-term';
+  participatingStudentWhere,
+} from './staff-messaging-eligibility';
 import {
   StaffMessagingAuthorizationService,
   StaffMessagingScope,
@@ -30,11 +31,22 @@ export class StaffMessagingRecipientsService {
       StaffMessagingAuthorizationService,
   ) {}
 
-  async listRecipients(
-    accountId: string,
-    scope: StaffMessagingScope,
-    search?: string,
-  ) {
+ async listRecipients(
+  accountId: string,
+  scope: StaffMessagingScope,
+  search?: string,
+  limit: number = 50,
+  cursor?: string,
+) {
+    if (
+  !Number.isInteger(limit) ||
+  limit < 1 ||
+  limit > 100
+) {
+  throw new BadRequestException(
+    'Invalid recipient page size.',
+  );
+}
     return this.prisma.$transaction(async (tx) => {
       await this.authorization.assertContextAccess(
         tx,
@@ -48,13 +60,18 @@ export class StaffMessagingRecipientsService {
         );
       }
 
-      const candidates =
-        await this.findCandidates(
-          tx,
-          accountId,
-          scope,
-          search,
-        );
+      const {
+  candidates,
+  hasMore,
+  nextCursor,
+} = await this.findCandidates(
+  tx,
+  accountId,
+  scope,
+  search,
+  limit,
+  cursor,
+);
 
       const recipients: RecipientCandidate[] = [];
 
@@ -72,13 +89,13 @@ export class StaffMessagingRecipientsService {
         }
 
         try {
-          await this.authorization.assertStaffRecipientAccess(
-            tx,
-            accountId,
-            scope,
-            candidate.accountId,
-            candidate.scope,
-          );
+        await this.authorization.assertRecipientAccessForAuthorizedSender(
+  tx,
+  accountId,
+  scope,
+  candidate.accountId,
+  candidate.scope,
+);
 
           seen.add(key);
 
@@ -94,7 +111,7 @@ export class StaffMessagingRecipientsService {
 
       return {
         items: recipients.sort(
-          (a, b) =>
+                      (a, b) =>
             a.displayName.localeCompare(
               b.displayName,
             ) ||
@@ -105,6 +122,8 @@ export class StaffMessagingRecipientsService {
               b.accountId,
             ),
         ),
+        hasMore,
+        nextCursor,
       };
     }, {
       isolationLevel:
@@ -112,17 +131,21 @@ export class StaffMessagingRecipientsService {
     });
   }
 
-  private async findCandidates(
-    tx: Prisma.TransactionClient,
-    accountId: string,
-    scope: StaffMessagingScope,
-    search?: string,
-  ): Promise<RecipientCandidate[]> {
+ private async findCandidates(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  scope: StaffMessagingScope,
+  search: string | undefined,
+  limit: number,
+  cursor?: string,
+): Promise<{
+  candidates: RecipientCandidate[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}> {
     const term = search?.trim() ?? '';
 
     const now = new Date();
-
-    const today = getLocalBoardDate(now);
 
     const candidates: RecipientCandidate[] = [];
 
@@ -133,107 +156,42 @@ export class StaffMessagingRecipientsService {
       status: 'ACTIVE',
     };
 
-    if (scope.context === 'CLUB_ADMIN') {
-      where.OR = [
-        {
-          role: 'DEANSHIP',
-        },
-        {
-          role: 'SUPERVISOR',
-          supervisorProfile: {
-            is: {
-              clubs: {
-                some: {
-                  id: scope.clubId,
-                  status: 'ACTIVE',
-                },
-              },
+   if (scope.context === 'CLUB_ADMIN') {
+  const clubId = scope.clubId!;
+
+  where.OR = [
+    {
+      role: 'DEANSHIP',
+    },
+    {
+      role: 'SUPERVISOR',
+
+      supervisorProfile: {
+        is: {
+          clubs: {
+            some: {
+              id: clubId,
+              status: 'ACTIVE',
             },
           },
         },
-        {
-          role: 'STUDENT',
-          OR: [
-           {
-  universityStudent: {
-    is: {
-      memberships: {
+      },
+    },
+
+    participatingStudentWhere(clubId, now),
+
+    {
+      role: 'STUDENT',
+
+      clubAdminAssignments: {
         some: {
-          clubId: scope.clubId,
-          activatedAt: {
-            lte: now,
-          },
-          expiresAt: {
-            gt: now,
-          },
+          clubId,
+          revokedAt: null,
         },
       },
     },
-  },
-},
-{
-  universityStudent: {
-    is: {
-      boardAppointments: {
-        some: {
-          clubId: scope.clubId,
-
-          endedAt: null,
-
-          startDate: {
-            lte: today,
-          },
-
-          OR: [
-            {
-              endDate: null,
-            },
-            {
-              endDate: {
-                gte: today,
-              },
-            },
-          ],
-        },
-      },
-    },
-  },
-},
-           {
-  eventRegistrations: {
-    some: {
-      status: 'CONFIRMED',
-
-      event: {
-        OR: [
-          {
-            clubId: scope.clubId,
-          },
-          {
-            collaborators: {
-              some: {
-                clubId: scope.clubId,
-                status: 'ACCEPTED',
-              },
-            },
-          },
-        ],
-      },
-    },
-  },
-},
-            {
-              clubAdminAssignments: {
-                some: {
-                  clubId: scope.clubId,
-                  revokedAt: null,
-                },
-              },
-            },
-          ],
-        },
-      ];
-    }
+  ];
+}
 
     if (scope.context === 'SUPERVISOR') {
       where.OR = [
@@ -268,9 +226,86 @@ export class StaffMessagingRecipientsService {
         ],
       };
     }
+if (term) {
+  const searchConditions: Prisma.AccountWhereInput[] = [
+    {
+      universityStudent: {
+        is: {
+          fullName: {
+            contains: term,
+            mode: 'insensitive',
+          },
+        },
+      },
+    },
+    {
+      supervisorProfile: {
+        is: {
+          fullName: {
+            contains: term,
+            mode: 'insensitive',
+          },
+        },
+      },
+    },
+    {
+      clubAdminAssignments: {
+        some: {
+          revokedAt: null,
 
+          club: {
+            status: 'ACTIVE',
+
+            name: {
+              contains: term,
+              mode: 'insensitive',
+            },
+          },
+        },
+      },
+    },
+  ];
+
+  if ('deanship'.includes(term.toLowerCase())) {
+    searchConditions.push({
+      role: 'DEANSHIP',
+    });
+  }
+
+  if ('staff member'.includes(term.toLowerCase())) {
+    searchConditions.push({
+      role: {
+        in: ['STUDENT', 'SUPERVISOR'],
+      },
+
+      universityStudent: {
+        is: null,
+      },
+
+      supervisorProfile: {
+        is: null,
+      },
+    });
+  }
+
+  where.AND = [
+    {
+      OR: searchConditions,
+    },
+  ];
+}if (cursor) {
+  where.id = {
+    not: accountId,
+    gt: cursor,
+  };
+}
     const accounts = await tx.account.findMany({
       where,
+      orderBy: {
+    id: 'asc',
+    },
+
+    take: limit + 1,
 
       select: {
         id: true,
@@ -306,8 +341,15 @@ export class StaffMessagingRecipientsService {
         },
       },
     });
+    const hasMore = accounts.length > limit;
 
-    for (const account of accounts) {
+const pageAccounts = accounts.slice(0, limit);
+
+const nextCursor = hasMore
+  ? pageAccounts[pageAccounts.length - 1].id
+  : null;
+
+    for (const account of pageAccounts) {
       const displayName =
         account.universityStudent?.fullName ??
         account.supervisorProfile?.fullName ??
@@ -393,6 +435,10 @@ export class StaffMessagingRecipientsService {
       }
     }
 
-    return candidates;
+    return {
+  candidates,
+  hasMore,
+  nextCursor,
+};
   }
 }

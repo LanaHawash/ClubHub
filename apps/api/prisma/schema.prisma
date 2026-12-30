@@ -219,7 +219,8 @@ model Account {
   clubConversations   ClubConversation[] @relation("ConversationStudent")
   sentClubMessages    ClubMessage[] @relation("ClubMessageSender")
   clubConversationReadStates ClubConversationReadState[]
-
+clubGroupMessages   ClubGroupMessage[]   @relation("ClubGroupMessageSender")
+clubGroupReadStates ClubGroupReadState[] @relation("ClubGroupReader")
   attendanceMarks           Attendance[]  @relation("AttendanceMarkedBy")
   attendanceFinalizedEvents Event[]       @relation("EventAttendanceFinalizedBy")
   certificatesIssuedEvents  Event[]       @relation("EventCertificatesIssuedBy")
@@ -315,7 +316,7 @@ model Club {
   memberships                 Membership[]
   eventRevisionCollaborations EventRevisionCollaborator[]
   eventCancellationRequests   EventCancellationRequest[]
-
+  groupConversation           ClubGroupConversation?
   @@index([status, name])
 }
 
@@ -1734,4 +1735,52 @@ model AnnouncementMajorTarget {
 
   @@id([announcementId, majorId])
   @@index([majorId, announcementId])
+}
+
+enum ClubGroupMessagingMode {
+  EVERYONE
+  ADMINS_ONLY
+}
+
+model ClubGroupConversation {
+  id           String                 @id @default(uuid()) @db.Uuid
+  clubId       String                 @unique @db.Uuid
+  mode         ClubGroupMessagingMode @default(ADMINS_ONLY)
+  lastSequence BigInt                 @default(0)
+  createdAt    DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime               @updatedAt @db.Timestamptz(6)
+
+  club       Club                 @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  messages   ClubGroupMessage[]
+  readStates ClubGroupReadState[]
+}
+
+model ClubGroupMessage {
+  id              String   @id @default(uuid()) @db.Uuid
+  conversationId  String   @db.Uuid
+  senderAccountId String   @db.Uuid
+  clientMessageId String   @db.Uuid
+  body            String   @db.Text
+  sequence        BigInt
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+
+  conversation ClubGroupConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  sender       Account               @relation("ClubGroupMessageSender", fields: [senderAccountId], references: [id], onDelete: Restrict)
+
+  @@unique([conversationId, sequence])
+  @@unique([conversationId, senderAccountId, clientMessageId])
+  @@index([senderAccountId])
+}
+
+model ClubGroupReadState {
+  conversationId   String   @db.Uuid
+  accountId        String   @db.Uuid
+  lastReadSequence BigInt   @default(0)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+
+  conversation ClubGroupConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
+  account      Account               @relation("ClubGroupReader", fields: [accountId], references: [id], onDelete: Restrict)
+
+  @@id([conversationId, accountId])
+  @@index([accountId])
 }

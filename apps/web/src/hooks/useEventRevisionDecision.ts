@@ -14,7 +14,7 @@ import {
 
 import { useEventAdminResource } from './useEventAdminResource'
 import { useEventClubDirectory } from './useEventClubDirectory'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 type Options = {
   accessToken: string
   eventId: string
@@ -65,6 +65,7 @@ export function useEventRevisionDecision({
   staffDetail = false,
   onChanged,
 }: Options) {
+  const confirmAction = useConfirmation()
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState('')
@@ -211,16 +212,16 @@ export function useEventRevisionDecision({
       return
     }
 
-    const confirmed = asked !== undefined || window.confirm(
+   const confirmed = asked !== undefined || await confirmAction(
       decision === 'DECLINE' ||
       decision === 'REJECT'
         ? 'Reject these proposed changes? The existing approved event will remain in effect.'
         : 'Confirm your decision on this material revision?',
     )
 
-    if (!confirmed) return
+    if (!confirmed || lock.current) return
 
-    lock.current = true
+lock.current = true
     setBusy(true)
     setActionError('')
     setSuccess('')

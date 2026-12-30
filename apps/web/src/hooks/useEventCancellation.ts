@@ -11,7 +11,7 @@ import {
   decideEventCancellation,
   cancelEventDirectly,
 } from '../api/events'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import type {
   EventCancellationRequest,
   EventCancellationList,
@@ -86,7 +86,7 @@ export function useEventCancellation({
   const [success, setSuccess] = useState('')
 
   const actionLock = useRef(false)
-
+const confirmAction = useConfirmation()
   const load = useCallback(
     async (signal: AbortSignal) => {
       const result =
@@ -246,15 +246,15 @@ export function useEventCancellation({
       return
     }
 
-    const confirmed = alreadyAsked || window.confirm(
+    const confirmed = alreadyAsked || await confirmAction(
       primary
         ? 'Submit a formal cancellation request to Deanship? The event will remain published until Deanship approves cancellation.'
         : 'Submit a recommendation to cancel this event?',
     )
 
-    if (!confirmed) return
+   if (!confirmed || actionLock.current) return
 
-    actionLock.current = true
+actionLock.current = true
     setBusy(true)
     setActionError('')
     setSuccess('')
@@ -354,15 +354,15 @@ export function useEventCancellation({
       return
     }
 
-    const confirmed = alreadyAsked || window.confirm(
+    const confirmed = alreadyAsked || await confirmAction(
       decision === 'FORWARD'
         ? 'Forward this cancellation recommendation to Deanship?'
         : 'Decline this recommendation? Deanship retains its independent cancellation authority.',
     )
 
-    if (!confirmed) return
+   if (!confirmed || actionLock.current) return
 
-    actionLock.current = true
+actionLock.current = true
     setBusy(true)
     setActionError('')
     setSuccess('')
@@ -458,7 +458,7 @@ export function useEventCancellation({
       return
     }
 
-    const confirmed = window.confirm(
+    const confirmed = await confirmAction(
       decision === 'APPROVE'
         ? `Officially cancel "${data.event.title}"?\n\n` +
           'Active participation will be cancelled, ' +
@@ -468,9 +468,9 @@ export function useEventCancellation({
         : 'Decline this cancellation request? The event will remain published.',
     )
 
-    if (!confirmed) return
+   if (!confirmed || actionLock.current) return
 
-    actionLock.current = true
+actionLock.current = true
     setBusy(true)
     setActionError('')
     setSuccess('')
@@ -551,7 +551,7 @@ export function useEventCancellation({
       return
     }
 
-    const confirmed = alreadyAsked || window.confirm(
+    const confirmed = alreadyAsked || await confirmAction(
       `Directly cancel "${data.event.title}"?\n\n` +
       'This does not require an organizer request. ' +
       'Active participation will be cancelled, ' +
@@ -560,9 +560,9 @@ export function useEventCancellation({
       'This action cannot be undone.',
     )
 
-    if (!confirmed) return
+   if (!confirmed || actionLock.current) return
 
-    actionLock.current = true
+actionLock.current = true
     setBusy(true)
     setActionError('')
     setSuccess('')

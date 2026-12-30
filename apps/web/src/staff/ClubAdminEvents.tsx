@@ -6,7 +6,7 @@ import {
 } from 'react'
 
 import { Plus, Trash2 } from 'lucide-react'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import {
   deleteEvent,
   getManagedEvents,
@@ -127,7 +127,7 @@ export default function ClubAdminEvents({
   onEdit,
 }: Props) {
 
-
+const confirmAction = useConfirmation()
   const [tab, setTab] =
     useState<Tab>('upcoming')
 
@@ -310,9 +310,14 @@ const events = useMemo(
       return
     }
 
-    const confirmed = window.confirm(
-      `Delete "${event.title}"? This draft cannot be recovered.`,
-    )
+    const confirmed = await confirmAction(
+  `Delete "${event.title}"? This draft cannot be recovered.`,
+  {
+    title: 'Delete event draft?',
+    confirmLabel: 'Delete',
+    destructive: true,
+  },
+)
 
     if (!confirmed) {
       return

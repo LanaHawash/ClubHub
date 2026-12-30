@@ -25,7 +25,7 @@ import {
   formatEventTime,
   formatEventDeadline,
 } from '../utils/eventDates'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import type { ClubConversation } from '../api/messages.types'
 import type { EventNotification } from '../api/eventParticipation.types'
 import type { InboxTab } from '../utils/clubAdminNavigation'
@@ -70,6 +70,7 @@ export default function ClubAdminInbox({
   initialNotification,
   onEditEvent,
 }: Props) {
+  const confirmAction = useConfirmation()
   const [tab, setTab] = useState<InboxTab>(initialTab)
   const [changeCount, setChangeCount] = useState(0)
 
@@ -643,15 +644,19 @@ export default function ClubAdminInbox({
                             disabled={
                               busyId !== null || !!error
                             }
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Accept collaboration on revision ${e.revision} of "${e.title}"?`,
-                                )
-                              ) {
-                                void respond(invitation, true)
-                              }
-                            }}
+                            onClick={async () => {
+  if (
+    await confirmAction(
+      `Accept collaboration on revision ${e.revision} of "${e.title}"?`,
+      {
+        title: 'Accept collaboration?',
+        confirmLabel: 'Accept',
+      },
+    )
+  ) {
+    void respond(invitation, true)
+  }
+}}
                           >
                             <Check size={15} />
                             {busy ? 'Responding…' : 'Accept'}

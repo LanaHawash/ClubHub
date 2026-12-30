@@ -8,7 +8,7 @@ import {
   removeEventClub,
   EventApiError,
 } from '../api/events'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import type {
   EventCollaboration,
   EventClubSummary,
@@ -78,7 +78,7 @@ export default function EventCollaborations({
   onChanged,
   onRefresh,
 }: Props) {
-
+const confirmAction = useConfirmation()
   const [selectedClubId, setSelectedClubId] =
     useState('')
 
@@ -265,21 +265,26 @@ useEffect(() => {
     }
   }
 
-  function confirmRemoval(
-    collaboration: EventCollaboration,
-  ) {
-    const confirmed = window.confirm(
-      `Remove ${collaboration.club.name} from this event? ` +
-      'This changes the proposal and may require renewed consent and approvals.',
-    )
+async function confirmRemoval(
+  collaboration: EventCollaboration,
+) {
+  const confirmed = await confirmAction(
+    `Remove ${collaboration.club.name} from this event? ` +
+    'This changes the proposal and may require renewed consent and approvals.',
+    {
+      title: 'Remove collaborating club?',
+      confirmLabel: 'Remove',
+      destructive: true,
+    },
+  )
 
-    if (confirmed) {
-      void changeCollaboration(
-        'remove',
-        collaboration.clubId,
-      )
-    }
+  if (confirmed && !lock.current) {
+    void changeCollaboration(
+      'remove',
+      collaboration.clubId,
+    )
   }
+}
 
   if (!current) {
     return (

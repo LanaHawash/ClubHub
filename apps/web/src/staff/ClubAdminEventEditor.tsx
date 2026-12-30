@@ -13,7 +13,7 @@ import {
   normalizeCertificateConfigurationInput,
   validateCertificateConfigurationInput,
 } from '../utils/eventCertificateConfiguration'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import EventCertificatePreview from './EventCertificatePreview'
 import CertificateAppearanceFields from './CertificateAppearanceFields'
 import CertificatePersonFields from './CertificatePersonFields'
@@ -50,6 +50,7 @@ const IMAGES = {
 type Props = { accessToken: string; clubId: string; clubName: string; existing?: ManagementEvent; onBack: () => void; onSaved: (event: ManagementEvent) => void };
 const isUnlimited = (f: EventEditorForm) => f.capacity === 0;
 export default function ClubAdminEventEditor({ accessToken, clubId, clubName, existing, onBack, onSaved }: Props) {
+  const confirmAction = useConfirmation()
   const [f, setF] = useState(() => createEditorForm(existing));
   const [certificateConfiguration, setCertificateConfiguration] =
   useState(createDefaultCertificateConfiguration);
@@ -479,17 +480,21 @@ current = current
                     v="ghost"
                     className="min-h-11"
                     disabled={busy}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          'Reset the certificate to the standard design?',
-                        )
-                      ) {
-                        setCertificateConfiguration(
-                          createDefaultCertificateConfiguration(),
-                        )
-                      }
-                    }}
+                   onClick={async () => {
+  if (
+    await confirmAction(
+      'Reset the certificate to the standard design?',
+      {
+        title: 'Reset certificate design?',
+        confirmLabel: 'Reset',
+      },
+    )
+  ) {
+    setCertificateConfiguration(
+      createDefaultCertificateConfiguration(),
+    )
+  }
+}}
                   >
                     Reset to standard design
                   </Btn>

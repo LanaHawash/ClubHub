@@ -175,6 +175,7 @@ describe('HTTP and account boundaries', () => {
     const q =
       '?studentId=' + f.admin.student.id + '&accountId=' + f.admin.account.id;
     expect((await f.own(path + '/sources' + q)).body).toEqual({
+     achievements: [],
       identity: {
         fullName: s.fullName,
         universityEmail: s.email,

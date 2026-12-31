@@ -149,6 +149,7 @@ export type ClubGroupMessage = {
   id: string
   conversationId: string
   senderAccountId: string
+  senderDisplayName?: string
   clientMessageId?: string
   body: string
   sequence: string
@@ -180,6 +181,7 @@ export type ClubGroupList = {
 
 export type ClubGroupMessageHistory = {
   conversationId: string
+  historyScopeKey: string
   mode: ClubGroupMode
   canSend: boolean
   lastReadSequence: string

@@ -165,7 +165,28 @@ private async lockGroupAccess(
 
     return sequence;
   }
+private buildHistoryScopeKey(
+  access: AuthorizedClubGroupAccess,
+): string {
+  if (access.context === 'CLUB_ADMIN') {
+    return 'CLUB_ADMIN';
+  }
 
+  const periods = access.membershipPeriods
+    .map(period => [
+      period.activatedAt.toISOString(),
+      period.expiresAt.toISOString(),
+    ])
+    .sort((a, b) =>
+      a[0].localeCompare(b[0]) ||
+      a[1].localeCompare(b[1]),
+    );
+
+  return JSON.stringify([
+    access.context,
+    periods,
+  ]);
+}
   private serializeMessage(message: {
     id: string;
     conversationId: string;
@@ -180,7 +201,42 @@ private async lockGroupAccess(
       sequence: message.sequence.toString(),
     };
   }
+private async getSenderDisplayNames(
+  tx: Prisma.TransactionClient,
+  accountIds: string[],
+): Promise<Map<string, string>> {
+  const ids = [...new Set(accountIds)];
 
+  if (ids.length === 0) {
+    return new Map();
+  }
+
+  const accounts = await tx.account.findMany({
+    where: {
+      id: {
+        in: ids,
+      },
+    },
+
+    select: {
+      id: true,
+
+      universityStudent: {
+        select: {
+          fullName: true,
+        },
+      },
+    },
+  });
+
+  return new Map(
+    accounts.map(account => [
+      account.id,
+      account.universityStudent?.fullName?.trim() ||
+        'Group member',
+    ]),
+  );
+}
   private async countUnread(
     tx: Prisma.TransactionClient,
     conversationId: string,
@@ -404,7 +460,13 @@ private async lockGroupAccess(
               sequence: 'desc',
             },
           });
-
+const senderNames =
+  await this.getSenderDisplayNames(
+    tx,
+    lastMessage
+      ? [lastMessage.senderAccountId]
+      : [],
+  );
         const unreadCount =
           await this.countUnread(
             tx,
@@ -435,9 +497,16 @@ private async lockGroupAccess(
 
           unreadCount,
 
-                   lastMessage: lastMessage
-            ? this.serializeMessage(lastMessage)
-            : null,
+           lastMessage: lastMessage
+  ? {
+      ...this.serializeMessage(lastMessage),
+
+      senderDisplayName:
+        senderNames.get(
+          lastMessage.senderAccountId,
+        ) ?? 'Group member',
+            }
+        : null,
         };
       },
       {
@@ -515,7 +584,11 @@ private async lockGroupAccess(
 
         const page =
           messages.slice(0, limit);
-
+const senderNames =
+  await this.getSenderDisplayNames(
+    tx,
+    page.map(message => message.senderAccountId),
+  );
         const nextBeforeSequence =
           hasMore && page.length > 0
             ? page[page.length - 1]
@@ -531,7 +604,8 @@ private async lockGroupAccess(
 
         return {
           conversationId: conversation.id,
-
+        historyScopeKey:
+             this.buildHistoryScopeKey(access),
           mode: conversation.mode,
 
           canSend:
@@ -543,11 +617,15 @@ private async lockGroupAccess(
 
           items: page
             .reverse()
-            .map((message) =>
-              this.serializeMessage(message),
-            ),
+            .map(message => ({
+                ...this.serializeMessage(message),
 
-                   hasMore,
+                senderDisplayName:
+                senderNames.get(message.senderAccountId) ??
+                'Group member',
+            })),
+
+            hasMore,
 
           nextBeforeSequence,
         };

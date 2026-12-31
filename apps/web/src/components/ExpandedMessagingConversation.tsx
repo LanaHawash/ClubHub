@@ -31,6 +31,7 @@ import {
 import {
   mergeExpandedMessages,
   shouldAdvanceReadSequence,
+  hasExpandedHistoryOverlap,
 } from '../api/expanded-messaging-history'
 
 import {
@@ -64,6 +65,7 @@ type DisplayHistory = {
   lastReadSequence: string
   canSend: boolean
   mode?: ClubGroupMode
+  historyScopeKey?: string
 }
 
 function isAccessDenied(cause: unknown) {
@@ -145,7 +147,8 @@ function ConversationContent({
   const modeRef = useRef(false)
   const acknowledging = useRef(false)
   const acknowledged = useRef('0')
-
+const historyScopeRef =
+  useRef<string | undefined>(undefined)
   const [observed, setObserved] = useState('0')
 
   const historyContainer = useRef<HTMLDivElement>(null)
@@ -253,9 +256,10 @@ function ConversationContent({
           own:
             message.senderAccountId === accountId,
           senderName:
-            message.senderAccountId === accountId
-              ? 'You'
-              : 'Group member',
+  message.senderAccountId === accountId
+    ? 'You'
+    : message.senderDisplayName?.trim() ||
+      'Group member',
         })),
         nextBeforeSequence:
           result.nextBeforeSequence,
@@ -263,6 +267,7 @@ function ConversationContent({
           result.lastReadSequence,
         canSend: result.canSend,
         mode: result.mode,
+        historyScopeKey: result.historyScopeKey,
       }
     },
     [accessToken, accountId, title],
@@ -287,33 +292,87 @@ function ConversationContent({
     },
   )
 
+ useLayoutEffect(() => {
+  if (!history.cause) return
+
+  if (invalidateAccess(history.cause)) {
+    return
+  }
+
+  if (target.kind === 'GROUP') {
+    setMessages([])
+    setCursor(undefined)
+    setObserved('0')
+
+    anchor.current = null
+    followBottom.current = true
+  }
+}, [
+  history.cause,
+  invalidateAccess,
+  target.kind,
+])
+
   useLayoutEffect(() => {
-    if (history.cause) {
-      invalidateAccess(history.cause)
-    }
-  }, [history.cause, invalidateAccess])
+  if (
+    denial ||
+    history.error ||
+    !history.data
+  ) return
 
-  useEffect(() => {
-    if (
-      denial ||
-      history.error ||
-      !history.data
-    ) return
+  const data = history.data
 
-    const data = history.data
+  const scopeChanged =
+    target.kind === 'GROUP' &&
+    historyScopeRef.current !==
+      data.historyScopeKey
 
-    setMessages(current =>
-      mergeExpandedMessages(
-        current,
-        data.items,
-      ),
-    )
+  historyScopeRef.current =
+    data.historyScopeKey
 
-    setCursor(current =>
-      current === undefined
-        ? data.nextBeforeSequence
-        : current,
-    )
+  if (scopeChanged) {
+    setMessages(data.items)
+    setCursor(data.nextBeforeSequence)
+    setObserved('0')
+
+    acknowledged.current =
+      data.lastReadSequence
+
+    anchor.current = null
+    followBottom.current = true
+
+    return
+  }
+
+   const disconnectedHistory =
+  messages.length > 0 &&
+  data.items.length > 0 &&
+  !hasExpandedHistoryOverlap(
+    messages,
+    data.items,
+  )
+
+if (disconnectedHistory) {
+  setMessages(data.items)
+  setCursor(data.nextBeforeSequence)
+  setObserved('0')
+
+  anchor.current = null
+  followBottom.current = true
+} else {
+  setMessages(current =>
+    mergeExpandedMessages(
+      current,
+      data.items,
+    ),
+  )
+
+  setCursor(current =>
+    current === undefined
+      ? data.nextBeforeSequence
+      : current,
+  )
+}
 
     if (
       shouldAdvanceReadSequence(
@@ -324,12 +383,25 @@ function ConversationContent({
       acknowledged.current =
         data.lastReadSequence
     }
-  }, [history.data, history.error, denial])
+  }, [
+  history.data,
+  history.error,
+  denial,
+  target.kind,
+])
 
-  const visibleMessages = mergeExpandedMessages(
-    messages,
-    history.data?.items ?? [],
+ const historyScopeMatches =
+  target.kind !== 'GROUP' ||
+  (
+    history.data !== undefined &&
+    historyScopeRef.current ===
+      history.data?.historyScopeKey
   )
+
+const visibleMessages = mergeExpandedMessages(
+  historyScopeMatches ? messages : [],
+  history.data?.items ?? [],
+)
 
   useLayoutEffect(() => {
     const container = historyContainer.current
@@ -379,16 +451,19 @@ function ConversationContent({
 
     const observer = new IntersectionObserver(
       entries => {
-        if (
-          document.visibilityState !== 'visible' ||
-          !document.hasFocus()
-        ) return
+       if (
+  lifetime.current?.signal.aborted ||
+  historyContainer.current !== container ||
+  document.visibilityState !== 'visible' ||
+  !document.hasFocus()
+) return
 
         for (const entry of entries) {
           if (
             !entry.isIntersecting ||
             entry.intersectionRatio < 0.1 ||
-            !entry.target.isConnected
+            !entry.target.isConnected ||
+            !container.contains(entry.target)
           ) continue
 
           const sequence =
@@ -552,13 +627,39 @@ function ConversationContent({
     setActionError(null)
 
     try {
-      const result = await loadHistory(
-        signal,
-        nextCursor,
-      )
+      const requestedHistoryScope =
+  historyScopeRef.current
+  if (signal.aborted) return
 
-      if (signal.aborted) return
+const result = await loadHistory(
+  signal,
+  nextCursor,
+)
 
+if (signal.aborted) return
+
+if (
+  target.kind === 'GROUP' &&
+  (
+    requestedHistoryScope !==
+      historyScopeRef.current ||
+    result.historyScopeKey !==
+      historyScopeRef.current
+  )
+) {
+  setMessages([])
+  setCursor(undefined)
+  setObserved('0')
+
+  historyScopeRef.current = undefined
+
+  anchor.current = null
+  followBottom.current = true
+
+  history.refresh()
+
+  return
+}
       const container = historyContainer.current
 
       if (container) {
@@ -659,30 +760,48 @@ function ConversationContent({
       history.refresh()
       changedRef.current?.()
     } catch (cause) {
+  if (!signal.aborted) {
+    const groupPermissionFailure =
+      target.kind === 'GROUP' &&
+      cause instanceof EventApiError &&
+      cause.status === 403
+
+    if (groupPermissionFailure) {
+      discardExpandedPendingMessage(
+        accessToken,
+        target,
+      )
+
+      setPending(null)
+      setActionError(errorMessage(cause))
+
+      history.refresh()
+      changedRef.current?.()
+    } else if (!invalidateAccess(cause)) {
       if (
-        !signal.aborted &&
-        !invalidateAccess(cause)
-      ) {
-        if (
-          cause instanceof EventApiError &&
-          cause.status === 400
-        ) {
-          discardExpandedPendingMessage(
-            accessToken,
-            target,
-          )
-        }
-
-        setPending(
-          getExpandedPendingMessage(
-            accessToken,
-            target,
-          ),
+        cause instanceof EventApiError &&
+        (
+          cause.status === 400 ||
+          cause.status === 409
         )
-
-        setActionError(errorMessage(cause))
+      ) {
+        discardExpandedPendingMessage(
+          accessToken,
+          target,
+        )
       }
-    } finally {
+
+      setPending(
+        getExpandedPendingMessage(
+          accessToken,
+          target,
+        ),
+      )
+
+      setActionError(errorMessage(cause))
+    }
+  }
+} finally {
       sendingRef.current = false
 
       if (!signal.aborted) {
@@ -882,9 +1001,12 @@ function ConversationContent({
                   : 'border border-ink/10 bg-card text-ink'
               }`}
             >
-              <p className="mb-1 text-xs font-semibold [overflow-wrap:anywhere]">
+             <p
+                dir="auto"
+                className="mb-1 text-xs font-semibold [overflow-wrap:anywhere]"
+                >
                 {message.senderName}
-              </p>
+                </p>
 
               <p
                 dir="auto"

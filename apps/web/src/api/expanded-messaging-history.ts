@@ -93,3 +93,15 @@ export function combineMessagingUnreadCounts(
 
   return total
 }
+export function hasExpandedHistoryOverlap(
+  existing: readonly SequencedMessage[],
+  incoming: readonly SequencedMessage[],
+): boolean {
+  const existingIds = new Set(
+    existing.map(message => message.id),
+  )
+
+  return incoming.some(message =>
+    existingIds.has(message.id),
+  )
+}

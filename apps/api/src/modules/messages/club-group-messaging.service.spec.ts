@@ -83,6 +83,7 @@ describe('ClubGroupMessagingService', () => {
 
     account: {
       findUnique: jest.fn(),
+       findMany: jest.fn(),
     },
 
     club: {
@@ -121,7 +122,9 @@ describe('ClubGroupMessagingService', () => {
   let service: ClubGroupMessagingService;
 
   beforeEach(() => {
-    jest.resetAllMocks();
+  jest.resetAllMocks();
+
+  tx.account.findMany = jest.fn().mockResolvedValue([]);
 
     prisma.$transaction.mockImplementation(
       async (callback) => callback(tx),

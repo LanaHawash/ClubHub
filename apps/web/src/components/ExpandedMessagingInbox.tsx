@@ -324,8 +324,16 @@ useEffect(() => {
           : 'Contact Club',
       target,
       unreadCount: conversation.unreadCount,
-      lastMessage:
-        conversation.lastMessage?.body ?? null,
+     lastMessage: conversation.lastMessage
+  ? `${
+      conversation.lastMessage.side ===
+      contactContext.side
+        ? contactContext.side === 'STUDENT'
+          ? 'You: '
+          : 'Club: '
+        : ''
+    }${conversation.lastMessage.body}`
+  : null,
       updatedAt:
         conversation.lastMessage?.createdAt ??
         conversation.updatedAt,
@@ -361,16 +369,17 @@ const items = [
   onChanged?.()
 }
 
-  function selectConversation(item: InboxItem) {
-    setSelected({
-      target: item.target,
-      title: item.title,
-    })
+ function selectConversation(item: InboxItem) {
+  if (creatingRef.current) return
 
-    setComposing(false)
-    setActionError(null)
-  }
+  setSelected({
+    target: item.target,
+    title: item.title,
+  })
 
+  setComposing(false)
+  setActionError(null)
+}
   async function selectRecipient(
     recipient: StaffRecipient,
   ) {
@@ -564,6 +573,14 @@ const hasError =
                 <p className="mt-1 text-xs text-ink-2">
                   {item.subtitle}
                 </p>
+                {item.lastMessage !== null && (
+  <p
+    dir="auto"
+    className="mt-2 truncate text-sm text-ink-2"
+  >
+    {item.lastMessage}
+  </p>
+)}
 
                {item.readOnly && (
                 <span className="mt-2 inline-block rounded-full bg-ink/10 px-2 py-1 text-xs font-semibold">
@@ -667,17 +684,18 @@ const hasError =
         >
           {(selected || composing) && (
             <button
-              type="button"
-              disabled={creating}
-              onClick={() => {
-                setSelected(null)
-                setComposing(false)
-                setActionError(null)
-              }}
-              className="m-4 text-sm font-semibold underline lg:hidden"
-            >
-              Back to messages
-            </button>
+  type="button"
+  disabled={creating}
+  onClick={() => {
+    setSelected(null)
+    setComposing(false)
+    setActionError(null)
+    refresh()
+  }}
+  className="m-4 text-sm font-semibold underline"
+>
+  Back to messages
+</button>
           )}
 
           {composing && canCompose ? (

@@ -145,3 +145,37 @@ Run existing backend and frontend build/test/lint scripts as defined in package.
 ## 11. Remaining baseline verification (implementation entry gate)
 
 This review verified the main SHA, non-truncated repository tree and selected source excerpts, including actual native dialog calls, homepage samples, schema academic relations, notification UI and attendance snapshot logic. It did not read every service body or every historical specification anew, exhaustively scan all frontend source, run tests, inspect local database, or retrieve latest Figma. The source map is a concrete starting point, not an exhaustive verified method-level crosswalk. Resolve these gaps before implementing each affected milestone; no business decision needs reopening unless actual code conflicts with approved rules. Proposed API names, migration adapter, polling, per-account staff read cursor and archived conversation behavior are engineering defaults, not separately approved policies.
+## Sprint 11 Scope Amendment — Student CV Deferral
+
+Decision date: 31 December 2026
+
+### Retained in Sprint 11
+
+- Student CV database foundation.
+- Reusable CV draft persistence and validation.
+- Student achievement source retrieval.
+- Achievement eligibility and categorization.
+- Existing CV backend authorization and tests.
+
+### Deferred to Sprint 13
+
+- Student-facing CV builder.
+- Reusable personal and academic information interface.
+- CV generation, editing and live preview.
+- Professional CV templates.
+- PDF and DOCX export.
+- AI-assisted CV generation and refinement.
+
+### Implementation constraints
+
+The existing CV backend foundation shall remain intact
+and available for reuse during Sprint 13.
+
+The student-facing CV feature shall not be required
+for Sprint 11 acceptance or completion.
+
+Previously approved CV requirements remain valid
+unless explicitly revised during Sprint 13.
+
+This amendment supersedes earlier Sprint 11 delivery
+requirements for the deferred CV components.

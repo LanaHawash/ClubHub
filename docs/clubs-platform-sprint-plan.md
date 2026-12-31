@@ -503,3 +503,37 @@ As the team, I want deployment steps, demo data, and a user guide, so that we ca
 | 10 | Automatic or chosen certificates |
 | 11 | Push notifications; Deanship announcements |
 | 12 | Audit records for the shared account; hosting |
+## Sprint 11 Scope Amendment — Student CV Deferral
+
+Decision date: 31 December 2026
+
+### Retained in Sprint 11
+
+- Student CV database foundation.
+- Reusable CV draft persistence and validation.
+- Student achievement source retrieval.
+- Achievement eligibility and categorization.
+- Existing CV backend authorization and tests.
+
+### Deferred to Sprint 13
+
+- Student-facing CV builder.
+- Reusable personal and academic information interface.
+- CV generation, editing and live preview.
+- Professional CV templates.
+- PDF and DOCX export.
+- AI-assisted CV generation and refinement.
+
+### Implementation constraints
+
+The existing CV backend foundation shall remain intact
+and available for reuse during Sprint 13.
+
+The student-facing CV feature shall not be required
+for Sprint 11 acceptance or completion.
+
+Previously approved CV requirements remain valid
+unless explicitly revised during Sprint 13.
+
+This amendment supersedes earlier Sprint 11 delivery
+requirements for the deferred CV components.

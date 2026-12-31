@@ -64,3 +64,37 @@ Sprint 12: audit logs must cover announcement publication/withdrawal, actual mes
 ## 6. Verification limitations and engineering defaults
 
 Business decisions are approved, including announcement expiration, OR targeting, unread message count and attendance confirmation counts. Fresh review was targeted, not exhaustive: full lifecycle transition crosswalk, complete native-dialog scan, latest Figma, local database and automated tests remain unverified. No repository changes were made. Proposed polling, per-account staff message read cursor, read-only archived conversations and API naming are implementation defaults selected for simplicity; confirm compatibility with existing access rules during implementation. If actual source conflicts with an approved rule, document the conflict before changing earlier business logic.
+## Sprint 11 Scope Amendment — Student CV Deferral
+
+Decision date: 31 December 2026
+
+### Retained in Sprint 11
+
+- Student CV database foundation.
+- Reusable CV draft persistence and validation.
+- Student achievement source retrieval.
+- Achievement eligibility and categorization.
+- Existing CV backend authorization and tests.
+
+### Deferred to Sprint 13
+
+- Student-facing CV builder.
+- Reusable personal and academic information interface.
+- CV generation, editing and live preview.
+- Professional CV templates.
+- PDF and DOCX export.
+- AI-assisted CV generation and refinement.
+
+### Implementation constraints
+
+The existing CV backend foundation shall remain intact
+and available for reuse during Sprint 13.
+
+The student-facing CV feature shall not be required
+for Sprint 11 acceptance or completion.
+
+Previously approved CV requirements remain valid
+unless explicitly revised during Sprint 13.
+
+This amendment supersedes earlier Sprint 11 delivery
+requirements for the deferred CV components.

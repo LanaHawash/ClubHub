@@ -1744,6 +1744,11 @@ enum ClubGroupMessagingMode {
   ADMINS_ONLY
 }
 
+enum ClubGroupMessagingContext {
+  STUDENT
+  CLUB_ADMIN
+}
+
 model ClubGroupConversation {
   id           String                 @id @default(uuid()) @db.Uuid
   clubId       String                 @unique @db.Uuid
@@ -1775,15 +1780,16 @@ model ClubGroupMessage {
 }
 
 model ClubGroupReadState {
-  conversationId   String   @db.Uuid
-  accountId        String   @db.Uuid
-  lastReadSequence BigInt   @default(0)
-  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
+  conversationId   String                    @db.Uuid
+  accountId        String                    @db.Uuid
+  context          ClubGroupMessagingContext
+  lastReadSequence BigInt                    @default(0)
+  updatedAt        DateTime                  @updatedAt @db.Timestamptz(6)
 
   conversation ClubGroupConversation @relation(fields: [conversationId], references: [id], onDelete: Restrict)
   account      Account               @relation("ClubGroupReader", fields: [accountId], references: [id], onDelete: Restrict)
 
-  @@id([conversationId, accountId])
+  @@id([conversationId, accountId, context])
   @@index([accountId])
 }
 enum PrivateMessagingContext {

@@ -22,9 +22,10 @@ describe('ClubAdminAssignmentsService', () => {
   const boardAppointmentId = '88888888-8888-4888-8888-888888888888';
 
   const prisma = {
-  club: {
-    findUnique: jest.fn(),
-  },
+ club: {
+  findUnique: jest.fn(),
+  findUniqueOrThrow: jest.fn(),
+},
 
   account: {
     findUnique: jest.fn(),
@@ -47,7 +48,8 @@ describe('ClubAdminAssignmentsService', () => {
   },
 
   $queryRaw: jest.fn(),
-  $transaction: jest.fn(),
+$executeRaw: jest.fn(),
+$transaction: jest.fn(),
 };
 
   let service: ClubAdminAssignmentsService;
@@ -87,8 +89,20 @@ const activeBoardMembership = (
     // Real code uses an interactive transaction, so the mock provides
     // the same client methods to the transaction callback.
     prisma.$transaction.mockImplementation(async (callback: (tx: typeof prisma) => Promise<unknown>) => callback(prisma));
-    prisma.$queryRaw.mockResolvedValue([]);
-    prisma.club.findUnique.mockResolvedValue({ id: clubId, status: 'ACTIVE' });
+   prisma.$queryRaw.mockResolvedValue([]);
+
+prisma.$executeRaw.mockResolvedValue(1);
+
+prisma.club.findUnique.mockResolvedValue({
+  id: clubId,
+  status: 'ACTIVE',
+  name: 'Test Club',
+});
+
+prisma.club.findUniqueOrThrow.mockResolvedValue({
+  id: clubId,
+  name: 'Test Club',
+});
     prisma.boardAppointment.findUnique.mockImplementation(async () => currentAppointment());
     prisma.clubAdminAssignment.findMany.mockResolvedValue([]);
     prisma.membership.findFirst.mockResolvedValue({
@@ -141,6 +155,25 @@ const activeBoardMembership = (
     it('assigns an administrator only through a current board appointment', async () => {
       const result = await service.assignAdmin(clubId, dto, deanshipAccountId);
       expect(result.accountId).toBe(studentAccountId);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+
+const notification =
+  prisma.$executeRaw.mock.calls[0];
+
+expect(notification[1]).toEqual([studentAccountId]);
+expect(notification[2]).toEqual(['PERSONAL']);
+expect(notification[3]).toEqual([null]);
+expect(notification[4]).toEqual(['BOARD']);
+expect(notification[5]).toEqual([null]);
+expect(notification[6]).toEqual([
+  'CLUB_ADMIN_ACCESS_GRANTED',
+]);
+expect(notification[7]).toEqual([
+  'Club administrator access granted',
+]);
+expect(notification[9]).toEqual([
+  `club:${clubId}`,
+]);
       expect(prisma.boardAppointment.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: boardAppointmentId } }),
       );
@@ -291,7 +324,25 @@ it('rejects a third administrator in the same club', async () => {
     expect(result.message).toBe(
       'Administrator access revoked successfully.',
     );
+expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
 
+const notification =
+  prisma.$executeRaw.mock.calls[0];
+
+expect(notification[1]).toEqual([studentAccountId]);
+expect(notification[2]).toEqual(['PERSONAL']);
+expect(notification[3]).toEqual([null]);
+expect(notification[4]).toEqual(['BOARD']);
+expect(notification[5]).toEqual([null]);
+expect(notification[6]).toEqual([
+  'CLUB_ADMIN_ACCESS_REMOVED',
+]);
+expect(notification[7]).toEqual([
+  'Club administrator access removed',
+]);
+expect(notification[9]).toEqual([
+  `club:${clubId}`,
+]);
     expect(prisma.clubAdminAssignment.updateMany).toHaveBeenCalledWith({
       where: {
         id: assignmentId,

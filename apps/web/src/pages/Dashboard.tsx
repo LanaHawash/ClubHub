@@ -75,7 +75,9 @@ import type {
   MembershipCardStatus,
 } from '../api/membership.types'
 
-
+import {
+  resolvePersonalNotificationTarget,
+} from '../utils/personalNotificationTarget'
 
 type DashboardProps = {
   account: SignedInAccount
@@ -120,7 +122,9 @@ export default function Dashboard({
   } = useStudentEventRegistrations(accessToken)
 
   const notifications =
-  useEventNotifications(accessToken)
+  useEventNotifications(accessToken, {
+  context: 'PERSONAL',
+})
 
 const messaging = useMessagingUnreadCount(
   accessToken,
@@ -352,7 +356,7 @@ changeFilter('ALL')
       bg: 'bg-rose-soft',
     },
     {
-  k: 'Unread event alerts',
+  k: 'Unread notifications',
   v: notifications.unreadCount ?? '—',
   bg: 'bg-mint',
 },
@@ -439,10 +443,12 @@ changeFilter('ALL')
 
       {/* Full-width nomination section */}
 
-      <StudentBoardNominations
-        accessToken={accessToken}
-        onClub={onClub}
-      />
+     <div id="dashboard-board-nominations">
+  <StudentBoardNominations
+    accessToken={accessToken}
+    onClub={onClub}
+  />
+</div>
 
       {/* Original Figma two-column dashboard layout */}
 
@@ -544,49 +550,50 @@ changeFilter('ALL')
   recipientName={account.universityStudent?.fullName ?? student?.fullName}
   accessToken={accessToken}
 />
+{/* Unified applications and payment section */}
 
-    {/* Unified applications and payment section */}
-
-{!loading && !error && data ? (
-  <MembershipApplications
-    key={account.id}
-    applications={data.applications}
-    onClub={onClub}
-  >
-    {(selectedMonth, onEarliestMonthChange) =>
-      eventRegistrations && (
-        <StudentEventPaymentSummary
-          key={account.id}
-          accessToken={accessToken}
-          registrations={eventRegistrations}
-          selectedMonth={selectedMonth}
-          onEarliestMonthChange={onEarliestMonthChange}
-          onOpen={id => setPaymentSelection({ id })}
-        />
-      )
-    }
-  </MembershipApplications>
-) : (
-  eventRegistrations && (
-    <StudentEventPaymentSummary
+<div id="dashboard-applications-payments">
+  {!loading && !error && data ? (
+    <MembershipApplications
       key={account.id}
-      accessToken={accessToken}
-      registrations={eventRegistrations}
-      onOpen={id => setPaymentSelection({ id })}
-    />
-  )
-)}
-
-          <StudentEventRegistrations
-            paymentSelection={paymentSelection}
+      applications={data.applications}
+      onClub={onClub}
+    >
+      {(selectedMonth, onEarliestMonthChange) =>
+        eventRegistrations && (
+          <StudentEventPaymentSummary
+            key={account.id}
             accessToken={accessToken}
             registrations={eventRegistrations}
-            loading={eventsLoading}
-            error={eventsError}
-            onRefresh={refreshEvents}
-            onEvents={onEvents}
-            onClub={onClub}
+            selectedMonth={selectedMonth}
+            onEarliestMonthChange={onEarliestMonthChange}
+            onOpen={id => setPaymentSelection({ id })}
           />
+        )
+      }
+    </MembershipApplications>
+  ) : (
+    eventRegistrations && (
+      <StudentEventPaymentSummary
+        key={account.id}
+        accessToken={accessToken}
+        registrations={eventRegistrations}
+        onOpen={id => setPaymentSelection({ id })}
+      />
+    )
+  )}
+</div>
+
+<StudentEventRegistrations
+  paymentSelection={paymentSelection}
+  accessToken={accessToken}
+  registrations={eventRegistrations}
+  loading={eventsLoading}
+  error={eventsError}
+  onRefresh={refreshEvents}
+  onEvents={onEvents}
+  onClub={onClub}
+/>
 
         </div>
 
@@ -690,17 +697,50 @@ changeFilter('ALL')
             notifications={notifications}
             context={{ mode: 'student' }}
             onTargetChanged={refreshEvents}
-            onOpenDetails={notification => {
-              setSelectedNotification({
-                accountId: account.id,
-                notification,
-              })
+           onOpenDetails={notification => {
+  const destination =
+    resolvePersonalNotificationTarget(notification)
 
-              window.scrollTo({
-                top: 0,
-                behavior: 'instant',
-              })
-            }}
+  if (destination) {
+    switch (destination.kind) {
+      case 'nominations':
+        document
+          .getElementById('dashboard-board-nominations')
+          ?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          })
+        return
+
+      case 'payments':
+        document
+          .getElementById('dashboard-applications-payments')
+          ?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          })
+        return
+
+      case 'profile':
+        onProfile()
+        return
+
+      case 'club':
+        onClub(destination.clubId)
+        return
+    }
+  }
+
+  setSelectedNotification({
+    accountId: account.id,
+    notification,
+  })
+
+  window.scrollTo({
+    top: 0,
+    behavior: 'instant',
+  })
+}}
           />
         )}
         <div ref={notificationSnapshot} inert aria-hidden="true" className="empty:hidden pointer-events-none" />

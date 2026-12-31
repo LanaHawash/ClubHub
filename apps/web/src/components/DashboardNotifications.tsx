@@ -31,6 +31,7 @@ import {
 
 import {
   markEventNotificationRead,
+  markPersonalNotificationRead,
   deleteEventNotification,
 } from '../api/events'
 
@@ -45,7 +46,9 @@ import type {
 import {
   formatEventDeadline,
 } from '../utils/eventDates'
-
+import {
+  resolvePersonalNotificationTarget,
+} from '../utils/personalNotificationTarget'
 type NotificationResource =
   ReturnType<typeof useEventNotifications>
 
@@ -169,34 +172,42 @@ export default function DashboardNotifications({
   } = notifications
 
   async function markRead(
-    notificationId: string,
-  ) {
-    if (lock.current) return
+  notificationId: string,
+) {
+  if (lock.current) return
 
-    lock.current = true
-    setBusyId(notificationId)
-    setActionError(null)
+  lock.current = true
+  setBusyId(notificationId)
+  setActionError(null)
 
-    try {
-      await markEventNotificationRead(
-  accessToken,
-  notificationId,
-  notifications.scope,
-)
+  try {
+    const markNotificationRead =
+      notifications.scope.context === 'PERSONAL'
+        ? markPersonalNotificationRead
+        : markEventNotificationRead
 
-      if (context.mode === 'student' && state === 'ALL') refresh()
-      else refreshAfterAction()
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : 'Unable to update notification.',
-      )
-    } finally {
-      lock.current = false
-      setBusyId(null)
+    await markNotificationRead(
+      accessToken,
+      notificationId,
+      notifications.scope,
+    )
+
+    if (context.mode === 'student' && state === 'ALL') {
+      refresh()
+    } else {
+      refreshAfterAction()
     }
+  } catch (cause) {
+    setActionError(
+      cause instanceof Error
+        ? cause.message
+        : 'Unable to update notification.',
+    )
+  } finally {
+    lock.current = false
+    setBusyId(null)
   }
+}
   async function handleDelete(
   notificationId: string,
 ) {
@@ -257,8 +268,20 @@ if (selectedNotification) {
   const items = data?.items ?? []
 
   function renderNotice(notification: EventNotification) {
-    const target = parseEventNotificationTarget(notification.targetReference)
-    const canOpen = isNotificationUuid(notification.eventId) && target !== null
+   const target =
+  parseEventNotificationTarget(notification.targetReference)
+
+const canOpenEvent =
+  isNotificationUuid(notification.eventId) &&
+  target !== null
+
+const canOpenPersonal =
+  context.mode === 'student' &&
+  notifications.scope.context === 'PERSONAL' &&
+  Boolean(onOpenDetails) &&
+  resolvePersonalNotificationTarget(notification) !== null
+
+const canOpen = canOpenEvent || canOpenPersonal
     const open = () => {
       if (onOpenDetails) onOpenDetails(notification)
       else setSelectedNotification(notification)
@@ -377,11 +400,11 @@ if (selectedNotification) {
             bare
             className="rounded-2xl bg-paper px-5 pb-6 pt-3"
             title="Shh, all quiet"
-            text={state === 'UNREAD'
-              ? 'No unread event notifications.'
-              : state === 'READ'
-                ? 'No read event notifications.'
-                : 'No event notifications yet.'}
+           text={state === 'UNREAD'
+  ? 'No unread notifications.'
+  : state === 'READ'
+    ? 'No read notifications.'
+    : 'No notifications yet.'}
           />
         )}
 

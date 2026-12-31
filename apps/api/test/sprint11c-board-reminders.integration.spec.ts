@@ -161,8 +161,34 @@ it.each(['disabled', 'archived', 'watermark'])(
         where: { id: f.clubId },
         data: { status: 'ARCHIVED' },
       });
-    await f.run(reason === 'watermark' ? hour(-1) : undefined);
-    expect(await f.rows()).toEqual([]);
+    await f.run(
+  reason === 'watermark' ? hour(-1) : undefined,
+);
+
+const rows = await f.rows();
+
+if (reason === 'archived') {
+  expect(rows).toHaveLength(1);
+
+  expect(rows[0]).toEqual(
+    expect.objectContaining({
+      kind: 'BOARD_NOMINATION_WITHDRAWN',
+      category: 'BOARD',
+      context: 'PERSONAL',
+      contextClubId: null,
+      eventId: null,
+      title: 'Board nomination withdrawn',
+      targetReference: expect.stringMatching(
+        /^board-nomination:[0-9a-f-]{36}$/i,
+      ),
+      body: expect.stringContaining(
+        'because the club was archived',
+      ),
+    }),
+  );
+} else {
+  expect(rows).toEqual([]);
+}
   },
 );
 it('uses shortened nomination deadline before payment cutoff', async () => {

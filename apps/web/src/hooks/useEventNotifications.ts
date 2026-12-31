@@ -5,6 +5,7 @@ import {
 
 import {
   getMyEventNotifications,
+  getMyPersonalNotifications,
 } from '../api/events'
 
 import type {
@@ -34,8 +35,13 @@ export function useEventNotifications(
     useState<NotificationFilter>('ALL')
 
   const load = useCallback(
-    (signal: AbortSignal) =>
-      getMyEventNotifications(
+    (signal: AbortSignal) => {
+      const getNotifications =
+        context === 'PERSONAL'
+          ? getMyPersonalNotifications
+          : getMyEventNotifications
+
+      return getNotifications(
         accessToken,
         {
           page,
@@ -45,7 +51,8 @@ export function useEventNotifications(
           ...(contextClubId ? { contextClubId } : {}),
         },
         signal,
-      ),
+      )
+    },
     [accessToken, page, state, context, contextClubId],
   )
 

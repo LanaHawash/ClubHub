@@ -615,6 +615,20 @@ export function getMyEventNotifications(
   )
 }
 
+export function getMyPersonalNotifications(
+  accessToken: string,
+  query: EventNotificationQuery = {},
+  signal?: AbortSignal,
+) {
+  return eventRequest<EventNotificationList>(
+    `/notifications/me${queryString(query)}`,
+    {
+      accessToken,
+      signal,
+    },
+  )
+}
+
 export function markEventNotificationRead(
   accessToken: string,
   notificationId: string,
@@ -622,6 +636,21 @@ export function markEventNotificationRead(
 ) {
   return eventRequest<MarkEventNotificationReadResponse>(
     `/event-notifications/${id(notificationId)}/read${queryString(scope)}`,
+    {
+      method: 'PATCH',
+      accessToken,
+      body: {},
+    },
+  )
+}
+
+export function markPersonalNotificationRead(
+  accessToken: string,
+  notificationId: string,
+  scope: NotificationScope = {},
+) {
+  return eventRequest<MarkEventNotificationReadResponse>(
+    `/notifications/${id(notificationId)}/read${queryString(scope)}`,
     {
       method: 'PATCH',
       accessToken,

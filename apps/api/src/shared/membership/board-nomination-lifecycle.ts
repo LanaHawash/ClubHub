@@ -9,7 +9,9 @@ import type {
 import type {
   MembershipTransaction,
 } from './membership-lock';
-
+import {
+  notifyBoardTransition,
+} from '../notifications/board-notifications';
 type NominationTerminationReason =
   | 'NOMINATION_TIMEOUT'
   | 'WITHDRAWN'
@@ -231,7 +233,46 @@ export async function terminateBoardNomination(
       'The nomination changed during termination.',
     );
   }
+if (!isExpiration) {
+  const notificationStudent =
+    await tx.universityStudent.findUnique({
+      where: {
+        id: application.studentId,
+      },
+      select: {
+        account: {
+          select: {
+            id: true,
+          },
+        },
+      },
+    });
 
+  const notificationClub =
+    await tx.club.findUniqueOrThrow({
+      where: {
+        id: application.clubId,
+      },
+      select: {
+        name: true,
+      },
+    });
+
+  if (notificationStudent?.account) {
+    await notifyBoardTransition(tx, {
+      recipientAccountId: notificationStudent.account.id,
+      kind: 'BOARD_NOMINATION_WITHDRAWN',
+      sourceId: nomination.id,
+      title: 'Board nomination withdrawn',
+      body:
+        reason === 'CLUB_ARCHIVED'
+          ? `Your board nomination in ${notificationClub.name} has been withdrawn because the club was archived.`
+          : `Your nomination for ${nomination.position} in ${notificationClub.name} has been withdrawn.`,
+      targetReference: `board-nomination:${nomination.id}`,
+      occurredAt: now,
+    });
+  }
+}
   return {
     applicationId: application.id,
 

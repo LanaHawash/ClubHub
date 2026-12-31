@@ -19,7 +19,9 @@ import {
 import {
   evaluateBoardMembershipCoverage,
 } from '../../shared/membership/board-membership-coverage';
-
+import {
+  notifyBoardTransition,
+} from '../../shared/notifications/board-notifications';
 interface ConfirmBoardPaymentInput {
   application: MembershipApplication;
 
@@ -402,7 +404,51 @@ if (isOnline) {
         'The nomination state changed during qualification.',
       );
     }
+const notificationStudent =
+  await tx.universityStudent.findUnique({
+    where: {
+      id: application.studentId,
+    },
+    select: {
+      account: {
+        select: {
+          id: true,
+        },
+      },
+    },
+  });
 
+const notificationClub =
+  await tx.club.findUniqueOrThrow({
+    where: {
+      id: application.clubId,
+    },
+    select: {
+      name: true,
+    },
+  });
+
+if (notificationStudent?.account) {
+  await notifyBoardTransition(tx, {
+    recipientAccountId: notificationStudent.account.id,
+    kind: 'BOARD_NOMINATION_QUALIFIED',
+    sourceId: nomination.id,
+    title: 'Board nomination qualified',
+    body: `Your board nomination for ${nomination.position} in ${notificationClub.name} has qualified following successful membership payment.`,
+    targetReference: `board-nomination:${nomination.id}`,
+    occurredAt: qualificationAt,
+  });
+
+  await notifyBoardTransition(tx, {
+    recipientAccountId: notificationStudent.account.id,
+    kind: 'BOARD_APPOINTMENT_CREATED',
+    sourceId: appointment.id,
+    title: 'Board appointment created',
+    body: `You have been appointed as ${nomination.position} in ${notificationClub.name}.`,
+    targetReference: `board-appointment:${appointment.id}`,
+    occurredAt: qualificationAt,
+  });
+}
     const confirmedPayment =
       await tx.payment.findUniqueOrThrow({
         where: {

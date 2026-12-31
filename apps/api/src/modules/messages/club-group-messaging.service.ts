@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
 } from '@nestjs/common';
 
@@ -142,6 +143,162 @@ export class ClubGroupMessagingService {
       },
     });
   }
+  async listGroups(
+  accountId: string,
+  context: ClubGroupContext,
+) {
+  const clubs = await this.prisma.$transaction(
+    async (tx) => {
+      const account = await tx.account.findUnique({
+        where: {
+          id: accountId,
+        },
+
+        select: {
+          role: true,
+          status: true,
+          universityStudentId: true,
+        },
+      });
+
+      if (
+        !account ||
+        account.status !== 'ACTIVE' ||
+        account.role !== 'STUDENT' ||
+        !account.universityStudentId
+      ) {
+        throw new ForbiddenException(
+          'Group messaging access is not authorized.',
+        );
+      }
+
+      const now = new Date();
+
+      const activeMembership = {
+        studentId: account.universityStudentId,
+
+        activatedAt: {
+          lte: now,
+        },
+
+        expiresAt: {
+          gt: now,
+        },
+      };
+
+      if (context === 'STUDENT') {
+        return tx.club.findMany({
+          where: {
+            status: 'ACTIVE',
+
+            memberships: {
+              some: activeMembership,
+            },
+          },
+
+          select: {
+            id: true,
+            name: true,
+          },
+
+          orderBy: {
+            name: 'asc',
+          },
+        });
+      }
+
+      if (context !== 'CLUB_ADMIN') {
+        throw new ForbiddenException(
+          'Invalid group messaging context.',
+        );
+      }
+
+      const assignments =
+        await tx.clubAdminAssignment.findMany({
+          where: {
+            accountId,
+
+            revokedAt: null,
+
+            club: {
+              status: 'ACTIVE',
+
+              memberships: {
+                some: activeMembership,
+              },
+            },
+          },
+
+          select: {
+            club: {
+              select: {
+                id: true,
+                name: true,
+              },
+            },
+          },
+        });
+
+      return Array.from(
+        new Map(
+          assignments.map(({ club }) => [
+            club.id,
+            club,
+          ]),
+        ).values(),
+      );
+    },
+  );
+
+  const items = [];
+
+  for (const club of clubs) {
+    try {
+      const conversation =
+        await this.getConversation(
+          accountId,
+          club.id,
+          context,
+        );
+
+      items.push({
+        ...conversation,
+        club,
+        context,
+      });
+    } catch (error) {
+      if (error instanceof ForbiddenException) {
+        continue;
+      }
+
+      throw error;
+    }
+  }
+
+  items.sort((a, b) => {
+    const aTime =
+      a.lastMessage?.createdAt.getTime() ?? 0;
+
+    const bTime =
+      b.lastMessage?.createdAt.getTime() ?? 0;
+
+    return (
+      bTime - aTime ||
+      a.club.name.localeCompare(b.club.name) ||
+      a.club.id.localeCompare(b.club.id)
+    );
+  });
+
+  return {
+    items,
+
+    unreadCount: items.reduce(
+      (total, item) =>
+        total + item.unreadCount,
+      0,
+    ),
+  };
+}
 
   async getConversation(
     accountId: string,

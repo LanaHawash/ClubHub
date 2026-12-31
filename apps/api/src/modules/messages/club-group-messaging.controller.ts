@@ -41,6 +41,21 @@ export class ClubGroupMessagingController {
     private readonly service:
       ClubGroupMessagingService,
   ) {}
+@Get()
+@Header('Cache-Control', 'private, no-store')
+listGroups(
+  @Req() request: {
+    user: { id: string };
+  },
+
+  @Query()
+  query: ClubGroupScopeDto,
+) {
+  return this.service.listGroups(
+    request.user.id,
+    query.context,
+  );
+}
 
   @Get(':clubId')
   @Header('Cache-Control', 'private, no-store')

@@ -89,9 +89,10 @@ function occurrence(
   scheduledFor = new Date('2030-01-01T00:00:00Z'),
 ) {
   return {
-    recipientAccountId,
-    category: 'EVENT' as const,
-    kind: 'TEST_REMINDER',
+  recipientAccountId,
+  context: 'PERSONAL' as const,
+  category: 'EVENT' as const,
+  kind: 'TEST_REMINDER',
     title: 'Test reminder',
     body: 'Test occurrence',
     targetReference: sourceId,

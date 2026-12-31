@@ -33,15 +33,18 @@ export type StaffMessage = {
 
 export type StaffRecipient = {
   accountId: string
+  displayName: string
+  scope: StaffMessagingScope
+  clubName: string | null
+}
+
+export type StaffConversationRecipient = {
+  accountId: string
+  participantId: string
   context: StaffMessagingContext
   displayName: string
   club: MessagingClubIdentity | null
 }
-
-export type StaffConversationRecipient =
-  StaffRecipient & {
-    participantId: string
-  }
 
 export type CreatedStaffConversation = {
   id: string

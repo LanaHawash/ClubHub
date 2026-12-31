@@ -7,7 +7,9 @@ import {
 } from '@nestjs/common';
 
 import { NotificationsService } from '../src/modules/notifications/notifications.service';
-
+import {
+  ClubAdminAssignmentsService,
+} from '../src/modules/clubs/club-admin-assignments.service';
 import { EventNotificationsService } from '../src/modules/events/event-notifications.service';
 
 import { PrismaService } from '../src/shared/prisma/prisma.service';
@@ -54,6 +56,7 @@ describe('Sprint 11A unified notifications in PostgreSQL', () => {
   ): PersistNotificationInput {
     return {
       recipientAccountId: ownerId,
+      context: 'PERSONAL',
       category: 'MEMBERSHIP',
       kind: 'MEMBERSHIP_ACTIVATED',
       transitionId: randomUUID(),
@@ -89,10 +92,16 @@ describe('Sprint 11A unified notifications in PostgreSQL', () => {
 
     await assertConnectedTestDatabase(prisma);
 
-    service = new NotificationsService(prisma);
+   service = new NotificationsService(
+  prisma,
+  new ClubAdminAssignmentsService(prisma),
+);
 
     legacyService =
-      new EventNotificationsService(prisma);
+     new EventNotificationsService(
+  prisma,
+  new ClubAdminAssignmentsService(prisma),
+)
 
     await prisma.$transaction(async tx => {
       const createAccount = (

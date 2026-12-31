@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { issueEventCertificates } from '../api/eventCertificates'
 import type { CertificateIssuanceResponse } from '../api/eventCertificates.types'
 import { useEventCertificates } from './useEventCertificates'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 /** The certificates of one event, and sending them once. */
 export function useCertificateIssuing({ accessToken, eventId, onIssued, onIssuing, blockedReason }: {
   accessToken: string
@@ -11,6 +11,8 @@ export function useCertificateIssuing({ accessToken, eventId, onIssued, onIssuin
   onIssuing?: (pending: boolean) => void
   blockedReason?: string
 }) {
+  const confirmAction = useConfirmation()
+
   const [page, setPage] = useState(1)
   const { data, loading, error, refresh } = useEventCertificates(accessToken, eventId, page, 20)
   const [result, setResult] = useState<CertificateIssuanceResponse | null>(null)
@@ -36,8 +38,17 @@ export function useCertificateIssuing({ accessToken, eventId, onIssued, onIssuin
     const question = count === 0
       ? 'There are zero eligible recipients. Complete issuance with zero certificates?'
       : `Issue certificates to all ${count} eligible attendees and organizers?`
-    if (!alreadyAsked && !window.confirm(question +
-      ' This permanently locks the saved certificate design. This batch cannot be issued again.')) return
+   if (
+  !alreadyAsked &&
+  !(await confirmAction(
+    question +
+    ' This permanently locks the saved certificate design. This batch cannot be issued again.',
+    {
+      title: 'Issue certificates?',
+      confirmLabel: 'Issue certificates',
+    },
+  ))
+) return
     if (!canIssue || submitting.current) return
 
     submitting.current = true

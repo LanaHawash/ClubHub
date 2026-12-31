@@ -5,7 +5,12 @@ import {
 
 import {
   getMyEventNotifications,
+  getMyPersonalNotifications,
 } from '../api/events'
+
+import type {
+  NotificationScope,
+} from '../api/eventParticipation.types'
 
 import {
   useEventAdminResource,
@@ -20,35 +25,51 @@ const PAGE_SIZE = 10
 
 export function useEventNotifications(
   accessToken: string,
+  scope: NotificationScope = {},
 ) {
+  const { context, contextClubId } = scope
+
   const [page, setPage] = useState(1)
 
   const [state, setState] =
     useState<NotificationFilter>('ALL')
 
   const load = useCallback(
-    (signal: AbortSignal) =>
-      getMyEventNotifications(
+    (signal: AbortSignal) => {
+      const getNotifications =
+        context === 'PERSONAL'
+          ? getMyPersonalNotifications
+          : getMyEventNotifications
+
+      return getNotifications(
         accessToken,
         {
           page,
           limit: PAGE_SIZE,
           state,
+          ...(context ? { context } : {}),
+          ...(contextClubId ? { contextClubId } : {}),
         },
         signal,
-      ),
-    [accessToken, page, state],
+      )
+    },
+    [accessToken, page, state, context, contextClubId],
   )
 
   const resource = useEventAdminResource(
-    JSON.stringify([
-      accessToken,
-      page,
-      state,
-      'event-notifications',
-    ]),
-    load,
-  )
+  JSON.stringify([
+    accessToken,
+    page,
+    state,
+    context ?? null,
+    contextClubId ?? null,
+    'event-notifications',
+  ]),
+  load,
+  {
+    silentRefresh: true,
+  },
+)
 
   const pageCount = Math.max(
     1,
@@ -72,6 +93,8 @@ export function useEventNotifications(
 
   return {
     ...resource,
+
+    scope,
 
     page,
     setPage,

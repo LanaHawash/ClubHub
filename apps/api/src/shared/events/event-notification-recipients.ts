@@ -10,13 +10,16 @@ import {
  * Resolve effective administrators at the time
  * of the committed business transition.
  */
-export async function getEventClubAdminRecipients(
+export async function getEventClubAdminContextRecipients(
   tx: Prisma.TransactionClient,
 
   clubIds: readonly string[],
 
   now: Date,
-): Promise<string[]> {
+): Promise<{
+  accountId: string;
+  clubId: string;
+}[]> {
   const uniqueClubIds = [
     ...new Set(clubIds),
   ];
@@ -119,8 +122,8 @@ export async function getEventClubAdminRecipients(
       },
     });
 
-  const accountIds =
-    assignments
+ const recipients =
+  assignments
       .filter(assignment => {
         const appointment =
           assignment.boardAppointment;
@@ -141,13 +144,45 @@ export async function getEventClubAdminRecipients(
           )
         );
       })
-      .map(
-        assignment =>
-          assignment.accountId,
-      );
+            .map(assignment => ({
+        accountId: assignment.accountId,
+        clubId: assignment.clubId,
+      }));
 
   return [
-    ...new Set(accountIds),
+    ...new Map(
+      recipients.map(recipient => [
+        `${recipient.accountId}:${recipient.clubId}`,
+        recipient,
+      ]),
+    ).values(),
+  ].sort(
+    (left, right) =>
+      left.accountId.localeCompare(right.accountId) ||
+      left.clubId.localeCompare(right.clubId),
+  );
+
+}
+export async function getEventClubAdminRecipients(
+  tx: Prisma.TransactionClient,
+
+  clubIds: readonly string[],
+
+  now: Date,
+): Promise<string[]> {
+  const recipients =
+    await getEventClubAdminContextRecipients(
+      tx,
+      clubIds,
+      now,
+    );
+
+  return [
+    ...new Set(
+      recipients.map(
+        recipient => recipient.accountId,
+      ),
+    ),
   ].sort();
 }
 
@@ -283,16 +318,18 @@ export async function getConfirmedParticipantRecipients(
   const registrations =
     await tx.eventRegistration.findMany({
       where: {
-        eventId,
+  eventId,
 
-        status: 'CONFIRMED',
+  status: 'CONFIRMED',
 
-        account: {
-          role: 'STUDENT',
+  participationType: 'ATTENDEE',
 
-          status: 'ACTIVE',
-        },
-      },
+  account: {
+    role: 'STUDENT',
+
+    status: 'ACTIVE',
+  },
+},
 
       select: {
         accountId: true,

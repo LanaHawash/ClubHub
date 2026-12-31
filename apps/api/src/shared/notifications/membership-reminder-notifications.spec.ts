@@ -156,7 +156,7 @@ describe('Membership reminder notifications', () => {
 
     const standaloneKey =
       getPersistencePayload().match(
-        /notification:v1:[a-f0-9]{64}/,
+        /notification:v2:[a-f0-9]{64}/,
       )?.[0];
 
     await notifyMembershipExpiryReminder(
@@ -169,7 +169,7 @@ describe('Membership reminder notifications', () => {
 
     const combinedKey =
       getPersistencePayload().match(
-        /notification:v1:[a-f0-9]{64}/,
+        /notification:v2:[a-f0-9]{64}/,
       )?.[0];
 
     expect(standaloneKey).toBeDefined();
@@ -186,7 +186,7 @@ describe('Membership reminder notifications', () => {
 
     const sevenDayKey =
       getPersistencePayload().match(
-        /notification:v1:[a-f0-9]{64}/,
+        /notification:v2:[a-f0-9]{64}/,
       )?.[0];
 
     await notifyMembershipExpiryReminder(
@@ -198,7 +198,7 @@ describe('Membership reminder notifications', () => {
 
     const dailyKey =
       getPersistencePayload().match(
-        /notification:v1:[a-f0-9]{64}/,
+        /notification:v2:[a-f0-9]{64}/,
       )?.[0];
 
     expect(sevenDayKey).toBeDefined();
@@ -237,7 +237,7 @@ describe('Membership reminder notifications', () => {
 
     const firstKey =
       getPersistencePayload().match(
-        /notification:v1:[a-f0-9]{64}/,
+        /notification:v2:[a-f0-9]{64}/,
       )?.[0];
 
     await notifyMembershipRenewalAvailable(
@@ -249,7 +249,7 @@ describe('Membership reminder notifications', () => {
 
     const secondKey =
       getPersistencePayload().match(
-        /notification:v1:[a-f0-9]{64}/,
+        /notification:v2:[a-f0-9]{64}/,
       )?.[0];
 
     expect(firstKey).toBeDefined();
@@ -289,7 +289,7 @@ describe('Membership reminder notifications', () => {
 
     const firstKey =
       getPersistencePayload().match(
-        /notification:v1:[a-f0-9]{64}/,
+        /notification:v2:[a-f0-9]{64}/,
       )?.[0];
 
     await notifyMembershipRenewalClosing(
@@ -306,7 +306,7 @@ describe('Membership reminder notifications', () => {
 
     const secondKey =
       getPersistencePayload().match(
-        /notification:v1:[a-f0-9]{64}/,
+        /notification:v2:[a-f0-9]{64}/,
       )?.[0];
 
     expect(firstKey).toBeDefined();

@@ -58,13 +58,26 @@ import {
 import {
   getStudentEventStats,
 } from '../utils/studentEventPresentation'
+import {
+  useStaffUnreadCount,
+  useClubGroups,
+} from '../hooks/useExpandedMessagingResources'
 
+import {
+  combineMessagingUnreadCounts,
+} from '../api/expanded-messaging-history'
+
+import {
+  clearExpandedMessagingScope,
+} from '../api/messagingPending'
 import type {
   StudentMembership,
   MembershipCardStatus,
 } from '../api/membership.types'
 
-
+import {
+  resolvePersonalNotificationTarget,
+} from '../utils/personalNotificationTarget'
 
 type DashboardProps = {
   account: SignedInAccount
@@ -109,13 +122,36 @@ export default function Dashboard({
   } = useStudentEventRegistrations(accessToken)
 
   const notifications =
-  useEventNotifications(accessToken)
+  useEventNotifications(accessToken, {
+  context: 'PERSONAL',
+})
 
 const messaging = useMessagingUnreadCount(
   accessToken,
   { side: 'STUDENT' },
 )
+const privateMessaging = useStaffUnreadCount(
+  accessToken,
+  { context: 'STUDENT' },
+)
 
+const groupMessaging = useClubGroups(
+  accessToken,
+  'STUDENT',
+)
+
+const totalUnreadMessages =
+  combineMessagingUnreadCounts(
+    messaging.unreadCount,
+    privateMessaging.unreadCount,
+    groupMessaging.unreadCount,
+  )
+
+function refreshAllMessaging() {
+  messaging.refresh()
+  privateMessaging.refresh()
+  groupMessaging.refresh()
+}
 const messagingDenied = messaging.cause instanceof EventApiError &&
   (messaging.cause.status === 401 || messaging.cause.status === 403)
 
@@ -157,10 +193,40 @@ useLayoutEffect(() => {
 
 useLayoutEffect(() => {
   if (!messagingDenied) return
+
   window.clearTimeout(snapshotTimer.current)
   messageSnapshot.current?.replaceChildren()
+
   clearMessagingScope(accessToken, 'STUDENT')
+
+  clearExpandedMessagingScope(
+    accessToken,
+    'STUDENT',
+  )
 }, [messagingDenied, accessToken])
+
+const expandedMessagingDenied =
+  [privateMessaging.cause, groupMessaging.cause]
+    .some(cause =>
+      cause instanceof EventApiError &&
+      (cause.status === 401 ||
+        cause.status === 403),
+    )
+
+useLayoutEffect(() => {
+  if (!expandedMessagingDenied) return
+
+  window.clearTimeout(snapshotTimer.current)
+  messageSnapshot.current?.replaceChildren()
+
+  clearExpandedMessagingScope(
+    accessToken,
+    'STUDENT',
+  )
+}, [
+  accessToken,
+  expandedMessagingDenied,
+])
 
 function changeCommunicationPanel(mode: 'notifications' | 'messages') {
   if (mode === panelMode) return
@@ -290,7 +356,7 @@ changeFilter('ALL')
       bg: 'bg-rose-soft',
     },
     {
-  k: 'Unread event alerts',
+  k: 'Unread notifications',
   v: notifications.unreadCount ?? '—',
   bg: 'bg-mint',
 },
@@ -377,10 +443,12 @@ changeFilter('ALL')
 
       {/* Full-width nomination section */}
 
-      <StudentBoardNominations
-        accessToken={accessToken}
-        onClub={onClub}
-      />
+     <div id="dashboard-board-nominations">
+  <StudentBoardNominations
+    accessToken={accessToken}
+    onClub={onClub}
+  />
+</div>
 
       {/* Original Figma two-column dashboard layout */}
 
@@ -482,35 +550,50 @@ changeFilter('ALL')
   recipientName={account.universityStudent?.fullName ?? student?.fullName}
   accessToken={accessToken}
 />
+{/* Unified applications and payment section */}
 
-          {/* Real monthly application and payment history */}
-
-          {!loading && !error && data && (
-            <MembershipApplications
-              applications={data.applications}
-              onClub={onClub}
-            />
-          )}
-
-          {eventRegistrations && (
-            <StudentEventPaymentSummary
-              key={account.id}
-              accessToken={accessToken}
-              registrations={eventRegistrations}
-              onOpen={id => setPaymentSelection({ id })}
-            />
-          )}
-
-          <StudentEventRegistrations
-            paymentSelection={paymentSelection}
+<div id="dashboard-applications-payments">
+  {!loading && !error && data ? (
+    <MembershipApplications
+      key={account.id}
+      applications={data.applications}
+      onClub={onClub}
+    >
+      {(selectedMonth, onEarliestMonthChange) =>
+        eventRegistrations && (
+          <StudentEventPaymentSummary
+            key={account.id}
             accessToken={accessToken}
             registrations={eventRegistrations}
-            loading={eventsLoading}
-            error={eventsError}
-            onRefresh={refreshEvents}
-            onEvents={onEvents}
-            onClub={onClub}
+            selectedMonth={selectedMonth}
+            onEarliestMonthChange={onEarliestMonthChange}
+            onOpen={id => setPaymentSelection({ id })}
           />
+        )
+      }
+    </MembershipApplications>
+  ) : (
+    eventRegistrations && (
+      <StudentEventPaymentSummary
+        key={account.id}
+        accessToken={accessToken}
+        registrations={eventRegistrations}
+        onOpen={id => setPaymentSelection({ id })}
+      />
+    )
+  )}
+</div>
+
+<StudentEventRegistrations
+  paymentSelection={paymentSelection}
+  accessToken={accessToken}
+  registrations={eventRegistrations}
+  loading={eventsLoading}
+  error={eventsError}
+  onRefresh={refreshEvents}
+  onEvents={onEvents}
+  onClub={onClub}
+/>
 
         </div>
 
@@ -573,15 +656,15 @@ changeFilter('ALL')
           }
         />
 
-        {messaging.unreadCount !== null &&
-          messaging.unreadCount > 0 && (
+        {totalUnreadMessages !== null &&
+          totalUnreadMessages > 0 && (
             <span
-              aria-label={`${messaging.unreadCount} unread messages`}
+              aria-label={`${totalUnreadMessages} unread messages`}
               className="absolute -right-2 -top-2 rounded-full bg-mint px-1 text-[10px] font-bold text-ink"
             >
-              {messaging.unreadCount > 99
+              {totalUnreadMessages > 99
                 ? '99+'
-                : messaging.unreadCount}
+                : totalUnreadMessages}
             </span>
           )}
       </span>
@@ -614,17 +697,50 @@ changeFilter('ALL')
             notifications={notifications}
             context={{ mode: 'student' }}
             onTargetChanged={refreshEvents}
-            onOpenDetails={notification => {
-              setSelectedNotification({
-                accountId: account.id,
-                notification,
-              })
+           onOpenDetails={notification => {
+  const destination =
+    resolvePersonalNotificationTarget(notification)
 
-              window.scrollTo({
-                top: 0,
-                behavior: 'instant',
-              })
-            }}
+  if (destination) {
+    switch (destination.kind) {
+      case 'nominations':
+        document
+          .getElementById('dashboard-board-nominations')
+          ?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          })
+        return
+
+      case 'payments':
+        document
+          .getElementById('dashboard-applications-payments')
+          ?.scrollIntoView({
+            behavior: 'smooth',
+            block: 'start',
+          })
+        return
+
+      case 'profile':
+        onProfile()
+        return
+
+      case 'club':
+        onClub(destination.clubId)
+        return
+    }
+  }
+
+  setSelectedNotification({
+    accountId: account.id,
+    notification,
+  })
+
+  window.scrollTo({
+    top: 0,
+    behavior: 'instant',
+  })
+}}
           />
         )}
         <div ref={notificationSnapshot} inert aria-hidden="true" className="empty:hidden pointer-events-none" />
@@ -641,13 +757,14 @@ changeFilter('ALL')
         )}
         {panelMode === 'messages' && !messagingDenied && (
           <DashboardMessages
-            key={JSON.stringify([
-              account.id,
-              accessToken,
-            ])}
-            accessToken={accessToken}
-            onChanged={messaging.refresh}
-          />
+  key={JSON.stringify([
+    account.id,
+    accessToken,
+  ])}
+  accessToken={accessToken}
+  accountId={account.id}
+  onChanged={refreshAllMessaging}
+/>
         )}
         <div ref={messageSnapshot} inert aria-hidden="true" className="empty:hidden pointer-events-none" />
       </div>

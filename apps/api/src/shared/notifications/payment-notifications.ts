@@ -62,7 +62,8 @@ export async function notifyPaymentOutcome(
   }
 
   await persistNotification(tx, {
-    recipientAccountId: account.id,
+  context: 'PERSONAL',
+  recipientAccountId: account.id,
     category: 'PAYMENT',
     kind,
     transitionId: input.attemptId,

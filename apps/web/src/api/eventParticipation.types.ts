@@ -123,7 +123,12 @@ export type EventNotification = {
   isRead: boolean
 }
 
-export type EventNotificationQuery = {
+export type NotificationScope = {
+  context?: 'PERSONAL' | 'CLUB_ADMIN' | 'STAFF'
+  contextClubId?: string
+}
+
+export type EventNotificationQuery = NotificationScope & {
   page?: number
   limit?: number
 

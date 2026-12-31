@@ -85,6 +85,7 @@ import type {
   EventNotificationQuery,
   EventNotificationList,
   MarkEventNotificationReadResponse,
+  NotificationScope,
 } from './eventParticipation.types.ts'
 
 import type {
@@ -614,12 +615,27 @@ export function getMyEventNotifications(
   )
 }
 
+export function getMyPersonalNotifications(
+  accessToken: string,
+  query: EventNotificationQuery = {},
+  signal?: AbortSignal,
+) {
+  return eventRequest<EventNotificationList>(
+    `/notifications/me${queryString(query)}`,
+    {
+      accessToken,
+      signal,
+    },
+  )
+}
+
 export function markEventNotificationRead(
   accessToken: string,
   notificationId: string,
+  scope: NotificationScope = {},
 ) {
   return eventRequest<MarkEventNotificationReadResponse>(
-    `/event-notifications/${id(notificationId)}/read`,
+    `/event-notifications/${id(notificationId)}/read${queryString(scope)}`,
     {
       method: 'PATCH',
       accessToken,
@@ -628,8 +644,38 @@ export function markEventNotificationRead(
   )
 }
 
-// EVENT EXPENSES
+export function markPersonalNotificationRead(
+  accessToken: string,
+  notificationId: string,
+  scope: NotificationScope = {},
+) {
+  return eventRequest<MarkEventNotificationReadResponse>(
+    `/notifications/${id(notificationId)}/read${queryString(scope)}`,
+    {
+      method: 'PATCH',
+      accessToken,
+      body: {},
+    },
+  )
+}
 
+export function deleteEventNotification(
+  accessToken: string,
+  notificationId: string,
+  scope: NotificationScope = {},
+) {
+  return eventRequest<{
+    id: string
+    deleted: boolean
+  }>(
+    `/notifications/${id(notificationId)}${queryString(scope)}`,
+    {
+      method: 'DELETE',
+      accessToken,
+    },
+  )
+}
+// EVENT EXPENSES
 function expenseSnapshotHeaders(
   snapshot: string,
 ): Record<string, string> {

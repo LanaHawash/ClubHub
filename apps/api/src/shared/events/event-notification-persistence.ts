@@ -3,6 +3,7 @@ import {
 } from 'node:crypto';
 
 import {
+  NotificationContext,
   Prisma,
 } from '../../generated/prisma/client';
 
@@ -10,8 +11,12 @@ import type {
   EventNotificationKind,
 } from './event-notification-kinds';
 
-export interface PersistEventNotificationInput {
-  recipientAccountId: string;
+export interface PersistEventNotificationsInput {
+  recipientAccountIds:
+    readonly string[];
+
+  context?: NotificationContext;
+  contextClubId?: string | null;
 
   eventId: string;
 
@@ -27,13 +32,13 @@ export interface PersistEventNotificationInput {
 
   occurredAt: Date;
 }
+export interface PersistEventNotificationInput {
+  recipientAccountId: string;
 
-export interface PersistEventNotificationsInput {
-  recipientAccountIds:
-    readonly string[];
+  context?: NotificationContext;
+  contextClubId?: string | null;
 
   eventId: string;
-
   kind: EventNotificationKind;
 
   transitionId: string;
@@ -57,39 +62,73 @@ export interface PersistEventNotificationsInput {
 export function buildEventNotificationDedupKey(
   input: {
     recipientAccountId: string;
-
     eventId: string;
-
     kind: EventNotificationKind;
-
     transitionId: string;
+    context?: NotificationContext;
+    contextClubId?: string | null;
   },
 ): string {
-  const identity =
-    JSON.stringify([
-      input.recipientAccountId,
+  const identity = JSON.stringify([
+    input.recipientAccountId,
+    input.eventId,
+    input.kind,
+    input.transitionId,
 
-      input.eventId,
+    ...(input.context
+      ? [
+          input.context,
+          input.contextClubId ?? null,
+        ]
+      : []),
+  ]);
 
-      input.kind,
+  const digest = createHash('sha256')
+    .update(identity, 'utf8')
+    .digest('hex');
 
-      input.transitionId,
-    ]);
+  const version = input.context ? 'v2' : 'v1';
 
-  const digest =
-    createHash('sha256')
-      .update(identity, 'utf8')
-      .digest('hex');
-
-  return `event-notification:v1:${digest}`;
+  return `event-notification:${version}:${digest}`;
 }
+function validateNotificationContext(
+  input: {
+    context?: NotificationContext;
+    contextClubId?: string | null;
+  },
+): void {
+  if (
+    input.context === 'CLUB_ADMIN' &&
+    !input.contextClubId
+  ) {
+    throw new Error(
+      'Club administrator notifications require a club ID.',
+    );
+  }
 
+  if (
+    input.context !== 'CLUB_ADMIN' &&
+    input.contextClubId != null
+  ) {
+    throw new Error(
+      'Only club administrator notifications may have a club ID.',
+    );
+  }
+}
 function buildNotificationData(
   input: PersistEventNotificationInput,
 ): Prisma.EventNotificationCreateManyInput {
+  validateNotificationContext(input);
+
   return {
     recipientAccountId:
       input.recipientAccountId,
+
+    context:
+      input.context ?? null,
+
+    contextClubId:
+      input.contextClubId ?? null,
 
     eventId:
       input.eventId,
@@ -107,9 +146,7 @@ function buildNotificationData(
       input.targetReference,
 
     dedupKey:
-      buildEventNotificationDedupKey(
-        input,
-      ),
+      buildEventNotificationDedupKey(input),
 
     createdAt:
       input.occurredAt,
@@ -148,6 +185,7 @@ export async function persistEventNotifications(
 
   input: PersistEventNotificationsInput,
 ): Promise<void> {
+    validateNotificationContext(input);
   const recipientAccountIds = [
     ...new Set(
       input.recipientAccountIds,
@@ -170,15 +208,36 @@ export async function persistEventNotifications(
   );
 
   // Bind shared content once and keep recipient IDs paired with their existing dedup keys.
-  await tx.$executeRaw`
+   await tx.$executeRaw`
     INSERT INTO "EventNotification" (
-      "id", "recipientAccountId", "eventId", "kind", "title", "body",
-      "targetReference", "dedupKey", "createdAt"
+      "id",
+      "recipientAccountId",
+      "context",
+      "contextClubId",
+      "eventId",
+      "kind",
+      "title",
+      "body",
+      "targetReference",
+      "dedupKey",
+      "createdAt"
     )
-    SELECT gen_random_uuid(), recipient.id, ${input.eventId}::uuid, ${input.kind},
-      ${input.title}, ${input.body}, ${input.targetReference}, recipient.key,
+    SELECT
+      gen_random_uuid(),
+      recipient.id,
+      ${input.context ?? null}::"NotificationContext",
+      ${input.contextClubId ?? null}::uuid,
+      ${input.eventId}::uuid,
+      ${input.kind},
+      ${input.title},
+      ${input.body},
+      ${input.targetReference},
+      recipient.key,
       ${input.occurredAt}::timestamptz
-    FROM unnest(${recipientAccountIds}::uuid[], ${dedupKeys}::text[]) AS recipient(id, key)
+    FROM unnest(
+      ${recipientAccountIds}::uuid[],
+      ${dedupKeys}::text[]
+    ) AS recipient(id, key)
     ON CONFLICT ("dedupKey") DO NOTHING
   `;
 }
@@ -242,15 +301,36 @@ export async function persistIndividualEventNotifications(
   );
 
   // Resolve active accounts in the insert statement's snapshot.
-  await tx.$executeRaw`
+    await tx.$executeRaw`
     INSERT INTO "EventNotification" (
-      "id", "recipientAccountId", "eventId", "kind", "title", "body",
-      "targetReference", "dedupKey", "createdAt"
+      "id",
+      "recipientAccountId",
+      "context",
+      "contextClubId",
+      "eventId",
+      "kind",
+      "title",
+      "body",
+      "targetReference",
+      "dedupKey",
+      "createdAt"
     )
-    SELECT gen_random_uuid(), notice.recipient, notice.event, notice.kind,
-      notice.title, notice.body, notice.target, notice.key, notice.created
+    SELECT
+      gen_random_uuid(),
+      notice.recipient,
+      notice.context::"NotificationContext",
+      notice.context_club,
+      notice.event,
+      notice.kind,
+      notice.title,
+      notice.body,
+      notice.target,
+      notice.key,
+      notice.created
     FROM unnest(
       ${notifications.map(row => row.recipientAccountId)}::uuid[],
+      ${notifications.map(row => row.context ?? null)}::text[],
+      ${notifications.map(row => row.contextClubId ?? null)}::uuid[],
       ${notifications.map(row => row.eventId)}::uuid[],
       ${notifications.map(row => row.kind)}::text[],
       ${notifications.map(row => row.title)}::text[],
@@ -258,8 +338,21 @@ export async function persistIndividualEventNotifications(
       ${notifications.map(row => row.targetReference)}::text[],
       ${notifications.map(row => row.dedupKey)}::text[],
       ${notifications.map(row => row.createdAt)}::timestamptz[]
-    ) WITH ORDINALITY AS notice(recipient, event, kind, title, body, target, key, created, position)
-    JOIN "Account" AS account ON account.id = notice.recipient
+    ) WITH ORDINALITY AS notice(
+      recipient,
+      context,
+      context_club,
+      event,
+      kind,
+      title,
+      body,
+      target,
+      key,
+      created,
+      position
+    )
+    JOIN "Account" AS account
+      ON account.id = notice.recipient
     WHERE account.status = 'ACTIVE'
     ORDER BY notice.position
     ON CONFLICT ("dedupKey") DO NOTHING

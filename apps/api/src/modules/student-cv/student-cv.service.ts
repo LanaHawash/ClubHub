@@ -11,7 +11,9 @@ import {
 import {
   plainToInstance,
 } from 'class-transformer';
-
+import {
+  categorizeStudentCvAchievements,
+} from './student-cv-categorization';
 import {
   validate,
 } from 'class-validator';
@@ -173,11 +175,17 @@ private async validateStoredContent(
   }
 
 
-  async getSources(
-    accountId: string,
-  ): Promise<StudentCvSources> {
-    return this.sources.getSources(accountId);
-  }
+ async getSources(accountId: string) {
+  const sources =
+    await this.sources.getSources(accountId);
+
+  return {
+    ...sources,
+
+    achievements:
+      categorizeStudentCvAchievements(sources),
+  };
+}
 
   async getDraft(
     accountId: string,

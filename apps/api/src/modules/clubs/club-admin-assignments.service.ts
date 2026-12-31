@@ -12,6 +12,9 @@ import type { Prisma } from '../../generated/prisma/client';
 import {
   getLocalBoardDate,
 } from '../../shared/membership/board-term';
+import {
+  notifyBoardTransition,
+} from '../../shared/notifications/board-notifications';
 @Injectable()
 export class ClubAdminAssignmentsService {
   constructor(private readonly prisma: PrismaService) {}
@@ -121,7 +124,13 @@ private activeMembershipWhere(
     await this.assertActiveDeanship(assignedById);
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Club" WHERE id = ${clubId}::uuid FOR UPDATE`;
-      const club = await tx.club.findUnique({ where: { id: clubId }, select: { status: true } });
+const club = await tx.club.findUnique({
+  where: { id: clubId },
+  select: {
+    status: true,
+    name: true,
+  },
+});
       if (!club) throw new NotFoundException('Club not found.');
       if (club.status !== 'ACTIVE') throw new BadRequestException('Archived clubs cannot receive administrators.');
 
@@ -258,30 +267,124 @@ const active = assignments.filter(
       if (active.filter((item) => item.clubId === clubId).length >= 2) {
         throw new ConflictException('Only two active administrators are allowed per club.');
       }
-      return tx.clubAdminAssignment.create({
-        data: { clubId, accountId: account.id, boardAppointmentId: appointment.id, position: dto.position, assignedById },
-        select: { id: true, clubId: true, accountId: true, boardAppointmentId: true, position: true, assignedAt: true, revokedAt: true },
-      });
+     const assignment = await tx.clubAdminAssignment.create({
+  data: {
+    clubId,
+    accountId: account.id,
+    boardAppointmentId: appointment.id,
+    position: dto.position,
+    assignedById,
+  },
+  select: {
+    id: true,
+    clubId: true,
+    accountId: true,
+    boardAppointmentId: true,
+    position: true,
+    assignedAt: true,
+    revokedAt: true,
+  },
+});
+
+await notifyBoardTransition(tx, {
+  recipientAccountId: account.id,
+  kind: 'CLUB_ADMIN_ACCESS_GRANTED',
+  sourceId: assignment.id,
+  title: 'Club administrator access granted',
+  body: `You have been granted administrator access to ${club.name}. You can now manage the club through Manage Club.`,
+  targetReference: `club:${clubId}`,
+  occurredAt: assignment.assignedAt,
+});
+
+return assignment;
     });
   }
 
-  async revokeAdmin(clubId: string, assignmentId: string, revokedById: string) {
-    await this.assertActiveDeanship(revokedById);
-    const assignment = await this.prisma.clubAdminAssignment.findFirst({
-      where: { id: assignmentId, clubId, revokedAt: null },
-      select: { id: true, clubId: true, accountId: true, position: true },
+ async revokeAdmin(
+  clubId: string,
+  assignmentId: string,
+  revokedById: string,
+) {
+  await this.assertActiveDeanship(revokedById);
+
+  return this.prisma.$transaction(async tx => {
+    await tx.$queryRaw`
+      SELECT id
+      FROM "Club"
+      WHERE id = ${clubId}::uuid
+      FOR UPDATE
+    `;
+
+    const assignment =
+      await tx.clubAdminAssignment.findFirst({
+        where: {
+          id: assignmentId,
+          clubId,
+          revokedAt: null,
+        },
+        select: {
+          id: true,
+          clubId: true,
+          accountId: true,
+          position: true,
+        },
+      });
+
+    if (!assignment) {
+      throw new NotFoundException(
+        'Active administrator assignment not found.',
+      );
+    }
+
+    const now = new Date();
+
+    const revoked =
+      await tx.clubAdminAssignment.updateMany({
+        where: {
+          id: assignmentId,
+          clubId,
+          revokedAt: null,
+        },
+        data: {
+          revokedAt: now,
+          revokedById,
+        },
+      });
+
+    if (revoked.count !== 1) {
+      throw new ConflictException(
+        'This administrator assignment has already been revoked.',
+      );
+    }
+
+    const club = await tx.club.findUniqueOrThrow({
+      where: {
+        id: clubId,
+      },
+      select: {
+        name: true,
+      },
     });
-    if (!assignment) throw new NotFoundException('Active administrator assignment not found.');
-    const revoked = await this.prisma.clubAdminAssignment.updateMany({
-      where: { id: assignmentId, clubId, revokedAt: null },
-      data: { revokedAt: new Date(), revokedById },
+
+    await notifyBoardTransition(tx, {
+      recipientAccountId: assignment.accountId,
+      kind: 'CLUB_ADMIN_ACCESS_REMOVED',
+      sourceId: assignment.id,
+      title: 'Club administrator access removed',
+      body: `Your administrator access to ${club.name} has been removed.`,
+      targetReference: `club:${clubId}`,
+      occurredAt: now,
     });
-    if (revoked.count !== 1) throw new ConflictException('This administrator assignment has already been revoked.');
+
     return {
       message: 'Administrator access revoked successfully.',
-      assignmentId, clubId, accountId: assignment.accountId, position: assignment.position,
+      assignmentId,
+      clubId,
+      accountId: assignment.accountId,
+      position: assignment.position,
     };
-  }
+  });
+}
 
 async getMyAdminAssignments(accountId: string) {
   await this.assertActiveStudent(accountId);

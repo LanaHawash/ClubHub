@@ -13,7 +13,7 @@ import type {
 } from '../api/events.types'
 
 import {
-  hasEventEnded,
+  isPastEvent,
   eventSortTime,
 } from '../utils/eventDates'
 
@@ -198,12 +198,12 @@ const invitations = data?.invitations ?? []
   fail,
 ])
 
-  const upcoming = events
-    .filter(
-      event =>
-        event.status === 'PUBLISHED' &&
-        !hasEventEnded(event),
-    )
+ const upcoming = events
+  .filter(
+    event =>
+      event.status === 'PUBLISHED' &&
+      !isPastEvent(event),
+  )
     .sort(
       (a, b) =>
         eventSortTime(a) -

@@ -6,7 +6,7 @@ import {
 } from 'react'
 
 import { Plus, Trash2 } from 'lucide-react'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import {
   deleteEvent,
   getManagedEvents,
@@ -21,6 +21,7 @@ import {
   formatEventDate,
   formatEventTime,
   hasEventEnded,
+  isPastEvent,
 } from '../utils/eventDates'
 
 import { cx } from '../utils/uiStyles'
@@ -126,7 +127,7 @@ export default function ClubAdminEvents({
   onEdit,
 }: Props) {
 
-
+const confirmAction = useConfirmation()
   const [tab, setTab] =
     useState<Tab>('upcoming')
 
@@ -242,11 +243,11 @@ const events = useMemo(
 
   const tabs = useMemo(() => {
     return {
-      upcoming: events.filter(
-        event =>
-          event.status === 'PUBLISHED' &&
-          !hasEventEnded(event, now),
-      ),
+     upcoming: events.filter(
+  event =>
+    event.status === 'PUBLISHED' &&
+    !isPastEvent(event, now),
+),
 
       review: events.filter(
         event =>
@@ -262,14 +263,17 @@ const events = useMemo(
           ),
       ),
 
-      past: events.filter(
-        event =>
-          [
-            'PUBLISHED',
-            'CANCELLED',
-          ].includes(event.status) &&
-          hasEventEnded(event, now),
-      ),
+     past: events.filter(
+  event =>
+    (
+      event.status === 'PUBLISHED' &&
+      isPastEvent(event, now)
+    ) ||
+    (
+      event.status === 'CANCELLED' &&
+      hasEventEnded(event, now)
+    ),
+),
     }
   }, [
     events,
@@ -306,9 +310,14 @@ const events = useMemo(
       return
     }
 
-    const confirmed = window.confirm(
-      `Delete "${event.title}"? This draft cannot be recovered.`,
-    )
+    const confirmed = await confirmAction(
+  `Delete "${event.title}"? This draft cannot be recovered.`,
+  {
+    title: 'Delete event draft?',
+    confirmLabel: 'Delete',
+    destructive: true,
+  },
+)
 
     if (!confirmed) {
       return

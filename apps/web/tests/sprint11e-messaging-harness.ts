@@ -137,6 +137,54 @@ async function fixture(t: TestContext, width = 1280) {
       calls.push({ kind, url, body, auth })
       await state.hold[kind]
     }
+    // Expanded messaging endpoints.
+// Original Contact Club tests start without
+// private conversations or club groups.
+
+if (
+  r.method() === 'GET' &&
+  path === '/api/staff-messages/unread-count'
+) {
+  return respond({
+    unreadCount: 0,
+  })
+}
+
+if (
+  r.method() === 'GET' &&
+  path === '/api/staff-messages/conversations'
+) {
+  return respond({
+    items: [],
+    page: Number(
+      url.searchParams.get('page') ?? '1',
+    ),
+    limit: Number(
+      url.searchParams.get('limit') ?? '20',
+    ),
+    hasMore: false,
+  })
+}
+
+if (
+  r.method() === 'GET' &&
+  path === '/api/club-group-messages'
+) {
+  return respond({
+    items: [],
+    unreadCount: 0,
+  })
+}
+
+if (
+  r.method() === 'GET' &&
+  path.startsWith('/api/club-group-messages/') &&
+  path.endsWith('/unread-count')
+) {
+  return respond({
+    unreadCount: 0,
+  })
+}
     if (path.startsWith('/api/messages/')) {
       const cursor = url.searchParams.get('beforeSequence')
       const kind = path.endsWith('/read')

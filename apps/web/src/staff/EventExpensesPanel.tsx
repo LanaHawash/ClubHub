@@ -10,7 +10,7 @@ import {
   Pencil,
   Trash2,
 } from 'lucide-react'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import { EventApiError } from '../api/events'
 
 import type {
@@ -90,6 +90,8 @@ export default function EventExpensesPanel({
   onChanged,
   simple = false,
 }: Props) {
+  const confirmAction = useConfirmation()
+
   const [label, setLabel] = useState('')
   const [amount, setAmount] = useState('')
 
@@ -270,13 +272,20 @@ export default function EventExpensesPanel({
 
     const expectedSnapshot = data.snapshot
 
-    if (
-      !window.confirm(
-        `Delete "${expense.label}"?`,
-      )
-    ) {
-      return
-    }
+   if (
+  !(await confirmAction(
+    `Delete "${expense.label}"?`,
+    {
+      title: 'Delete expense?',
+      confirmLabel: 'Delete',
+      destructive: true,
+    },
+  ))
+) {
+  return
+}
+
+if (actionLock.current) return
 
     await execute(
       () =>
@@ -305,13 +314,19 @@ export default function EventExpensesPanel({
 
     const expectedSnapshot = data.snapshot
 
-    if (
-      !window.confirm(
-        'File these expenses? This permanently locks expense creation, editing and deletion.',
-      )
-    ) {
-      return
-    }
+   if (
+  !(await confirmAction(
+    'File these expenses? This permanently locks expense creation, editing and deletion.',
+    {
+      title: 'File expenses?',
+      confirmLabel: 'File expenses',
+    },
+  ))
+) {
+  return
+}
+
+if (actionLock.current) return
 
     await execute(
       () =>

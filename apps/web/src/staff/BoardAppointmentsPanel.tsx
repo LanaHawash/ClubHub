@@ -4,7 +4,7 @@ import { useRef } from 'react'
 
 import BoardApplicationReplacementModal
   from './BoardApplicationReplacementModal'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import type {
   BoardApplicationReplacement,
 } from './BoardApplicationReplacementModal'
@@ -150,6 +150,8 @@ function BoardAppointmentsContent({
   clubId,
   accessToken,
 }: Props) {
+  const confirmAction = useConfirmation()
+
   const [current, setCurrent] = useState<BoardAppointment[]>([])
   const [history, setHistory] = useState<BoardAppointment[]>([])
   const [loading, setLoading] = useState(true)
@@ -503,7 +505,18 @@ async function load() {
   }
 
   async function endAppointment(member: BoardAppointment) {
-    if (!window.confirm(`End ${member.student.fullName}'s board appointment immediately? Linked administrator access will be revoked.`)) return
+   if (busy) return
+
+const confirmed = await confirmAction(
+  `End ${member.student.fullName}'s board appointment immediately? Linked administrator access will be revoked.`,
+  {
+    title: 'End board appointment?',
+    confirmLabel: 'End appointment',
+    destructive: true,
+  },
+)
+
+if (!confirmed) return
     await perform(
       () => api(`/api/board-appointments/${member.id}/end`, accessToken, { method: 'PATCH', body: JSON.stringify({ endDate: today() }) }),
       'Appointment ended. Linked administrator access revoked.',

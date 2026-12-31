@@ -25,7 +25,7 @@ import { useEventRegistrationStats } from '../hooks/useEventRegistrationStats'
 import { useKept } from '../hooks/useKept'
 import { useMemberPhotos } from '../hooks/useMemberPhotos'
 import { useRequestState } from '../hooks/useRequestState'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import { canShowAttendance } from '../utils/attendanceStat'
 import { adminInput, amountText, formatAdminDate, toAmount } from '../utils/clubAdminFormat'
 import type { EventTab } from '../utils/clubAdminNavigation'
@@ -92,6 +92,7 @@ export default function ClubAdminEventDetail({
   initialTab = 'summary',
   clubId,
 }: Props) {
+  const confirmAction = useConfirmation()
  const [retry, setRetry] =
   useState(0)
 
@@ -412,17 +413,23 @@ async function saveLink(
 
     return
   }
+if (
+  normalized === null &&
+  !(await confirmAction(
+    'Remove the meeting link from this event?',
+    {
+      title: 'Remove meeting link?',
+      confirmLabel: 'Remove',
+      destructive: true,
+    },
+  ))
+) {
+  return
+}
 
-  if (
-    normalized === null &&
-    !window.confirm(
-      'Remove the meeting link from this event?',
-    )
-  ) {
-    return
-  }
+if (linkLock.current) return
 
-  linkLock.current = true
+linkLock.current = true
   setLinkBusy(true)
 
   try {

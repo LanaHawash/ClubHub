@@ -417,3 +417,4 @@ Retain and adapt tests covering authentication, authorization, historical eviden
 New dependencies, AI provider selection, additional business rules and significant UI changes require review before implementation.
 
 No implementation or release-completion claim is made until the corresponding verification passes.
+code docs/sprint-11-implementation-refinements.md

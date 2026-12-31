@@ -94,6 +94,7 @@ export async function notifyMembershipApplicationSubmitted(
     application.feeType === 'RENEWAL';
 
   await persistNotification(tx, {
+    context: 'PERSONAL',
     recipientAccountId:
       context.recipientAccountId,
 
@@ -155,8 +156,8 @@ export async function notifyPaidMembershipActivated(
 
   const isRenewal =
     application.feeType === 'RENEWAL';
-
   await persistNotification(tx, {
+    context: 'PERSONAL',
     recipientAccountId:
       context.recipientAccountId,
 
@@ -259,6 +260,7 @@ export async function notifyMembershipApplicationEnded(
   }
 
   await persistNotification(tx, {
+    context: 'PERSONAL',
     recipientAccountId:
       context.recipientAccountId,
 
@@ -321,8 +323,8 @@ export async function notifyMembershipDeadlineChanged(
     deadlineType === 'PAYMENT'
       ? 'payment deadline'
       : 'payment processing period';
-
   await persistNotification(tx, {
+    context: 'PERSONAL',
     recipientAccountId:
       context.recipientAccountId,
 
@@ -442,7 +444,8 @@ export async function notifyMembersOfClubArchive(
     }
 
     return [{
-      recipientAccountId: account.id,
+  context: 'PERSONAL' as const,
+  recipientAccountId: account.id,
 
       category: 'MEMBERSHIP' as const,
 
@@ -572,6 +575,7 @@ export async function notifyMembershipExpiryReminder(
   }
 
   await persistNotification(tx, {
+    context: 'PERSONAL',
     recipientAccountId: context.recipientAccountId,
     category: 'MEMBERSHIP',
     kind,
@@ -617,8 +621,8 @@ export async function notifyMembershipRenewalAvailable(
     milestone: 'RENEWAL_AVAILABLE',
     scheduledFor: opening.effectiveAt,
   });
-
   await persistNotification(tx, {
+    context: 'PERSONAL',
     recipientAccountId:
       context.recipientAccountId,
 
@@ -671,8 +675,8 @@ export async function notifyMembershipRenewalClosing(
     milestone: 'RENEWAL_CLOSING',
     scheduledFor,
   });
-
   await persistNotification(tx, {
+    context: 'PERSONAL',
     recipientAccountId: context.recipientAccountId,
 
     category: 'MEMBERSHIP',

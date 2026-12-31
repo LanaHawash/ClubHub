@@ -36,11 +36,27 @@ it.each([0, 1, 10, 100, 500, 1000])(
     });
     expect(executeRaw).toHaveBeenCalledTimes(count ? 1 : 0);
     if (count) {
-      const [sql, recipients, events, kinds, , , targets, keys, timestamps] =
-        executeRaw.mock.calls[0];
+      const [
+  sql,
+  recipients,
+  contexts,
+  contextClubIds,
+  events,
+  kinds,
+  ,
+  ,
+  targets,
+  keys,
+  timestamps,
+] = executeRaw.mock.calls[0];
       expect(sql.join('?')).toContain("WHERE account.status = 'ACTIVE'");
       expect(sql.join('?')).toContain('ON CONFLICT ("dedupKey") DO NOTHING');
       expect(recipients).toHaveLength(count);
+      expect(contexts).toEqual(Array(count).fill('PERSONAL'));
+
+expect(contextClubIds).toEqual(
+  Array(count).fill(null),
+);
       expect(keys).toEqual(
         [...keys].sort((left, right) => left.localeCompare(right)),
       );
@@ -48,11 +64,13 @@ it.each([0, 1, 10, 100, 500, 1000])(
         const digest = createHash('sha256')
           .update(
             JSON.stringify([
-              registration.accountId,
-              'event',
-              'PAYMENT_CAPACITY_INVALIDATED',
-              'capacity:full',
-            ]),
+  registration.accountId,
+  'event',
+  'PAYMENT_CAPACITY_INVALIDATED',
+  'capacity:full',
+  'PERSONAL',
+  null,
+]),
           )
           .digest('hex');
         const i = recipients.indexOf(registration.accountId);
@@ -68,7 +86,7 @@ it.each([0, 1, 10, 100, 500, 1000])(
           'PAYMENT_CAPACITY_INVALIDATED',
           now,
           `event-registration:${registration.id}`,
-          `event-notification:v1:${digest}`,
+          `event-notification:v2:${digest}`,
         ]);
       }
     }
@@ -99,8 +117,18 @@ it('keeps the first individualized payload for a duplicate durable identity', as
     },
   ]);
   expect(executeRaw).toHaveBeenCalledTimes(1);
-  const [, recipients, , , titles, bodies, targets, keys] =
-    executeRaw.mock.calls[0];
+ const [
+  ,
+  recipients,
+  ,
+  ,
+  ,
+  ,
+  titles,
+  bodies,
+  targets,
+  keys,
+] = executeRaw.mock.calls[0];
   expect([recipients, titles, bodies, targets]).toEqual([
     [original.recipientAccountId],
     [original.title],

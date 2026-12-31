@@ -13,7 +13,11 @@ import {
   NotificationCategory,
 } from '../../../generated/prisma/client';
 
-export class NotificationQueryDto {
+import {
+  NotificationScopeDto,
+} from './notification-scope.dto';
+
+export class NotificationQueryDto extends NotificationScopeDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()

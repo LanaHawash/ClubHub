@@ -33,3 +33,29 @@ export function clearMessagingScope(token: string, side: string, clubId?: string
     if (keySide === side && keyClub === (clubId ?? null)) attempts.delete(key)
   }
 }
+export function clearExpandedMessagingScope(
+  token: string,
+  context: string,
+  clubId?: string,
+) {
+  if (activeToken !== token) return
+
+  for (const key of attempts.keys()) {
+    const [keySide, keyClub] = JSON.parse(key)
+
+    const privateMatch =
+      keySide === `PRIVATE:${context}` &&
+      keyClub === (clubId ?? null)
+
+    const groupMatch =
+      keySide === `GROUP:${context}` &&
+      (
+        clubId === undefined ||
+        keyClub === clubId
+      )
+
+    if (privateMatch || groupMatch) {
+      attempts.delete(key)
+    }
+  }
+}

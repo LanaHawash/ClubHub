@@ -9,7 +9,7 @@ import {
 import type {
   ManagementEvent,
 } from '../api/events.types'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import {
   Btn,
   Panel,
@@ -74,6 +74,7 @@ export default function EventSubmissionBlockers({
   onChanged,
   onRefresh,
 }: Props) {
+  const confirmAction = useConfirmation()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -116,11 +117,15 @@ export default function EventSubmissionBlockers({
       return
     }
 
-    const confirmed = window.confirm(
-      'Refresh this approval round? Previous approvals will no longer authorize the event under the changed reviewer assignments.',
-    )
+   const confirmed = await confirmAction(
+  'Refresh this approval round? Previous approvals will no longer authorize the event under the changed reviewer assignments.',
+  {
+    title: 'Refresh approval round?',
+    confirmLabel: 'Refresh',
+  },
+)
 
-    if (!confirmed) return
+if (!confirmed || lock.current) return
 
     lock.current = true
     setBusy(true)

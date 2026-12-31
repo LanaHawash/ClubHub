@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -17,92 +16,54 @@ import {
   getEventTransactionTime,
 } from '../../shared/events/event-lock';
 
+import {
+  ClubAdminAssignmentsService,
+} from '../clubs/club-admin-assignments.service';
+
+import {
+  authorizeNotificationScope,
+  type NotificationScope,
+} from '../../shared/notifications/notification-authorization';
+
 import type {
   EventNotificationQueryDto,
 } from './dto/event-notification-query.dto';
 
 const notificationSelect = {
   id: true,
-
   eventId: true,
-
   kind: true,
-
   title: true,
-
   body: true,
-
   targetReference: true,
-
   createdAt: true,
-
   readAt: true,
 } satisfies Prisma.EventNotificationSelect;
 
 @Injectable()
 export class EventNotificationsService {
   constructor(
-    private readonly prisma:
-      PrismaService,
+    private readonly prisma: PrismaService,
+    private readonly clubAdminAssignments:
+      ClubAdminAssignmentsService,
   ) {}
-
-  private async assertActiveAccount(
-    tx: Prisma.TransactionClient,
-
-    accountId: string,
-  ): Promise<void> {
-    const account =
-      await tx.account.findUnique({
-        where: {
-          id: accountId,
-        },
-
-        select: {
-          status: true,
-        },
-      });
-
-    if (
-      !account ||
-
-      account.status !== 'ACTIVE'
-    ) {
-      throw new ForbiddenException(
-        'An active account is required.',
-      );
-    }
-  }
 
   async listOwnNotifications(
     accountId: string,
-
     query: EventNotificationQueryDto,
   ) {
-    const page =
-      query.page ?? 1;
-
-    const limit =
-      query.limit ?? 20;
-
-    const state =
-      query.state ?? 'ALL';
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    const state = query.state ?? 'ALL';
 
     if (
       !Number.isSafeInteger(page) ||
-
       page < 1 ||
-
       page > 1000000 ||
-
       !Number.isSafeInteger(limit) ||
-
       limit < 1 ||
-
       limit > 100 ||
-
-      !['ALL', 'READ', 'UNREAD'].includes(
-        state,
-      )
+      !['ALL', 'READ', 'UNREAD'].includes(state)
     ) {
       throw new BadRequestException(
         'Invalid notification pagination or state.',
@@ -111,164 +72,121 @@ export class EventNotificationsService {
 
     return this.prisma.$transaction(
       async tx => {
-        await this.assertActiveAccount(
-          tx,
+        const visibleWhere =
+          await authorizeNotificationScope(
+            tx,
+            this.clubAdminAssignments,
+            accountId,
+            query,
+          );
 
-          accountId,
-        );
+        const where: Prisma.EventNotificationWhereInput = {
+          ...visibleWhere,
 
-        const where:
-          Prisma.EventNotificationWhereInput = {
-            recipientAccountId:
-              accountId,
+          eventId: { not: null },
 
-              deletedAt: null,
-              eventId: { not: null },
+          ...(state === 'READ'
+            ? { readAt: { not: null } }
+            : {}),
 
-            ...(state === 'READ'
-              ? {
-                  readAt: {
-                    not: null,
-                  },
-                }
-              : {}),
-
-            ...(state === 'UNREAD'
-              ? {
-                  readAt: null,
-                }
-              : {}),
-          };
+          ...(state === 'UNREAD'
+            ? { readAt: null }
+            : {}),
+        };
 
         const total =
           await tx.eventNotification.count({
             where,
           });
 
-       /*
- * The total already represents unread
- * notifications when the UNREAD filter
- * is selected.
- */
-const unreadCount =
-  state === 'UNREAD'
-    ? total
-    : await tx.eventNotification.count({
-  where: {
-    recipientAccountId: accountId,
-    deletedAt: null,
-    eventId: { not: null },
-    readAt: null,
-  },
-});
+        const unreadCount =
+          state === 'UNREAD'
+            ? total
+            : await tx.eventNotification.count({
+                where: {
+                  ...visibleWhere,
+                  eventId: { not: null },
+                  readAt: null,
+                },
+              });
 
         const notifications =
           await tx.eventNotification.findMany({
             where,
-
-            select:
-              notificationSelect,
+            select: notificationSelect,
 
             orderBy: [
-              {
-                createdAt: 'desc',
-              },
-
-              {
-                id: 'asc',
-              },
+              { createdAt: 'desc' },
+              { id: 'asc' },
             ],
 
-            skip:
-              (page - 1) * limit,
-
-            take:
-              limit,
+            skip: (page - 1) * limit,
+            take: limit,
           });
 
         return {
-          items:
-            notifications.map(
-              notification => ({
-                ...notification,
-
-                isRead:
-                  notification.readAt !== null,
-              }),
-            ),
+          items: notifications.map(notification => ({
+            ...notification,
+            isRead: notification.readAt !== null,
+          })),
 
           total,
-
           unreadCount,
-
           page,
-
           limit,
-
           state,
         };
       },
 
       {
         isolationLevel:
-          Prisma.TransactionIsolationLevel
-            .RepeatableRead,
+          Prisma.TransactionIsolationLevel.RepeatableRead,
       },
     );
   }
 
   async markOwnNotificationRead(
     notificationId: string,
-
     accountId: string,
+    scope: NotificationScope = {},
   ) {
     return this.prisma.$transaction(
       async tx => {
-        await this.assertActiveAccount(
-          tx,
-
-          accountId,
-        );
-
-        const now =
-          await getEventTransactionTime(
+        const visibleWhere =
+          await authorizeNotificationScope(
             tx,
+            this.clubAdminAssignments,
+            accountId,
+            scope,
+            true,
           );
 
-        /*
-         * Only the owner can update an unread
-         * notification.
-         *
-         * Repeated requests preserve the
-         * original read timestamp.
-         */
+        const now =
+          await getEventTransactionTime(tx);
+
         const updated =
           await tx.eventNotification.updateMany({
-           where: {
-                id: notificationId,
-                recipientAccountId: accountId,
-                deletedAt: null,
-                eventId: { not: null },
-                readAt: null,
-              },
+            where: {
+              ...visibleWhere,
+              id: notificationId,
+              eventId: { not: null },
+              readAt: null,
+            },
 
             data: {
-              readAt:
-                now,
+              readAt: now,
             },
           });
 
         const notification =
           await tx.eventNotification.findFirst({
             where: {
-            id: notificationId,
-            recipientAccountId: accountId,
-            deletedAt: null,
-            eventId: { not: null },
-          },
+              ...visibleWhere,
+              id: notificationId,
+              eventId: { not: null },
+            },
 
-            select:
-              notificationSelect,
+            select: notificationSelect,
           });
 
         if (!notification) {
@@ -279,18 +197,14 @@ const unreadCount =
 
         return {
           ...notification,
-
           isRead: true,
-
-          alreadyRead:
-            updated.count === 0,
+          alreadyRead: updated.count === 0,
         };
       },
 
       {
         isolationLevel:
-          Prisma.TransactionIsolationLevel
-            .ReadCommitted,
+          Prisma.TransactionIsolationLevel.ReadCommitted,
       },
     );
   }

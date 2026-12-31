@@ -74,6 +74,7 @@ export class BoardReminderProducer implements ReminderProducer {
         ENDED: ['Board term ended', `Your term as ${appointment.position} in ${appointment.club.name} has ended.`],
       }[reminder.milestone];
       await persistNotification(tx, {
+  context: 'PERSONAL',
         recipientAccountId: account.id, category: 'BOARD', kind: `BOARD_TERM_${reminder.milestone}`,
         transitionId: buildReminderOccurrenceId({ sourceType: 'BOARD_APPOINTMENT', sourceId: id, ...reminder }),
         title: text[0], body: text[1], targetReference: `board-appointment:${id}`, occurredAt: now,

@@ -78,6 +78,7 @@ export function useMessagingConversations(
     ]),
     load,
     {
+      silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&
@@ -137,6 +138,7 @@ export function useMessagingHistory(
     ]),
     load,
     {
+      silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&
@@ -182,6 +184,7 @@ export function useMessagingUnreadCount(
     ]),
     load,
     {
+      silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&

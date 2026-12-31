@@ -7,10 +7,36 @@ import { ClubsModule } from '../clubs/clubs.module';
 
 import { MessagesController } from './messages.controller';
 import { MessagesService } from './messages.service';
+
 import {
   MessagesRateLimitGuard,
 } from './messages-rate-limit.guard';
 
+import {
+  StaffMessagingController,
+} from './staff-messaging.controller';
+
+import {
+  StaffMessagingService,
+} from './staff-messaging.service';
+
+import {
+  StaffMessagingAuthorizationService,
+} from './staff-messaging-authorization.service';
+
+import {
+  StaffMessagingRecipientsService,
+} from './staff-messaging-recipients.service';
+import {
+  ClubGroupMessagingAuthorizationService,
+} from './club-group-messaging-authorization.service';
+
+import {
+  ClubGroupMessagingService,
+} from './club-group-messaging.service';
+import {
+  ClubGroupMessagingController,
+} from './club-group-messaging.controller';
 @Module({
   imports: [
     AuthModule,
@@ -26,12 +52,19 @@ import {
 
   controllers: [
     MessagesController,
+    StaffMessagingController,
+    ClubGroupMessagingController,
   ],
 
-  providers: [
-    MessagesService,
-    MessagesRateLimitGuard,
-  ],
+ providers: [
+  MessagesService,
+  MessagesRateLimitGuard,
+  StaffMessagingService,
+  StaffMessagingAuthorizationService,
+  StaffMessagingRecipientsService,
+  ClubGroupMessagingAuthorizationService,
+ClubGroupMessagingService,
+],
 
   exports: [
     MessagesService,

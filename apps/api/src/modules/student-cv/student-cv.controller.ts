@@ -38,7 +38,6 @@ import {
 
 import type {
   StudentCvDraftResponse,
-  StudentCvSources,
 } from './student-cv.types';
 
 @Controller('students/me/cv')
@@ -52,9 +51,9 @@ export class StudentCvController {
   @Get('sources')
   @Header('Cache-Control', 'private, no-store')
   @Header('Pragma', 'no-cache')
-  getSources(
-    @Req() request: AuthenticatedRequest,
-  ): Promise<StudentCvSources> {
+ getSources(
+  @Req() request: AuthenticatedRequest,
+): ReturnType<StudentCvService['getSources']> {
     return this.cv.getSources(
       request.user.id,
     );

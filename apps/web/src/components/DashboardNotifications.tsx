@@ -31,6 +31,8 @@ import {
 
 import {
   markEventNotificationRead,
+  markPersonalNotificationRead,
+  deleteEventNotification,
 } from '../api/events'
 
 import {
@@ -44,7 +46,9 @@ import type {
 import {
   formatEventDeadline,
 } from '../utils/eventDates'
-
+import {
+  resolvePersonalNotificationTarget,
+} from '../utils/personalNotificationTarget'
 type NotificationResource =
   ReturnType<typeof useEventNotifications>
 
@@ -66,12 +70,20 @@ const filters: {
   { value: 'READ', label: 'Read' },
 ]
 
-function NoticeRow({ notice, busy, updating, onRead, onOpen }: {
+function NoticeRow({
+  notice,
+  busy,
+  updating,
+  onRead,
+  onOpen,
+  onDelete,
+}: {
   notice: EventNotification
   busy: boolean
   updating: boolean
   onRead: () => void
   onOpen?: () => void
+  onDelete: () => void
 }) {
   const Icon = /PAYMENT|REFUND/.test(notice.kind) ? Wallet : CalendarCheck
   return (
@@ -112,11 +124,16 @@ function NoticeRow({ notice, busy, updating, onRead, onOpen }: {
   </time>
 </div>
       </div>
-      <button type="button" disabled aria-label="Delete notification unavailable"
-        title="Deleting notifications is unavailable"
-        className="h-fit cursor-not-allowed rounded-full p-1.5 text-ink-2 opacity-60">
-        <Trash2 size={14} />
-      </button>
+      <button
+  type="button"
+  disabled={busy}
+  onClick={onDelete}
+  aria-label={`Delete notification: ${notice.title}`}
+  title="Delete notification"
+  className="h-fit rounded-full p-1.5 text-ink-2 transition hover:bg-rose-soft hover:text-rose disabled:cursor-not-allowed disabled:opacity-60"
+>
+  <Trash2 size={14} aria-hidden="true" />
+</button>
     </li>
   )
 }
@@ -155,33 +172,70 @@ export default function DashboardNotifications({
   } = notifications
 
   async function markRead(
-    notificationId: string,
-  ) {
-    if (lock.current) return
+  notificationId: string,
+) {
+  if (lock.current) return
 
-    lock.current = true
-    setBusyId(notificationId)
-    setActionError(null)
+  lock.current = true
+  setBusyId(notificationId)
+  setActionError(null)
 
-    try {
-      await markEventNotificationRead(
-        accessToken,
-        notificationId,
-      )
+  try {
+    const markNotificationRead =
+      notifications.scope.context === 'PERSONAL'
+        ? markPersonalNotificationRead
+        : markEventNotificationRead
 
-      if (context.mode === 'student' && state === 'ALL') refresh()
-      else refreshAfterAction()
-    } catch (cause) {
-      setActionError(
-        cause instanceof Error
-          ? cause.message
-          : 'Unable to update notification.',
-      )
-    } finally {
-      lock.current = false
-      setBusyId(null)
+    await markNotificationRead(
+      accessToken,
+      notificationId,
+      notifications.scope,
+    )
+
+    if (context.mode === 'student' && state === 'ALL') {
+      refresh()
+    } else {
+      refreshAfterAction()
     }
+  } catch (cause) {
+    setActionError(
+      cause instanceof Error
+        ? cause.message
+        : 'Unable to update notification.',
+    )
+  } finally {
+    lock.current = false
+    setBusyId(null)
   }
+}
+  async function handleDelete(
+  notificationId: string,
+) {
+  if (lock.current) return
+
+  lock.current = true
+  setBusyId(notificationId)
+  setActionError(null)
+
+  try {
+    await deleteEventNotification(
+  accessToken,
+  notificationId,
+  notifications.scope,
+)
+
+    refreshAfterAction()
+  } catch (cause) {
+    setActionError(
+      cause instanceof Error
+        ? cause.message
+        : 'Unable to delete notification.',
+    )
+  } finally {
+    lock.current = false
+    setBusyId(null)
+  }
+}
 
   // Club administrators have read a notification once they open it.
   function openForClub(notification: EventNotification) {
@@ -214,8 +268,20 @@ if (selectedNotification) {
   const items = data?.items ?? []
 
   function renderNotice(notification: EventNotification) {
-    const target = parseEventNotificationTarget(notification.targetReference)
-    const canOpen = isNotificationUuid(notification.eventId) && target !== null
+   const target =
+  parseEventNotificationTarget(notification.targetReference)
+
+const canOpenEvent =
+  isNotificationUuid(notification.eventId) &&
+  target !== null
+
+const canOpenPersonal =
+  context.mode === 'student' &&
+  notifications.scope.context === 'PERSONAL' &&
+  Boolean(onOpenDetails) &&
+  resolvePersonalNotificationTarget(notification) !== null
+
+const canOpen = canOpenEvent || canOpenPersonal
     const open = () => {
       if (onOpenDetails) onOpenDetails(notification)
       else setSelectedNotification(notification)
@@ -225,8 +291,15 @@ if (selectedNotification) {
     const read = () => void markRead(notification.id)
 
     return (
-      <NoticeRow key={notification.id} notice={notification}
-        busy={busy} updating={updating} onRead={read} onOpen={canOpen ? open : undefined} />
+     <NoticeRow
+  key={notification.id}
+  notice={notification}
+  busy={busy}
+  updating={updating}
+  onRead={read}
+  onOpen={canOpen ? open : undefined}
+  onDelete={() => void handleDelete(notification.id)}
+/>
     )
   }
 
@@ -327,11 +400,11 @@ if (selectedNotification) {
             bare
             className="rounded-2xl bg-paper px-5 pb-6 pt-3"
             title="Shh, all quiet"
-            text={state === 'UNREAD'
-              ? 'No unread event notifications.'
-              : state === 'READ'
-                ? 'No read event notifications.'
-                : 'No event notifications yet.'}
+           text={state === 'UNREAD'
+  ? 'No unread notifications.'
+  : state === 'READ'
+    ? 'No read notifications.'
+    : 'No notifications yet.'}
           />
         )}
 
@@ -374,6 +447,16 @@ if (selectedNotification) {
                     Open
                   </Pill>
                 )}
+                <button
+                  type="button"
+                  disabled={busyId !== null}
+                  onClick={() => void handleDelete(notification.id)}
+                  aria-label={`Delete notification: ${notification.title}`}
+                  title="Delete notification"
+                  className="rounded-full p-2 text-ink-2 transition hover:bg-rose-soft hover:text-rose disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Trash2 size={16} aria-hidden="true" />
+                </button>
               </li>
             )
           })}

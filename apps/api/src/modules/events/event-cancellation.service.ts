@@ -981,7 +981,18 @@ private async resolveCancellationAccess(
                 ? "The primary organizer has forwarded the event cancellation recommendation to Deanship for review."
                 : "The primary organizer has declined the cancellation recommendation. Deanship retains its independent cancellation authority.",
               targetReference: eventNotificationCancellationTarget(updated.id),
-              accountIds: [updated.requesterAccountId],
+             accountIds: updated.requesterClubId
+  ? []
+  : [updated.requesterAccountId],
+
+administratorRecipients: updated.requesterClubId
+  ? [
+      {
+        accountId: updated.requesterAccountId,
+        clubId: updated.requesterClubId,
+      },
+    ]
+  : [],
               includeDeanship: true,
             });
 
@@ -1150,7 +1161,18 @@ private async resolveCancellationAccess(
                 ? "Deanship has approved the event cancellation request. The event cancellation and applicable financial settlement workflow will take effect together."
                 : "Deanship has declined the event cancellation request. Open the event management workflow to review its current status.",
               targetReference: eventNotificationCancellationTarget(updated.id),
-              accountIds: [updated.requesterAccountId],
+              accountIds: updated.requesterClubId
+  ? []
+  : [updated.requesterAccountId],
+
+administratorRecipients: updated.requesterClubId
+  ? [
+      {
+        accountId: updated.requesterAccountId,
+        clubId: updated.requesterClubId,
+      },
+    ]
+  : [],
               includePrimaryAdmins: true,
             });
 

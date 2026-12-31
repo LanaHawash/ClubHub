@@ -7,7 +7,8 @@ import type {
 } from './event-notification-kinds';
 
 import {
-  persistEventNotifications,
+  persistIndividualEventNotifications,
+  type PersistEventNotificationInput,
 } from './event-notification-persistence';
 
 import {
@@ -16,7 +17,7 @@ import {
 
 import {
   getConfirmedParticipantRecipients,
-  getEventClubAdminRecipients,
+  getEventClubAdminContextRecipients,
   getEventParticipatingClubIds,
   getEventSupervisorRecipients,
 } from './event-notification-recipients';
@@ -37,7 +38,10 @@ export interface EventTransitionNotificationInput {
   targetReference?: string;
 
   accountIds?: readonly string[];
-
+administratorRecipients?: readonly {
+  accountId: string;
+  clubId: string;
+}[];
   additionalClubAdminIds?: readonly string[];
 
   includePrimaryAdmins?: boolean;
@@ -61,206 +65,194 @@ export interface EventTransitionNotificationInput {
  */
 export async function notifyEventTransition(
   tx: Prisma.TransactionClient,
-
   input: EventTransitionNotificationInput,
 ): Promise<void> {
-  const accountIds =
-    new Set<string>(
-      input.accountIds ?? [],
-    );
+  const personalAccountIds = new Set<string>(
+    input.accountIds ?? [],
+  );
 
-  /*
-   * Combine all requested administrator clubs
-   * before resolving their effective administrators.
-   */
-  const administratorClubIds =
-    new Set<string>(
-      input.additionalClubAdminIds ?? [],
-    );
+  const staffAccountIds = new Set<string>();
 
-  let participatingClubIds:
-    string[] = [];
+  const administratorClubIds = new Set<string>(
+    input.additionalClubAdminIds ?? [],
+  );
 
-  const needsParticipatingClubs =
+  let participatingClubIds: string[] = [];
+
+  if (
     input.includeParticipatingAdmins ||
-    input.includeParticipatingSupervisors;
-
-  if (needsParticipatingClubs) {
+    input.includeParticipatingSupervisors
+  ) {
     participatingClubIds =
       await getEventParticipatingClubIds(
         tx,
-
         input.eventId,
       );
   }
 
-  if (
-    input.includeParticipatingAdmins
-  ) {
-    for (
-      const clubId
-      of participatingClubIds
-    ) {
-      administratorClubIds.add(
-        clubId,
-      );
+  if (input.includeParticipatingAdmins) {
+    for (const clubId of participatingClubIds) {
+      administratorClubIds.add(clubId);
     }
-  } else if (
-    input.includePrimaryAdmins
-  ) {
-    /*
-     * Resolve primary ownership explicitly.
-     *
-     * Participating club IDs are sorted and
-     * cannot be used to infer primary ownership.
-     */
-    const event =
-      await tx.event.findUniqueOrThrow({
-        where: {
-          id: input.eventId,
-        },
+  } else if (input.includePrimaryAdmins) {
+    const event = await tx.event.findUniqueOrThrow({
+      where: {
+        id: input.eventId,
+      },
+      select: {
+        clubId: true,
+      },
+    });
 
-        select: {
-          clubId: true,
-        },
-      });
-
-    administratorClubIds.add(
-      event.clubId,
-    );
+    administratorClubIds.add(event.clubId);
   }
 
-  /*
-   * Resolve all requested administrator groups
-   * through a single shared lookup.
-   */
-  if (
-    administratorClubIds.size > 0
-  ) {
-    const admins =
-      await getEventClubAdminRecipients(
+ const resolvedAdmins =
+  administratorClubIds.size > 0
+    ? await getEventClubAdminContextRecipients(
         tx,
-
         [...administratorClubIds],
-
         input.occurredAt,
-      );
+      )
+    : [];
 
-    for (const id of admins) {
-      accountIds.add(id);
-    }
-  }
+const admins = [
+  ...new Map(
+    [
+      ...resolvedAdmins,
+      ...(input.administratorRecipients ?? []),
+    ].map(admin => [
+      `${admin.accountId}:${admin.clubId}`,
+      admin,
+    ]),
+  ).values(),
+];
 
-  if (
-    input.includeParticipatingSupervisors
-  ) {
+  if (input.includeParticipatingSupervisors) {
     const supervisors =
       await getEventSupervisorRecipients(
         tx,
-
         participatingClubIds,
       );
 
-    for (
-      const id
-      of supervisors
-    ) {
-      accountIds.add(id);
+    for (const id of supervisors) {
+      staffAccountIds.add(id);
     }
   }
 
-  if (
-    input.includeConfirmedParticipants
-  ) {
+  if (input.includeConfirmedParticipants) {
     const participants =
       await getConfirmedParticipantRecipients(
         tx,
-
         input.eventId,
       );
 
-    for (
-      const id
-      of participants
-    ) {
-      accountIds.add(id);
+    for (const id of participants) {
+      personalAccountIds.add(id);
     }
   }
 
+  const requestedAccountIds = [
+    ...new Set([
+      ...personalAccountIds,
+      ...staffAccountIds,
+      ...admins.map(admin => admin.accountId),
+    ]),
+  ];
+
   if (
-    accountIds.size === 0 &&
+    requestedAccountIds.length === 0 &&
     !input.includeDeanship
   ) {
     return;
   }
 
-  /*
-   * Preserve the final active-account check.
-   *
-   * Explicit recipients and eligible Deanship
-   * accounts are resolved collectively.
-   */
   const activeRecipients =
     await tx.account.findMany({
       where: {
         OR: [
           {
             id: {
-              in: [...accountIds],
+              in: requestedAccountIds,
             },
           },
-
           ...(input.includeDeanship
             ? [
                 {
-                  role:
-                    'DEANSHIP' as const,
+                  role: 'DEANSHIP' as const,
                 },
               ]
             : []),
         ],
-
-        status:
-          'ACTIVE',
+        status: 'ACTIVE',
       },
-
       select: {
         id: true,
+        role: true,
       },
     });
 
-  await persistEventNotifications(
+  const activeAccountIds = new Set(
+    activeRecipients.map(account => account.id),
+  );
+
+  const sharedContent = {
+    eventId: input.eventId,
+    kind: input.kind,
+    transitionId: input.transitionId,
+    occurredAt: input.occurredAt,
+    title: input.title,
+    body: input.body,
+    targetReference:
+      input.targetReference ??
+      eventNotificationEventTarget(input.eventId),
+  };
+
+  const notifications: PersistEventNotificationInput[] = [];
+
+  for (const account of activeRecipients) {
+    if (personalAccountIds.has(account.id)) {
+      notifications.push({
+        ...sharedContent,
+        recipientAccountId: account.id,
+        context:
+          account.role === 'SUPERVISOR' ||
+          account.role === 'DEANSHIP'
+            ? 'STAFF'
+            : 'PERSONAL',
+      });
+    }
+
+    if (
+      staffAccountIds.has(account.id) ||
+      (
+        input.includeDeanship &&
+        account.role === 'DEANSHIP'
+      )
+    ) {
+      notifications.push({
+        ...sharedContent,
+        recipientAccountId: account.id,
+        context: 'STAFF',
+      });
+    }
+  }
+
+  for (const admin of admins) {
+    if (!activeAccountIds.has(admin.accountId)) {
+      continue;
+    }
+
+    notifications.push({
+      ...sharedContent,
+      recipientAccountId: admin.accountId,
+      context: 'CLUB_ADMIN',
+      contextClubId: admin.clubId,
+    });
+  }
+
+  await persistIndividualEventNotifications(
     tx,
-
-    {
-      recipientAccountIds:
-        activeRecipients.map(
-          account => account.id,
-        ),
-
-      eventId:
-        input.eventId,
-
-      kind:
-        input.kind,
-
-      transitionId:
-        input.transitionId,
-
-      occurredAt:
-        input.occurredAt,
-
-      title:
-        input.title,
-
-      body:
-        input.body,
-
-      targetReference:
-        input.targetReference ??
-        eventNotificationEventTarget(
-          input.eventId,
-        ),
-    },
+    notifications,
   );
 }

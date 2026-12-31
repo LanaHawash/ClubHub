@@ -21,7 +21,14 @@ import {
 import type {
   NotificationQueryDto,
 } from './dto/notification-query.dto';
+import {
+  ClubAdminAssignmentsService,
+} from '../clubs/club-admin-assignments.service';
 
+import {
+  authorizeNotificationScope,
+  type NotificationScope,
+} from '../../shared/notifications/notification-authorization';
 const notificationSelect = {
   id: true,
   eventId: true,
@@ -36,29 +43,11 @@ const notificationSelect = {
 
 @Injectable()
 export class NotificationsService {
-  constructor(
-    private readonly prisma: PrismaService,
-  ) {}
-
-  private async assertActiveAccount(
-    tx: Prisma.TransactionClient,
-    accountId: string,
-  ): Promise<void> {
-    const account = await tx.account.findUnique({
-      where: {
-        id: accountId,
-      },
-      select: {
-        status: true,
-      },
-    });
-
-    if (!account || account.status !== 'ACTIVE') {
-      throw new ForbiddenException(
-        'An active account is required.',
-      );
-    }
-  }
+ constructor(
+  private readonly prisma: PrismaService,
+  private readonly clubAdminAssignments:
+    ClubAdminAssignmentsService,
+) {}
 
   async listOwnNotifications(
     accountId: string,
@@ -89,12 +78,13 @@ export class NotificationsService {
 
     return this.prisma.$transaction(
       async tx => {
-        await this.assertActiveAccount(tx, accountId);
-
-        const visibleWhere: Prisma.EventNotificationWhereInput = {
-          recipientAccountId: accountId,
-          deletedAt: null,
-        };
+       const visibleWhere =
+  await authorizeNotificationScope(
+    tx,
+    this.clubAdminAssignments,
+    accountId,
+    query,
+  );
 
         const where: Prisma.EventNotificationWhereInput = {
           ...visibleWhere,
@@ -161,23 +151,30 @@ export class NotificationsService {
   }
 
   async markOwnNotificationRead(
-    notificationId: string,
-    accountId: string,
-  ) {
+  notificationId: string,
+  accountId: string,
+  scope: NotificationScope = {},
+) {
     return this.prisma.$transaction(
       async tx => {
-        await this.assertActiveAccount(tx, accountId);
+       const visibleWhere =
+  await authorizeNotificationScope(
+    tx,
+    this.clubAdminAssignments,
+    accountId,
+    scope,
+    true,
+  );
 
         const now = await getEventTransactionTime(tx);
 
         const updated =
           await tx.eventNotification.updateMany({
-            where: {
-              id: notificationId,
-              recipientAccountId: accountId,
-              deletedAt: null,
-              readAt: null,
-            },
+           where: {
+  ...visibleWhere,
+  id: notificationId,
+  readAt: null,
+},
 
             data: {
               readAt: now,
@@ -186,11 +183,10 @@ export class NotificationsService {
 
         const notification =
           await tx.eventNotification.findFirst({
-            where: {
-              id: notificationId,
-              recipientAccountId: accountId,
-              deletedAt: null,
-            },
+           where: {
+  ...visibleWhere,
+  id: notificationId,
+},
 
             select: notificationSelect,
           });
@@ -215,22 +211,29 @@ export class NotificationsService {
     );
   }
 
-  async markAllOwnNotificationsRead(
-    accountId: string,
-  ) {
+ async markAllOwnNotificationsRead(
+  accountId: string,
+  scope: NotificationScope = {},
+) {
     return this.prisma.$transaction(
       async tx => {
-        await this.assertActiveAccount(tx, accountId);
+        const visibleWhere =
+  await authorizeNotificationScope(
+    tx,
+    this.clubAdminAssignments,
+    accountId,
+    scope,
+    true,
+  );
 
         const now = await getEventTransactionTime(tx);
 
         const updated =
           await tx.eventNotification.updateMany({
-            where: {
-              recipientAccountId: accountId,
-              deletedAt: null,
-              readAt: null,
-            },
+           where: {
+  ...visibleWhere,
+  readAt: null,
+},
 
             data: {
               readAt: now,
@@ -250,22 +253,29 @@ export class NotificationsService {
   }
 
   async deleteOwnNotification(
-    notificationId: string,
-    accountId: string,
-  ) {
+  notificationId: string,
+  accountId: string,
+  scope: NotificationScope = {},
+) {
     return this.prisma.$transaction(
       async tx => {
-        await this.assertActiveAccount(tx, accountId);
+        const visibleWhere =
+  await authorizeNotificationScope(
+    tx,
+    this.clubAdminAssignments,
+    accountId,
+    scope,
+    true,
+  );
 
         const now = await getEventTransactionTime(tx);
 
         const updated =
           await tx.eventNotification.updateMany({
             where: {
-              id: notificationId,
-              recipientAccountId: accountId,
-              deletedAt: null,
-            },
+  ...visibleWhere,
+  id: notificationId,
+},
 
             data: {
               deletedAt: now,

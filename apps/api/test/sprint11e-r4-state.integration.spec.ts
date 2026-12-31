@@ -156,15 +156,16 @@ it('keeps notification records and unread counts independent in both directions'
   const { id } = await f.create();
   const n = f.app.get(NotificationsService);
   const owner = f.owner.id;
-  await f.db.eventNotification.create({
-    data: {
-      recipientAccountId: owner,
-      kind: 'TEST',
-      title: 'fixture',
-      body: 'notice',
-      dedupKey: randomUUID(),
-    },
-  });
+ await f.db.eventNotification.create({
+  data: {
+    recipientAccountId: owner,
+    context: 'PERSONAL',
+    kind: 'TEST',
+    title: 'fixture',
+    body: 'notice',
+    dedupKey: randomUUID(),
+  },
+});
   const count = await f.db.eventNotification.count();
   const check = async (messages: number, notifications: number) => {
     expect((await f.service.unreadCount(owner, student)).unreadCount).toBe(

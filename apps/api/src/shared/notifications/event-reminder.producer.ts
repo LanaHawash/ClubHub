@@ -71,12 +71,50 @@ export class EventReminderProducer implements ReminderProducer {
     const activationWatermark = context.activationWatermark;
     const upcoming = (deadline: Date) => isUpcomingReminderDue({ now, activationWatermark, deadline, leadTimeMs: REMINDER_DAY_MS });
     const effective = (effectiveAt: Date) => isEffectiveReminderDue({ now, activationWatermark, effectiveAt });
-    const send = async (recipientAccountIds: string[], category: NotificationCategory, kind: string, scheduledFor: Date, title: string, body: string, sourceId = id) => {
-      if (!recipientAccountIds.length) return;
-      await persistNotifications(tx, { recipientAccountIds, category, kind, eventId: id,
-        transitionId: buildReminderOccurrenceId({ sourceType: 'EVENT', sourceId, milestone: kind, scheduledFor }),
-        title, body, targetReference: eventNotificationEventTarget(id), occurredAt: now });
-    };
+  const send = async (
+  recipientAccountIds: string[],
+  category: NotificationCategory,
+  kind: string,
+  scheduledFor: Date,
+  title: string,
+  body: string,
+  sourceId = id,
+) => {
+  if (!recipientAccountIds.length) return;
+
+  const isClubAdminNotification =
+    kind === 'EVENT_EXPENSES_DUE_24_HOURS' ||
+    kind === 'EVENT_ATTENDANCE_READY' ||
+    kind === 'EVENT_CERTIFICATES_READY';
+
+  await persistNotifications(tx, {
+    recipientAccountIds,
+
+    context: isClubAdminNotification
+      ? 'CLUB_ADMIN'
+      : 'PERSONAL',
+
+    contextClubId: isClubAdminNotification
+      ? event.clubId
+      : null,
+
+    category,
+    kind,
+    eventId: id,
+
+    transitionId: buildReminderOccurrenceId({
+      sourceType: 'EVENT',
+      sourceId,
+      milestone: kind,
+      scheduledFor,
+    }),
+
+    title,
+    body,
+    targetReference: eventNotificationEventTarget(id),
+    occurredAt: now,
+  });
+};
     if (event.startsAt && upcoming(event.startsAt)) {
       const scheduled = getReminderScheduledTime(event.startsAt, REMINDER_DAY_MS);
       await send(await getConfirmedParticipantRecipients(tx, id), 'EVENT', 'EVENT_STARTING_24_HOURS', scheduled, 'Event starts within 24 hours', `${event.title} starts within 24 hours.`);

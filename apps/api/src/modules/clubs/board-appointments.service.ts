@@ -53,7 +53,9 @@ import {
 import {
   replaceOrdinaryApplicationForNomination,
 } from '../../shared/membership/board-nomination-transition';
-
+import {
+  notifyBoardTransition,
+} from '../../shared/notifications/board-notifications';
 @Injectable()
 export class BoardAppointmentsService {
 constructor(
@@ -161,16 +163,17 @@ const
     );
 
     const club =
-      await tx.club.findUnique({
-        where: {
-          id: clubId,
-        },
+  await tx.club.findUnique({
+    where: {
+      id: clubId,
+    },
 
-        select: {
-          id: true,
-          status: true,
-        },
-      });
+    select: {
+      id: true,
+      name: true,
+      status: true,
+    },
+  });
 
     if (!club) {
       throw new NotFoundException(
@@ -356,7 +359,15 @@ const
           select:
             this.projection,
         });
-
+await notifyBoardTransition(tx, {
+  recipientAccountId: student.account.id,
+  kind: 'BOARD_APPOINTMENT_CREATED',
+  sourceId: appointment.id,
+  title: 'Board appointment created',
+  body: `You have been appointed as ${position} in ${club.name}.`,
+  targetReference: `board-appointment:${appointment.id}`,
+  occurredAt: now,
+});
       return {
         outcome:
           'DIRECT_APPOINTMENT' as const,
@@ -553,7 +564,25 @@ if (liveApplication) {
             deadlineAt,
         },
       });
+await notifyBoardTransition(tx, {
+  recipientAccountId: student.account.id,
+  kind: 'BOARD_NOMINATION_CREATED',
+  sourceId: nomination.id,
+  title: 'Board nomination received',
+  body: `You have been nominated for the position of ${position} in ${club.name}.`,
+  targetReference: `board-nomination:${nomination.id}`,
+  occurredAt: now,
+});
 
+await notifyBoardTransition(tx, {
+  recipientAccountId: student.account.id,
+  kind: 'BOARD_NOMINATION_PAYMENT_REQUIRED',
+  sourceId: application.id,
+  title: 'Board nomination payment required',
+  body: `Complete your required membership payment of ${application.quotedAmount.toFixed(2)} ${application.currency} for your board nomination in ${club.name}.`,
+  targetReference: `membership-application:${application.id}`,
+  occurredAt: now,
+});
     return {
       outcome:
         'NOMINATION_CREATED' as const,
@@ -904,15 +933,16 @@ const result = await this.prisma.$transaction(async tx => {    await lockMembers
       });
 
     const club =
-      await tx.club.findUnique({
-        where: {
-          id: old.clubId,
-        },
+  await tx.club.findUnique({
+    where: {
+      id: old.clubId,
+    },
 
-        select: {
-          status: true,
-        },
-      });
+    select: {
+      status: true,
+      name: true,
+    },
+  });
 
     if (!club || club.status !== 'ACTIVE') {
       throw new ConflictException(
@@ -963,35 +993,82 @@ const result = await this.prisma.$transaction(async tx => {    await lockMembers
     }
 
     /*
-     * Immediately revoke administrator access
-     * associated with the terminated appointment.
-     */
-    await tx.clubAdminAssignment.updateMany({
-      where: {
-        boardAppointmentId: id,
+ * Immediately revoke administrator access
+ * associated with the terminated appointment.
+ */
+const administratorAssignments =
+  await tx.clubAdminAssignment.findMany({
+    where: {
+      boardAppointmentId: id,
+      revokedAt: null,
+    },
+    select: {
+      id: true,
+      accountId: true,
+    },
+  });
 
-        revokedAt: null,
+await tx.clubAdminAssignment.updateMany({
+  where: {
+    boardAppointmentId: id,
+    revokedAt: null,
+  },
+  data: {
+    revokedAt: now,
+    revokedById,
+  },
+});
+
+const appointment =
+  await tx.boardAppointment.update({
+    where: {
+      id,
+    },
+    data: {
+      endedAt: now,
+    },
+    select: this.projection,
+  });
+
+const notificationStudent =
+  await tx.universityStudent.findUnique({
+    where: {
+      id: old.studentId,
+    },
+    select: {
+      account: {
+        select: {
+          id: true,
+        },
       },
+    },
+  });
 
-      data: {
-        revokedAt: now,
+if (notificationStudent?.account) {
+  await notifyBoardTransition(tx, {
+    recipientAccountId: notificationStudent.account.id,
+    kind: 'BOARD_APPOINTMENT_TERMINATED',
+    sourceId: id,
+    title: 'Board appointment terminated',
+    body: `Your board appointment as ${old.position} in ${club.name} has been terminated.`,
+    targetReference: `board-appointment:${id}`,
+    occurredAt: now,
+  });
+}
 
-        revokedById,
-      },
-    });
+for (const assignment of administratorAssignments) {
+  await notifyBoardTransition(tx, {
+    recipientAccountId: assignment.accountId,
+    kind: 'CLUB_ADMIN_ACCESS_REMOVED',
+    sourceId: assignment.id,
+    title: 'Club administrator access removed',
+    body: `Your administrator access to ${club.name} has been removed because your board appointment has ended.`,
+    targetReference: `club:${old.clubId}`,
+    occurredAt: now,
+  });
+}
 
-    return tx.boardAppointment.update({
-      where: {
-        id,
-      },
-
-      data: {
-        endedAt: now,
-      },
-
-      select:
-        this.projection,
-    });
+return appointment;
   });
 
 

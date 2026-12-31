@@ -84,13 +84,16 @@ describe('BoardAppointmentsService - Sprint 6', () => {
     },
 
     clubAdminAssignment: {
-      count: jest.fn(),
-      updateMany: jest.fn(),
-    },
+  count: jest.fn(),
+  findMany: jest.fn(),
+  updateMany: jest.fn(),
+},
 
-    $queryRaw: jest.fn(),
+   $queryRaw: jest.fn(),
 
-    $transaction: jest.fn(),
+$executeRaw: jest.fn(),
+
+$transaction: jest.fn(),
   };
 
   const eligibility = {
@@ -113,6 +116,9 @@ describe('BoardAppointmentsService - Sprint 6', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    prisma.$executeRaw.mockResolvedValue(1);
+
+prisma.clubAdminAssignment.findMany.mockResolvedValue([]);
 
     now = new Date();
 
@@ -510,6 +516,47 @@ describe('BoardAppointmentsService - Sprint 6', () => {
 
   // TEST 10
   it('revokes administrator access when ending a board appointment', async () => {
+   prisma.club.findUnique.mockResolvedValue({
+  id: clubId,
+  status: 'ACTIVE',
+  name: 'Test Club',
+});
+
+prisma.universityStudent.findUnique.mockResolvedValue({
+  id: studentId,
+  account: {
+    id: accountId,
+  },
+});
+
+prisma.account.findUnique.mockImplementation(
+  async ({ where }: { where: { id: string } }) => {
+    if (where.id === accountId) {
+      return {
+        id: accountId,
+        role: 'STUDENT',
+        status: 'ACTIVE',
+      };
+    }
+
+    if (where.id === deanshipId) {
+      return {
+        id: deanshipId,
+        role: 'DEANSHIP',
+        status: 'ACTIVE',
+      };
+    }
+
+    return null;
+  },
+);
+
+prisma.clubAdminAssignment.findMany.mockResolvedValue([
+  {
+    id: '55555555-5555-4555-8555-555555555555',
+    accountId,
+  },
+]);
     const appointment = {
       id: 'appointment-1',
 
@@ -555,7 +602,43 @@ describe('BoardAppointmentsService - Sprint 6', () => {
 
       deanshipId,
     );
+expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
 
+const notifications =
+  prisma.$executeRaw.mock.calls;
+
+expect(
+  notifications.map(call => call[6][0]),
+).toEqual(
+  expect.arrayContaining([
+    'BOARD_APPOINTMENT_TERMINATED',
+    'CLUB_ADMIN_ACCESS_REMOVED',
+  ]),
+);
+
+for (const notification of notifications) {
+  expect(notification[1]).toEqual([accountId]);
+  expect(notification[2]).toEqual(['PERSONAL']);
+  expect(notification[3]).toEqual([null]);
+  expect(notification[4]).toEqual(['BOARD']);
+  expect(notification[5]).toEqual([null]);
+}
+
+const termination = notifications.find(
+  call => call[6][0] === 'BOARD_APPOINTMENT_TERMINATED',
+);
+
+const removal = notifications.find(
+  call => call[6][0] === 'CLUB_ADMIN_ACCESS_REMOVED',
+);
+
+expect(termination?.[9]).toEqual([
+  'board-appointment:appointment-1',
+]);
+
+expect(removal?.[9]).toEqual([
+  `club:${clubId}`,
+]);
     expect(
       prisma.clubAdminAssignment.updateMany,
     ).toHaveBeenCalledWith({

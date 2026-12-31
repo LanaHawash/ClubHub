@@ -25,16 +25,17 @@ import {
   formatEventTime,
   formatEventDeadline,
 } from '../utils/eventDates'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 import type { ClubConversation } from '../api/messages.types'
 import type { EventNotification } from '../api/eventParticipation.types'
 import type { InboxTab } from '../utils/clubAdminNavigation'
 import { AdminHead, Choice, DateTile } from './ClubAdminUI'
 import { Btn, Chip } from './EventAdminUI'
 import { inputCls } from '../utils/uiStyles'
-import ClubAdminMessages from '../components/ClubAdminMessages'
+import ExpandedMessagingInbox from '../components/ExpandedMessagingInbox'
 type Props = {
   accessToken: string
+  accountId: string
   clubId: string
   messagingAccessDenied: boolean
   onMessagingChanged: () => void
@@ -60,6 +61,7 @@ const statusLabel = {
 
 export default function ClubAdminInbox({
   accessToken,
+  accountId,
   clubId,
   messagingAccessDenied,
   onMessagingChanged,
@@ -70,6 +72,7 @@ export default function ClubAdminInbox({
   initialNotification,
   onEditEvent,
 }: Props) {
+  const confirmAction = useConfirmation()
   const [tab, setTab] = useState<InboxTab>(initialTab)
   const [changeCount, setChangeCount] = useState(0)
 
@@ -292,7 +295,7 @@ export default function ClubAdminInbox({
           countLabel="unread"
           onClick={() => setTab('messages')}
         >
-          Student messages
+          Messages
         </Choice>
         <Choice active={tab === 'notifications'} count={notifications.unreadCount} countLabel="unread"
           onClick={() => setTab('notifications')}>
@@ -310,20 +313,24 @@ export default function ClubAdminInbox({
 
       {/* Every section stays mounted, so a half-written reply survives a tab change. */}
       <section hidden={tab !== 'messages'}>
-        <h2 className="sr-only">From students</h2>
+       <h2 className="sr-only">Club messages</h2>
         {messagingAccessDenied ? (
           <div role="alert" className="rounded-[26px] border border-rose/30 bg-card p-6">
             <p className="font-semibold text-[#6e1630]">
-              You no longer have access to this club's student messages.
+              You no longer have access to this club's messages.
             </p>
           </div>
         ) : (
-          <ClubAdminMessages
-            accessToken={accessToken}
-            clubId={clubId}
-            onChanged={onMessagingChanged}
-            initialConversation={initialConversation}
-          />
+         <ExpandedMessagingInbox
+          accessToken={accessToken}
+          accountId={accountId}
+          scope={{
+            context: 'CLUB_ADMIN',
+            clubId,
+          }}
+          onChanged={onMessagingChanged}
+          initialConversation={initialConversation}
+        />
         )}
       </section>
 
@@ -643,15 +650,19 @@ export default function ClubAdminInbox({
                             disabled={
                               busyId !== null || !!error
                             }
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `Accept collaboration on revision ${e.revision} of "${e.title}"?`,
-                                )
-                              ) {
-                                void respond(invitation, true)
-                              }
-                            }}
+                            onClick={async () => {
+  if (
+    await confirmAction(
+      `Accept collaboration on revision ${e.revision} of "${e.title}"?`,
+      {
+        title: 'Accept collaboration?',
+        confirmLabel: 'Accept',
+      },
+    )
+  ) {
+    void respond(invitation, true)
+  }
+}}
                           >
                             <Check size={15} />
                             {busy ? 'Responding…' : 'Accept'}

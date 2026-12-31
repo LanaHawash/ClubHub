@@ -26,7 +26,19 @@ import type { EventTab, InboxTab } from '../utils/clubAdminNavigation'
 
 import { useRequestState } from '../hooks/useRequestState'
 import { EventApiError, markEventNotificationRead } from '../api/events'
-import { clearMessagingScope } from '../api/messagingPending'
+import {
+  clearMessagingScope,
+  clearExpandedMessagingScope,
+} from '../api/messagingPending'
+
+import {
+  useStaffUnreadCount,
+  useClubGroupUnreadCount,
+} from '../hooks/useExpandedMessagingResources'
+
+import {
+  combineMessagingUnreadCounts,
+} from '../api/expanded-messaging-history'
 import { useMessagingUnreadCount } from '../hooks/useMessagingResources'
 import {
   isNotificationUuid,
@@ -50,6 +62,7 @@ type Overview = {
 type Section = '' | 'events' | 'messages' | 'members' | 'payments' | 'club'
 type Props = {
   accessToken: string
+  accountId: string
   clubId: string
   onBack: () => void
   onSignOut: () => void
@@ -78,6 +91,7 @@ export default function ClubAdminDashboard(props: Props) {
 
 function ClubAdminDashboardContent({
   accessToken,
+  accountId,
   clubId,
   onBack,
   onSignOut,
@@ -155,7 +169,14 @@ function openInbox(entry: typeof inboxEntry) {
 function openNotification(notification: EventNotification) {
   if (!notification.isRead) {
     // The message still opens if marking it as read fails.
-    markEventNotificationRead(accessToken, notification.id)
+   markEventNotificationRead(
+  accessToken,
+  notification.id,
+  {
+    context: 'CLUB_ADMIN',
+    contextClubId: clubId,
+  },
+)
       .then(() => notifications.refresh(), () => {})
   }
   const canOpen =
@@ -266,8 +287,41 @@ const messaging = useMessagingUnreadCount(
   { side: 'CLUB', clubId },
   Boolean(club) && !error,
 )
-const notifications = useEventNotifications(accessToken)
+const privateMessaging = useStaffUnreadCount(
+  accessToken,
+  {
+    context: 'CLUB_ADMIN',
+    clubId,
+  },
+  Boolean(club) && !error,
+)
 
+const groupMessaging = useClubGroupUnreadCount(
+  accessToken,
+  'CLUB_ADMIN',
+  clubId,
+  Boolean(club) && !error,
+)
+
+const totalUnreadMessages =
+  combineMessagingUnreadCounts(
+    messaging.unreadCount,
+    privateMessaging.unreadCount,
+    groupMessaging.unreadCount,
+  )
+
+function refreshAllMessaging() {
+  messaging.refresh()
+  privateMessaging.refresh()
+  groupMessaging.refresh()
+}
+const notifications = useEventNotifications(
+  accessToken,
+  {
+    context: 'CLUB_ADMIN',
+    contextClubId: clubId,
+  },
+)
 const [messagingDenied, setMessagingDenied] =
   useState(false)
 
@@ -287,6 +341,11 @@ const messagingAccessDenied =
 useLayoutEffect(() => {
   if (messagingAuthorizationFailure) {
     clearMessagingScope(accessToken, 'CLUB', clubId)
+    clearExpandedMessagingScope(
+  accessToken,
+  'CLUB_ADMIN',
+  clubId,
+)
     setMessagingDenied(true)
     return
   }
@@ -299,6 +358,27 @@ useLayoutEffect(() => {
   clubId,
   messagingAuthorizationFailure,
   messagingAuthorizationConfirmed,
+])
+const expandedMessagingDenied =
+  [privateMessaging.cause, groupMessaging.cause]
+    .some(cause =>
+      cause instanceof EventApiError &&
+      (cause.status === 401 ||
+        cause.status === 403),
+    )
+
+useLayoutEffect(() => {
+  if (!expandedMessagingDenied) return
+
+  clearExpandedMessagingScope(
+    accessToken,
+    'CLUB_ADMIN',
+    clubId,
+  )
+}, [
+  accessToken,
+  clubId,
+  expandedMessagingDenied,
 ])
 
   const initials = club
@@ -375,14 +455,15 @@ if (section === 'events') {
 }
 if (section === 'messages') {
   return (
-    <ClubAdminInbox
+      <ClubAdminInbox
       key={`${clubId}:${accessToken}`}
       accessToken={accessToken}
+      accountId={accountId}
       clubId={clubId}
       messagingAccessDenied={messagingAccessDenied}
-      onMessagingChanged={messaging.refresh}
+      onMessagingChanged={refreshAllMessaging}
       notifications={notifications}
-      unreadMessages={messaging.unreadCount}
+      unreadMessages={totalUnreadMessages}
       initialTab={inboxEntry.tab}
       initialConversation={inboxEntry.conversation}
       initialNotification={inboxEntry.notification}
@@ -515,15 +596,15 @@ if (section === 'payments') {
 
 {key === 'messages' &&
   !messagingAccessDenied &&
-  messaging.unreadCount !== null &&
-  messaging.unreadCount > 0 && (
+  totalUnreadMessages !== null &&
+  totalUnreadMessages > 0 && (
     <span
-      aria-label={`${messaging.unreadCount} unread student messages`}
+      aria-label={`${totalUnreadMessages} unread messages`}
       className="ml-auto rounded-full bg-rose px-2 py-0.5 text-xs font-bold text-paper"
     >
-      {messaging.unreadCount > 99
+      {totalUnreadMessages > 99
         ? '99+'
-        : messaging.unreadCount}
+        : totalUnreadMessages}
     </span>
   )}
 

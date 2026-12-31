@@ -19,7 +19,7 @@ import { AdminField, AdminMessage, Choice, Pill, Switch } from './ClubAdminUI'
 import CertificateAppearanceFields from './CertificateAppearanceFields'
 import CertificatePersonFields from './CertificatePersonFields'
 import EventCertificatePreview, { type PreviewEvent } from './EventCertificatePreview'
-
+import { useConfirmation } from '../components/ConfirmationProvider'
 export type CertificateEditorState = {
   loaded: boolean
   dirty: boolean
@@ -60,6 +60,8 @@ export default function EventCertificateConfigurationPanel(props: EventCertifica
 }
 
 function Editor({ accessToken, event, onStateChange, batchIssued, issuing, sentTo }: EventCertificateConfigurationPanelProps) {
+  const confirmAction = useConfirmation()
+
   const eventId = event.id
   const { data, error, refresh } = useEventCertificateConfiguration(accessToken, eventId)
   const [seen, setSeen] = useState<Saved | null>(null)
@@ -127,14 +129,34 @@ function Editor({ accessToken, event, onStateChange, batchIssued, issuing, sentT
     setSuccess(false)
   }
 
-  function restore(reset: boolean) {
-    if (disabled) return
-    if (dirty && !window.confirm(reset
-      ? 'Undo your changes and go back to the standard design?'
-      : 'Undo the changes you did not save?')) return
+ async function restore(reset: boolean) {
+  if (disabled) return
 
-    edit(reset ? createDefaultCertificateConfiguration() : normalize(baseline))
-  }
+  if (
+    dirty &&
+    !(await confirmAction(
+      reset
+        ? 'Undo your changes and go back to the standard design?'
+        : 'Undo the changes you did not save?',
+      {
+        title: reset
+          ? 'Reset certificate design?'
+          : 'Discard unsaved changes?',
+        confirmLabel: reset
+          ? 'Reset'
+          : 'Discard changes',
+      },
+    ))
+  ) return
+
+  if (submitting.current) return
+
+  edit(
+    reset
+      ? createDefaultCertificateConfiguration()
+      : normalize(baseline),
+  )
+}
 
   async function save() {
     if (!draft || !dirty || disabled || submitting.current) return

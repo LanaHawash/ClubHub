@@ -233,6 +233,32 @@ async function approve(f: F) {
 }
 const notices = (f: F, kind: EventNotificationKind) =>
   db.eventNotification.findMany({ where: { eventId: f.eventId, kind } });
+async function expectedRefundNotificationContext(
+  f: F,
+  recipientAccountId: string,
+): Promise<{
+  context: 'PERSONAL' | 'CLUB_ADMIN';
+  contextClubId: string | null;
+}> {
+  if (recipientAccountId === f.account) {
+    return {
+      context: 'PERSONAL',
+      contextClubId: null,
+    };
+  }
+
+  expect(recipientAccountId).toBe(f.admin);
+
+  const event = await db.event.findUniqueOrThrow({
+    where: { id: f.eventId },
+    select: { clubId: true },
+  });
+
+  return {
+    context: 'CLUB_ADMIN',
+    contextClubId: event.clubId,
+  };
+}
 async function notice(
   f: F,
   kind: EventNotificationKind,
@@ -241,25 +267,37 @@ async function notice(
   recipients = [f.account],
 ) {
   const notes = await notices(f, kind);
+
   expect(notes.map((n) => n.recipientAccountId).sort()).toEqual(
     [...recipients].sort(),
   );
+
   for (const n of notes) {
+    const expectedContext =
+      await expectedRefundNotificationContext(
+        f,
+        n.recipientAccountId,
+      );
+
     expect(n).toMatchObject({
+      ...expectedContext,
       category: 'EVENT',
       targetReference: target,
       deletedAt: null,
       dedupKey: buildEventNotificationDedupKey({
         recipientAccountId: n.recipientAccountId,
+        ...expectedContext,
         eventId: f.eventId,
         kind,
         transitionId: key,
       }),
     });
+
     expect(n.title + n.body).not.toMatch(
       /providerRefundRef|operationId|secret|signature|payload|internal|settlement state|entitlement evidence|approved material revision|not in a refundable/i,
     );
   }
+
   return notes;
 }
 const refundTarget = (r: EventRefund) => 'event-refund:' + r.id;
@@ -554,19 +592,27 @@ it('deduplicates reconciliation notices across distinct provider events for one 
 
   expect(notes).toHaveLength(2);
 
-  for (const recipientAccountId of both(f)) {
-    expect(notes).toContainEqual(
-      expect.objectContaining({
-        recipientAccountId,
-        dedupKey: buildEventNotificationDedupKey({
-          recipientAccountId,
-          eventId: f.eventId,
-          kind: recon,
-          transitionId: r.id,
-        }),
-      }),
+ for (const recipientAccountId of both(f)) {
+  const expectedContext =
+    await expectedRefundNotificationContext(
+      f,
+      recipientAccountId,
     );
-  }
+
+  expect(notes).toContainEqual(
+    expect.objectContaining({
+      recipientAccountId,
+      ...expectedContext,
+      dedupKey: buildEventNotificationDedupKey({
+        recipientAccountId,
+        ...expectedContext,
+        eventId: f.eventId,
+        kind: recon,
+        transitionId: r.id,
+      }),
+    }),
+  );
+}
 
   await notice(f, recon, r.id, refundTarget(r), both(f));
 
@@ -711,17 +757,27 @@ it('only voluntary cash collection expires; preserves invitation, seat and captu
   });
   const cash = await notices(f, 'CASH_REFUND_DUE');
   expect(cash).toHaveLength(4);
-  for (const recipientAccountId of both(f))
-    expect(cash).toContainEqual(
-      expect.objectContaining({
-        dedupKey: buildEventNotificationDedupKey({
-          recipientAccountId,
-          eventId: f.eventId,
-          kind: 'CASH_REFUND_DUE',
-          transitionId: 'event-cancelled:' + r.id,
-        }),
-      }),
+  for (const recipientAccountId of both(f)) {
+  const expectedContext =
+    await expectedRefundNotificationContext(
+      f,
+      recipientAccountId,
     );
+
+  expect(cash).toContainEqual(
+    expect.objectContaining({
+      recipientAccountId,
+      ...expectedContext,
+      dedupKey: buildEventNotificationDedupKey({
+        recipientAccountId,
+        ...expectedContext,
+        eventId: f.eventId,
+        kind: 'CASH_REFUND_DUE',
+        transitionId: 'event-cancelled:' + r.id,
+      }),
+    }),
+  );
+}
   expect(await notices(f, cancelled)).toEqual([]);
 });
 it.each(['online', 'nonvoluntary'] as const)(

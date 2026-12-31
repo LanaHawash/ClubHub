@@ -16,7 +16,10 @@ import {
 } from './helpers/notification-fixtures';
 import { trackTestDatabaseResource } from './helpers/test-database-resource';
 import { assertConnectedTestDatabase } from './helpers/test-database-safety';
-
+import { buildEventNotificationDedupKey } from '../src/shared/events/event-notification-persistence';
+import {
+  ClubAdminAssignmentsService,
+} from '../src/modules/clubs/club-admin-assignments.service';
 describe('optimized event notifications in PostgreSQL', () => {
   let prisma: PrismaService;
   let eventId: string;
@@ -201,8 +204,20 @@ describe('optimized event notifications in PostgreSQL', () => {
       );
       const after = await notices();
       expect(after.map(({ id: _id, ...row }) => row)).toEqual(
-        before.map(({ id: _id, ...row }) => row),
-      );
+  before.map(({ id: _id, ...row }) => ({
+    ...row,
+    context: 'PERSONAL',
+    contextClubId: null,
+    dedupKey: buildEventNotificationDedupKey({
+      recipientAccountId: row.recipientAccountId,
+      eventId,
+      kind: transition.kind,
+transitionId: 'capacity:compare',
+      context: 'PERSONAL',
+      contextClubId: null,
+    }),
+  })),
+);
       expect(
         after.map((row) => [row.recipientAccountId, row.targetReference]),
       ).toEqual(
@@ -355,32 +370,140 @@ describe('optimized event notifications in PostgreSQL', () => {
           ],
         },
       ];
-      for (const { flags, expected } of inputs) {
-        const input = { ...transition, eventId, ...flags };
-        await referenceTransition(tx, input);
-        const before = await notices();
-        await tx.eventNotification.deleteMany({ where: { eventId } });
-        await notifyEventTransition(tx, input);
-        const after = await notices();
-        expect(after.map((row) => row.recipientAccountId)).toEqual(
-          expected.sort(),
-        );
-        expect(after.map(({ id: _id, ...row }) => row)).toEqual(
-          before.map(({ id: _id, ...row }) => row),
-        );
-        await tx.eventNotification.deleteMany({ where: { eventId } });
-      }
+     for (const { flags, expected } of inputs) {
+  const input = { ...transition, eventId, ...flags };
+
+  await referenceTransition(tx, input);
+  const before = await notices();
+
+  await tx.eventNotification.deleteMany({
+    where: { eventId },
+  });
+
+  await notifyEventTransition(tx, input);
+  const after = await notices();
+
+  // Preserve the original recipient coverage.
+  expect(
+    [...new Set(after.map((row) => row.recipientAccountId))].sort(),
+  ).toEqual([...expected].sort());
+
+  const expectedContexts: Array<{
+    recipientAccountId: string;
+    context: 'PERSONAL' | 'CLUB_ADMIN' | 'STAFF';
+    contextClubId: string | null;
+  }> = [];
+
+  if (flags.includePrimaryAdmins || flags.includeParticipatingAdmins) {
+    expectedContexts.push({
+      recipientAccountId: accountIds[8],
+      context: 'CLUB_ADMIN',
+      contextClubId: eventClubId,
+    });
+  }
+
+  if (flags.includeParticipatingAdmins) {
+    expectedContexts.push({
+      recipientAccountId: accountIds[9],
+      context: 'CLUB_ADMIN',
+      contextClubId: collaboratingClubId,
+    });
+  }
+
+  if (flags.additionalClubAdminIds?.includes(additionalClubId)) {
+    expectedContexts.push({
+      recipientAccountId: accountIds[10],
+      context: 'CLUB_ADMIN',
+      contextClubId: additionalClubId,
+    });
+  }
+
+  if (flags.includeConfirmedParticipants) {
+    expectedContexts.push(
+      {
+        recipientAccountId: accountIds[2],
+        context: 'PERSONAL',
+        contextClubId: null,
+      },
+      {
+        recipientAccountId: accountIds[8],
+        context: 'PERSONAL',
+        contextClubId: null,
+      },
+    );
+  }
+
+  if (flags.includeParticipatingSupervisors) {
+    expectedContexts.push({
+      recipientAccountId: supervisor,
+      context: 'STAFF',
+      contextClubId: null,
+    });
+  }
+
+  if (flags.includeDeanship) {
+    expectedContexts.push({
+      recipientAccountId: deanship,
+      context: 'STAFF',
+      contextClubId: null,
+    });
+  }
+
+  expect(after).toHaveLength(expectedContexts.length);
+
+  for (const expectedContext of expectedContexts) {
+    const reference = before.find(
+      (row) =>
+        row.recipientAccountId ===
+        expectedContext.recipientAccountId,
+    );
+
+    expect(reference).toBeDefined();
+
+    const { id: _id, ...referenceContent } = reference!;
+
+    expect(after).toContainEqual(
+      expect.objectContaining({
+        ...referenceContent,
+        ...expectedContext,
+        dedupKey: buildEventNotificationDedupKey({
+          ...expectedContext,
+          eventId,
+          kind: input.kind,
+          transitionId: input.transitionId,
+        }),
+      }),
+    );
+  }
+
+  // Replaying the same transition must not create duplicates.
+  await notifyEventTransition(tx, input);
+
+  expect(await notices()).toHaveLength(after.length);
+
+  expect(
+    (await notices()).map((row) => row.id).sort(),
+  ).toEqual(after.map((row) => row.id).sort());
+
+  await tx.eventNotification.deleteMany({
+    where: { eventId },
+  });
+}
     });
   });
 
   it('preserves durable rows on retry and enforces ownership, filters, counts, and pagination', async () => {
     const [owner, other] = accountIds;
-    const service = new EventNotificationsService(prisma);
-    const input = {
-      ...transition,
-      eventId,
-      targetReference: `event:${eventId}`,
-    };
+    const service = new EventNotificationsService(
+  prisma,
+  new ClubAdminAssignmentsService(prisma),
+)
+   const input = {
+  ...transition,
+  context: 'PERSONAL' as const,
+  eventId,
+  targetReference: `event:${eventId}`,
+};
     await persistEventNotifications(prisma, {
       ...input,
       recipientAccountIds: [],

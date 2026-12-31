@@ -182,24 +182,32 @@ async function membership(minutesAgo?: number) {
 type Member = Awaited<ReturnType<typeof membership>>;
 async function checkPayment(f: Member, kind: string, attempt = f.attempt) {
   const a = await attemptById(attempt);
+
   const dedupKey = buildNotificationDedupKey({
     recipientAccountId: f.account,
+    context: 'PERSONAL',
     category: 'PAYMENT',
     kind,
     transitionId: attempt,
   });
+
   const note = await db.eventNotification.findUniqueOrThrow({
     where: { dedupKey },
   });
+
   expect(note).toMatchObject({
     kind,
     recipientAccountId: f.account,
+    context: 'PERSONAL',
+    contextClubId: null,
     category: 'PAYMENT',
     targetReference: 'payment:' + a.paymentId,
     eventId: null,
     deletedAt: null,
   });
+
   expect(note.body).not.toMatch(/not charged|no money|no funds|secret|token/i);
+
   return note;
 }
 async function memberKinds(f: Member, ...kinds: string[]) {
@@ -476,24 +484,33 @@ async function eventNote(
   kind: EventNotificationKind,
   transitionId: string,
   target = 'event-registration:' + f.id,
+  context: 'PERSONAL' | 'CLUB_ADMIN' = 'PERSONAL',
+  contextClubId: string | null = null,
 ) {
   const dedupKey = buildEventNotificationDedupKey({
     recipientAccountId: f.account,
+    context,
+    contextClubId,
     eventId: f.eventId,
     kind,
     transitionId,
   });
+
   const note = await db.eventNotification.findUniqueOrThrow({
     where: { dedupKey },
   });
+
   expect(note).toMatchObject({
     kind,
     eventId: f.eventId,
     recipientAccountId: f.account,
+    context,
+    contextClubId,
     targetReference: target,
     category: 'EVENT',
     deletedAt: null,
   });
+
   return note;
 }
 async function added(
@@ -787,15 +804,26 @@ it('exposes refund obligations only to the attendee and current primary administ
   expect(recipients.map((n) => n.recipientAccountId).sort()).toEqual(
     [admin.id, f.account].sort(),
   );
-  const api = app.get(NotificationsService);
+ const event = await db.event.findUniqueOrThrow({
+  where: { id: f.eventId },
+  select: { clubId: true },
+});
+
+const api = app.get(NotificationsService);
   for (const account of [f.account, admin.id]) {
     const note = await eventNote(
-      { ...f, account },
-      'PAYMENT_REFUND_REQUIRED',
-      obligation.id,
-      'event-refund:' + obligation.id,
-    );
-    const list = await api.listOwnNotifications(account, { category: 'EVENT' });
+  { ...f, account },
+  'PAYMENT_REFUND_REQUIRED',
+  obligation.id,
+  'event-refund:' + obligation.id,
+  account === admin.id ? 'CLUB_ADMIN' : 'PERSONAL',
+  account === admin.id ? event.clubId : null,
+);
+   const list = await api.listOwnNotifications(account, {
+  category: 'EVENT',
+  context: note.context ?? undefined,
+  contextClubId: note.contextClubId ?? undefined,
+});
     expect(list.items).toContainEqual(
       expect.objectContaining({
         id: note.id,

@@ -147,6 +147,7 @@ function ConversationContent({
   const modeRef = useRef(false)
   const acknowledging = useRef(false)
   const acknowledged = useRef('0')
+  const historyGeneration = useRef(0)
 const historyScopeRef =
   useRef<string | undefined>(undefined)
   const [observed, setObserved] = useState('0')
@@ -172,7 +173,7 @@ const historyScopeRef =
       if (!isAccessDenied(cause)) return false
 
       lifetime.current?.abort()
-
+historyGeneration.current += 1
       discardExpandedPendingMessage(
         accessToken,
         targetRef.current,
@@ -300,9 +301,12 @@ const historyScopeRef =
   }
 
   if (target.kind === 'GROUP') {
-    setMessages([])
-    setCursor(undefined)
-    setObserved('0')
+  historyGeneration.current += 1
+  historyScopeRef.current = undefined
+
+  setMessages([])
+  setCursor(undefined)
+  setObserved('0')
 
     anchor.current = null
     followBottom.current = true
@@ -331,7 +335,9 @@ const historyScopeRef =
     data.historyScopeKey
 
   if (scopeChanged) {
-    setMessages(data.items)
+  historyGeneration.current += 1
+
+  setMessages(data.items)
     setCursor(data.nextBeforeSequence)
     setObserved('0')
 
@@ -353,6 +359,8 @@ const historyScopeRef =
   )
 
 if (disconnectedHistory) {
+  historyGeneration.current += 1
+
   setMessages(data.items)
   setCursor(data.nextBeforeSequence)
   setObserved('0')
@@ -551,7 +559,10 @@ const visibleMessages = mergeExpandedMessages(
 
       acknowledging.current = true
 
-      try {
+const requestedGeneration =
+  historyGeneration.current
+
+try {
         const result =
           await markExpandedConversationRead(
             accessToken,
@@ -560,17 +571,32 @@ const visibleMessages = mergeExpandedMessages(
             signal,
           )
 
-        if (!signal.aborted) {
-          acknowledged.current =
-            result.lastReadSequence
+        if (
+  !signal.aborted &&
+  requestedGeneration ===
+    historyGeneration.current
+) {
+  if (
+    shouldAdvanceReadSequence(
+      acknowledged.current,
+      result.lastReadSequence,
+    )
+  ) {
+    acknowledged.current =
+      result.lastReadSequence
+  }
 
-          changedRef.current?.()
-        }
+  changedRef.current?.()
+}
       } catch (cause) {
-        if (!signal.aborted) {
-          invalidateAccess(cause)
-        }
-      } finally {
+  if (
+    !signal.aborted &&
+    requestedGeneration ===
+      historyGeneration.current
+  ) {
+    invalidateAccess(cause)
+  }
+} finally {
         acknowledging.current = false
       }
     }
@@ -626,9 +652,12 @@ const visibleMessages = mergeExpandedMessages(
     setLoadingOlder(true)
     setActionError(null)
 
-    try {
-      const requestedHistoryScope =
-  historyScopeRef.current
+    const requestedGeneration =
+  historyGeneration.current
+
+try {
+  const requestedHistoryScope =
+    historyScopeRef.current
   if (signal.aborted) return
 
 const result = await loadHistory(
@@ -636,7 +665,11 @@ const result = await loadHistory(
   nextCursor,
 )
 
-if (signal.aborted) return
+if (
+  signal.aborted ||
+  requestedGeneration !==
+    historyGeneration.current
+) return
 
 if (
   target.kind === 'GROUP' &&
@@ -650,7 +683,7 @@ if (
   setMessages([])
   setCursor(undefined)
   setObserved('0')
-
+historyGeneration.current += 1
   historyScopeRef.current = undefined
 
   anchor.current = null
@@ -696,13 +729,15 @@ if (
 
       setCursor(result.nextBeforeSequence)
     } catch (cause) {
-      if (
-        !signal.aborted &&
-        !invalidateAccess(cause)
-      ) {
-        setActionError(errorMessage(cause))
-      }
-    } finally {
+  if (
+    !signal.aborted &&
+    requestedGeneration ===
+      historyGeneration.current &&
+    !invalidateAccess(cause)
+  ) {
+    setActionError(errorMessage(cause))
+  }
+} finally {
       olderRef.current = false
 
       if (!signal.aborted) {
@@ -778,13 +813,10 @@ if (
       history.refresh()
       changedRef.current?.()
     } else if (!invalidateAccess(cause)) {
-      if (
-        cause instanceof EventApiError &&
-        (
-          cause.status === 400 ||
-          cause.status === 409
-        )
-      ) {
+     if (
+  cause instanceof EventApiError &&
+  cause.status === 400
+) {
         discardExpandedPendingMessage(
           accessToken,
           target,

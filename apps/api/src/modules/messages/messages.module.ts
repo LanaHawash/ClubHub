@@ -27,7 +27,16 @@ import {
 import {
   StaffMessagingRecipientsService,
 } from './staff-messaging-recipients.service';
+import {
+  ClubGroupMessagingAuthorizationService,
+} from './club-group-messaging-authorization.service';
 
+import {
+  ClubGroupMessagingService,
+} from './club-group-messaging.service';
+import {
+  ClubGroupMessagingController,
+} from './club-group-messaging.controller';
 @Module({
   imports: [
     AuthModule,
@@ -44,6 +53,7 @@ import {
   controllers: [
     MessagesController,
     StaffMessagingController,
+    ClubGroupMessagingController,
   ],
 
  providers: [
@@ -52,6 +62,8 @@ import {
   StaffMessagingService,
   StaffMessagingAuthorizationService,
   StaffMessagingRecipientsService,
+  ClubGroupMessagingAuthorizationService,
+ClubGroupMessagingService,
 ],
 
   exports: [

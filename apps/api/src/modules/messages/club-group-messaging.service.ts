@@ -1,0 +1,728 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+} from '@nestjs/common';
+
+import { Prisma } from '../../generated/prisma/client';
+
+import {
+  PrismaService,
+} from '../../shared/prisma/prisma.service';
+
+import {
+  ClubGroupMessagingAuthorizationService,
+  ClubGroupContext,
+  AuthorizedClubGroupAccess,
+} from './club-group-messaging-authorization.service';
+
+type GroupMode = 'EVERYONE' | 'ADMINS_ONLY';
+
+@Injectable()
+export class ClubGroupMessagingService {
+  constructor(
+    private readonly prisma: PrismaService,
+
+    private readonly authorization:
+      ClubGroupMessagingAuthorizationService,
+  ) {}
+
+  private async ensureConversation(
+    tx: Prisma.TransactionClient,
+    clubId: string,
+  ) {
+    return tx.clubGroupConversation.upsert({
+      where: {
+        clubId,
+      },
+
+      create: {
+        clubId,
+      },
+
+      update: {},
+    });
+  }
+
+  private async lockConversation(
+    tx: Prisma.TransactionClient,
+    conversationId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "ClubGroupConversation"
+      WHERE "id" = ${conversationId}::uuid
+      FOR UPDATE
+    `;
+  }
+
+  private async getReadSequence(
+    tx: Prisma.TransactionClient,
+    conversationId: string,
+    access: AuthorizedClubGroupAccess,
+  ): Promise<bigint> {
+    const state =
+      await tx.clubGroupReadState.findUnique({
+        where: {
+          conversationId_accountId_context: {
+            conversationId,
+            accountId: access.accountId,
+            context: access.context,
+          },
+        },
+
+        select: {
+          lastReadSequence: true,
+        },
+      });
+
+    return state?.lastReadSequence ?? 0n;
+  }
+
+  private parseSequence(
+    value: string,
+    allowZero = false,
+  ): bigint {
+    if (!/^(0|[1-9]\d{0,18})$/.test(value)) {
+      throw new BadRequestException(
+        'Invalid message sequence.',
+      );
+    }
+
+    const sequence = BigInt(value);
+
+    if (
+      sequence > 9223372036854775807n ||
+      (!allowZero && sequence === 0n)
+    ) {
+      throw new BadRequestException(
+        'Invalid message sequence.',
+      );
+    }
+
+    return sequence;
+  }
+
+  private serializeMessage(message: {
+    id: string;
+    conversationId: string;
+    senderAccountId: string;
+    clientMessageId: string;
+    body: string;
+    sequence: bigint;
+    createdAt: Date;
+  }) {
+    return {
+      ...message,
+      sequence: message.sequence.toString(),
+    };
+  }
+
+  private async countUnread(
+    tx: Prisma.TransactionClient,
+    conversationId: string,
+    access: AuthorizedClubGroupAccess,
+    lastReadSequence: bigint,
+  ): Promise<number> {
+    return tx.clubGroupMessage.count({
+      where: {
+        conversationId,
+
+        senderAccountId: {
+          not: access.accountId,
+        },
+
+        sequence: {
+          gt: lastReadSequence,
+        },
+
+        ...this.authorization.buildHistoryFilter(
+          access,
+        ),
+      },
+    });
+  }
+
+  async getConversation(
+    accountId: string,
+    clubId: string,
+    context: ClubGroupContext,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const access =
+          await this.authorization.assertAccess(
+            tx,
+            accountId,
+            clubId,
+            context,
+          );
+
+        const conversation =
+          await this.ensureConversation(
+            tx,
+            access.clubId,
+          );
+
+        const lastReadSequence =
+          await this.getReadSequence(
+            tx,
+            conversation.id,
+            access,
+          );
+
+        const lastMessage =
+          await tx.clubGroupMessage.findFirst({
+            where: {
+              conversationId: conversation.id,
+
+              ...this.authorization.buildHistoryFilter(
+                access,
+              ),
+            },
+
+            orderBy: {
+              sequence: 'desc',
+            },
+          });
+
+        const unreadCount =
+          await this.countUnread(
+            tx,
+            conversation.id,
+            access,
+            lastReadSequence,
+          );
+
+        return {
+          id: conversation.id,
+
+          clubId: conversation.clubId,
+
+          mode: conversation.mode,
+
+          canSend:
+            context === 'CLUB_ADMIN' ||
+            conversation.mode === 'EVERYONE',
+
+          canChangeMode:
+            context === 'CLUB_ADMIN',
+
+          lastSequence:
+            lastMessage?.sequence.toString() ?? '0',
+
+          lastReadSequence:
+            lastReadSequence.toString(),
+
+          unreadCount,
+
+          lastMessage: lastMessage
+            ? this.serializeMessage(lastMessage)
+            : null,
+        };
+      },
+    );
+  }
+
+  async listMessages(
+    accountId: string,
+    clubId: string,
+    context: ClubGroupContext,
+    beforeSequence?: string,
+    limit = 30,
+  ) {
+    if (
+      !Number.isInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
+      throw new BadRequestException(
+        'Invalid page size.',
+      );
+    }
+
+    const before =
+      beforeSequence === undefined
+        ? undefined
+        : this.parseSequence(beforeSequence);
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const access =
+          await this.authorization.assertAccess(
+            tx,
+            accountId,
+            clubId,
+            context,
+          );
+
+        const conversation =
+          await this.ensureConversation(
+            tx,
+            access.clubId,
+          );
+
+        const messages =
+          await tx.clubGroupMessage.findMany({
+            where: {
+              conversationId: conversation.id,
+
+              ...(before !== undefined
+                ? {
+                    sequence: {
+                      lt: before,
+                    },
+                  }
+                : {}),
+
+              ...this.authorization.buildHistoryFilter(
+                access,
+              ),
+            },
+
+            orderBy: {
+              sequence: 'desc',
+            },
+
+            take: limit + 1,
+          });
+
+        const hasMore =
+          messages.length > limit;
+
+        const page =
+          messages.slice(0, limit);
+
+        const nextBeforeSequence =
+          hasMore && page.length > 0
+            ? page[page.length - 1]
+                .sequence.toString()
+            : null;
+
+        const lastReadSequence =
+          await this.getReadSequence(
+            tx,
+            conversation.id,
+            access,
+          );
+
+        return {
+          conversationId: conversation.id,
+
+          mode: conversation.mode,
+
+          canSend:
+            context === 'CLUB_ADMIN' ||
+            conversation.mode === 'EVERYONE',
+
+          lastReadSequence:
+            lastReadSequence.toString(),
+
+          items: page
+            .reverse()
+            .map((message) =>
+              this.serializeMessage(message),
+            ),
+
+          hasMore,
+
+          nextBeforeSequence,
+        };
+      },
+    );
+  }
+
+  async sendMessage(
+    accountId: string,
+    clubId: string,
+    context: ClubGroupContext,
+    clientMessageId: string,
+    body: string,
+  ) {
+    const normalizedBody = body.trim();
+
+    if (
+      normalizedBody.length === 0 ||
+      normalizedBody.length > 4000 ||
+      normalizedBody.includes('\u0000')
+    ) {
+      throw new BadRequestException(
+        'Invalid message content.',
+      );
+    }
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const initialAccess =
+          await this.authorization.assertAccess(
+            tx,
+            accountId,
+            clubId,
+            context,
+          );
+
+        const conversation =
+          await this.ensureConversation(
+            tx,
+            initialAccess.clubId,
+          );
+
+        await this.lockConversation(
+          tx,
+          conversation.id,
+        );
+
+        const access =
+          await this.authorization.assertAccess(
+            tx,
+            accountId,
+            clubId,
+            context,
+          );
+
+        const currentConversation =
+          await tx.clubGroupConversation.findUniqueOrThrow({
+            where: {
+              id: conversation.id,
+            },
+          });
+
+        this.authorization.assertCanSend(
+          access,
+          currentConversation.mode,
+        );
+
+        const existing =
+          await tx.clubGroupMessage.findUnique({
+            where: {
+              conversationId_senderAccountId_clientMessageId: {
+                conversationId: conversation.id,
+
+                senderAccountId:
+                  access.accountId,
+
+                clientMessageId,
+              },
+            },
+          });
+
+        if (existing) {
+          if (
+            existing.body !== normalizedBody
+          ) {
+            throw new ConflictException(
+              'Message ID has already been used.',
+            );
+          }
+
+          const visible =
+            await tx.clubGroupMessage.findFirst({
+              where: {
+                id: existing.id,
+
+                ...this.authorization.buildHistoryFilter(
+                  access,
+                ),
+              },
+
+              select: {
+                id: true,
+              },
+            });
+
+          if (!visible) {
+            throw new ConflictException(
+              'Message ID has already been used.',
+            );
+          }
+
+          return this.serializeMessage(
+            existing,
+          );
+        }
+
+        const updatedConversation =
+          await tx.clubGroupConversation.update({
+            where: {
+              id: conversation.id,
+            },
+
+            data: {
+              lastSequence: {
+                increment: 1,
+              },
+            },
+
+            select: {
+              lastSequence: true,
+            },
+          });
+
+        const message =
+          await tx.clubGroupMessage.create({
+            data: {
+              conversationId: conversation.id,
+
+              senderAccountId:
+                access.accountId,
+
+              clientMessageId,
+
+              body: normalizedBody,
+
+              sequence:
+                updatedConversation.lastSequence,
+
+              createdAt: new Date(),
+            },
+          });
+
+        return this.serializeMessage(message);
+      },
+    );
+  }
+
+  async markRead(
+    accountId: string,
+    clubId: string,
+    context: ClubGroupContext,
+    throughSequence: string,
+  ) {
+    const requestedSequence =
+      this.parseSequence(
+        throughSequence,
+        true,
+      );
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const initialAccess =
+          await this.authorization.assertAccess(
+            tx,
+            accountId,
+            clubId,
+            context,
+          );
+
+        const conversation =
+          await this.ensureConversation(
+            tx,
+            initialAccess.clubId,
+          );
+
+        await this.lockConversation(
+          tx,
+          conversation.id,
+        );
+
+        const access =
+          await this.authorization.assertAccess(
+            tx,
+            accountId,
+            clubId,
+            context,
+          );
+
+        if (requestedSequence > 0n) {
+          const visibleMessage =
+            await tx.clubGroupMessage.findFirst({
+              where: {
+                conversationId: conversation.id,
+
+                sequence: requestedSequence,
+
+                ...this.authorization.buildHistoryFilter(
+                  access,
+                ),
+              },
+
+              select: {
+                id: true,
+              },
+            });
+
+          if (!visibleMessage) {
+            throw new BadRequestException(
+              'Invalid read sequence.',
+            );
+          }
+        }
+
+        const currentSequence =
+          await this.getReadSequence(
+            tx,
+            conversation.id,
+            access,
+          );
+
+        const nextSequence =
+          requestedSequence > currentSequence
+            ? requestedSequence
+            : currentSequence;
+
+        if (nextSequence > currentSequence) {
+          await tx.clubGroupReadState.upsert({
+            where: {
+              conversationId_accountId_context: {
+                conversationId: conversation.id,
+
+                accountId: access.accountId,
+
+                context: access.context,
+              },
+            },
+
+            create: {
+              conversationId: conversation.id,
+
+              accountId: access.accountId,
+
+              context: access.context,
+
+              lastReadSequence: nextSequence,
+            },
+
+            update: {
+              lastReadSequence: nextSequence,
+            },
+          });
+        }
+
+        return {
+          conversationId: conversation.id,
+
+          lastReadSequence:
+            nextSequence.toString(),
+        };
+      },
+    );
+  }
+
+  async unreadCount(
+    accountId: string,
+    clubId: string,
+    context: ClubGroupContext,
+  ) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const access =
+          await this.authorization.assertAccess(
+            tx,
+            accountId,
+            clubId,
+            context,
+          );
+
+        const conversation =
+          await tx.clubGroupConversation.findUnique({
+            where: {
+              clubId: access.clubId,
+            },
+
+            select: {
+              id: true,
+            },
+          });
+
+        if (!conversation) {
+          return {
+            unreadCount: 0,
+          };
+        }
+
+        const lastReadSequence =
+          await this.getReadSequence(
+            tx,
+            conversation.id,
+            access,
+          );
+
+        const unreadCount =
+          await this.countUnread(
+            tx,
+            conversation.id,
+            access,
+            lastReadSequence,
+          );
+
+        return {
+          unreadCount,
+        };
+      },
+    );
+  }
+
+  async updateMode(
+    accountId: string,
+    clubId: string,
+    context: ClubGroupContext,
+    mode: GroupMode,
+  ) {
+    if (
+      mode !== 'EVERYONE' &&
+      mode !== 'ADMINS_ONLY'
+    ) {
+      throw new BadRequestException(
+        'Invalid group messaging mode.',
+      );
+    }
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const initialAccess =
+          await this.authorization.assertAccess(
+            tx,
+            accountId,
+            clubId,
+            context,
+          );
+
+        this.authorization.assertCanChangeMode(
+          initialAccess,
+        );
+
+        const conversation =
+          await this.ensureConversation(
+            tx,
+            initialAccess.clubId,
+          );
+
+        await this.lockConversation(
+          tx,
+          conversation.id,
+        );
+
+        const access =
+          await this.authorization.assertAccess(
+            tx,
+            accountId,
+            clubId,
+            context,
+          );
+
+        this.authorization.assertCanChangeMode(
+          access,
+        );
+
+        const updated =
+          await tx.clubGroupConversation.update({
+            where: {
+              id: conversation.id,
+            },
+
+            data: {
+              mode,
+            },
+
+            select: {
+              id: true,
+              clubId: true,
+              mode: true,
+            },
+          });
+
+        return updated;
+      },
+    );
+  }
+}

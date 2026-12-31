@@ -6,7 +6,10 @@ import {
 } from '@nestjs/common';
 
 import { Prisma } from '../../generated/prisma/client';
-
+import {
+  lockMembershipClub,
+  getMembershipTransactionTime,
+} from '../../shared/membership/membership-lock';
 import {
   PrismaService,
 } from '../../shared/prisma/prisma.service';
@@ -27,7 +30,66 @@ export class ClubGroupMessagingService {
     private readonly authorization:
       ClubGroupMessagingAuthorizationService,
   ) {}
+private async lockGroupAccess(
+  tx: Prisma.TransactionClient,
+  accountId: string,
+  clubId: string,
+  context: ClubGroupContext,
+): Promise<AuthorizedClubGroupAccess> {
+  // Reject unauthorized requests before acquiring locks.
+ const initialAccess =
+  await this.authorization.assertAccess(
+    tx,
+    accountId,
+    clubId,
+    context,
+  );
 
+  // Coordinate with club and membership lifecycle operations.
+  await lockMembershipClub(
+    tx,
+    initialAccess.clubId,
+  );
+
+  // Coordinate with account disabling.
+  const accounts = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id"
+    FROM "Account"
+    WHERE "id" = ${initialAccess.accountId}::uuid
+    FOR UPDATE
+  `;
+
+  if (accounts.length === 0) {
+    throw new ForbiddenException(
+      'Account is not available.',
+    );
+  }
+
+  // Coordinate with administrator assignment revocation.
+  if (context === 'CLUB_ADMIN') {
+    await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id"
+      FROM "ClubAdminAssignment"
+      WHERE "clubId" = ${initialAccess.clubId}::uuid
+        AND "accountId" = ${initialAccess.accountId}::uuid
+        AND "revokedAt" IS NULL
+      ORDER BY "id"
+      FOR UPDATE
+    `;
+  }
+
+  // Evaluate eligibility using database time after waiting.
+  const now =
+    await getMembershipTransactionTime(tx);
+
+  return this.authorization.assertAccess(
+    tx,
+    initialAccess.accountId,
+    initialAccess.clubId,
+    context,
+    now,
+  );
+}
   private async ensureConversation(
     tx: Prisma.TransactionClient,
     clubId: string,
@@ -308,12 +370,12 @@ export class ClubGroupMessagingService {
     return this.prisma.$transaction(
       async (tx) => {
         const access =
-          await this.authorization.assertAccess(
-            tx,
-            accountId,
-            clubId,
-            context,
-          );
+  await this.lockGroupAccess(
+    tx,
+    accountId,
+    clubId,
+    context,
+  );
 
         const conversation =
           await this.ensureConversation(
@@ -373,10 +435,14 @@ export class ClubGroupMessagingService {
 
           unreadCount,
 
-          lastMessage: lastMessage
+                   lastMessage: lastMessage
             ? this.serializeMessage(lastMessage)
             : null,
         };
+      },
+      {
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.ReadCommitted,
       },
     );
   }
@@ -406,12 +472,12 @@ export class ClubGroupMessagingService {
     return this.prisma.$transaction(
       async (tx) => {
         const access =
-          await this.authorization.assertAccess(
-            tx,
-            accountId,
-            clubId,
-            context,
-          );
+            await this.lockGroupAccess(
+                tx,
+                accountId,
+                clubId,
+                context,
+            );
 
         const conversation =
           await this.ensureConversation(
@@ -481,10 +547,14 @@ export class ClubGroupMessagingService {
               this.serializeMessage(message),
             ),
 
-          hasMore,
+                   hasMore,
 
           nextBeforeSequence,
         };
+      },
+      {
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.ReadCommitted,
       },
     );
   }
@@ -510,13 +580,13 @@ export class ClubGroupMessagingService {
 
     return this.prisma.$transaction(
       async (tx) => {
-        const initialAccess =
-          await this.authorization.assertAccess(
-            tx,
-            accountId,
-            clubId,
-            context,
-          );
+       const initialAccess =
+  await this.lockGroupAccess(
+    tx,
+    accountId,
+    clubId,
+    context,
+  );
 
         const conversation =
           await this.ensureConversation(
@@ -529,13 +599,17 @@ export class ClubGroupMessagingService {
           conversation.id,
         );
 
-        const access =
-          await this.authorization.assertAccess(
-            tx,
-            accountId,
-            clubId,
-            context,
-          );
+        const now =
+  await getMembershipTransactionTime(tx);
+
+const access =
+  await this.authorization.assertAccess(
+    tx,
+    accountId,
+    clubId,
+    context,
+    now,
+  );
 
         const currentConversation =
           await tx.clubGroupConversation.findUniqueOrThrow({
@@ -630,11 +704,15 @@ export class ClubGroupMessagingService {
               sequence:
                 updatedConversation.lastSequence,
 
-              createdAt: new Date(),
+              createdAt: now,
             },
           });
 
-        return this.serializeMessage(message);
+               return this.serializeMessage(message);
+      },
+      {
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.ReadCommitted,
       },
     );
   }
@@ -654,12 +732,12 @@ export class ClubGroupMessagingService {
     return this.prisma.$transaction(
       async (tx) => {
         const initialAccess =
-          await this.authorization.assertAccess(
-            tx,
-            accountId,
-            clubId,
-            context,
-          );
+  await this.lockGroupAccess(
+    tx,
+    accountId,
+    clubId,
+    context,
+  );
 
         const conversation =
           await this.ensureConversation(
@@ -672,13 +750,17 @@ export class ClubGroupMessagingService {
           conversation.id,
         );
 
-        const access =
-          await this.authorization.assertAccess(
-            tx,
-            accountId,
-            clubId,
-            context,
-          );
+       const now =
+  await getMembershipTransactionTime(tx);
+
+const access =
+  await this.authorization.assertAccess(
+    tx,
+    accountId,
+    clubId,
+    context,
+    now,
+  );
 
         if (requestedSequence > 0n) {
           const visibleMessage =
@@ -745,12 +827,16 @@ export class ClubGroupMessagingService {
           });
         }
 
-        return {
+                return {
           conversationId: conversation.id,
 
           lastReadSequence:
             nextSequence.toString(),
         };
+      },
+      {
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.ReadCommitted,
       },
     );
   }
@@ -763,12 +849,12 @@ export class ClubGroupMessagingService {
     return this.prisma.$transaction(
       async (tx) => {
         const access =
-          await this.authorization.assertAccess(
-            tx,
-            accountId,
-            clubId,
-            context,
-          );
+  await this.lockGroupAccess(
+    tx,
+    accountId,
+    clubId,
+    context,
+  );
 
         const conversation =
           await tx.clubGroupConversation.findUnique({
@@ -802,9 +888,13 @@ export class ClubGroupMessagingService {
             lastReadSequence,
           );
 
-        return {
+                return {
           unreadCount,
         };
+      },
+      {
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.ReadCommitted,
       },
     );
   }
@@ -827,12 +917,12 @@ export class ClubGroupMessagingService {
     return this.prisma.$transaction(
       async (tx) => {
         const initialAccess =
-          await this.authorization.assertAccess(
-            tx,
-            accountId,
-            clubId,
-            context,
-          );
+  await this.lockGroupAccess(
+    tx,
+    accountId,
+    clubId,
+    context,
+  );
 
         this.authorization.assertCanChangeMode(
           initialAccess,
@@ -849,14 +939,17 @@ export class ClubGroupMessagingService {
           conversation.id,
         );
 
-        const access =
-          await this.authorization.assertAccess(
-            tx,
-            accountId,
-            clubId,
-            context,
-          );
+        const now =
+  await getMembershipTransactionTime(tx);
 
+const access =
+  await this.authorization.assertAccess(
+    tx,
+    accountId,
+    clubId,
+    context,
+    now,
+  );
         this.authorization.assertCanChangeMode(
           access,
         );
@@ -878,7 +971,11 @@ export class ClubGroupMessagingService {
             },
           });
 
-        return updated;
+         return updated;
+      },
+      {
+        isolationLevel:
+          Prisma.TransactionIsolationLevel.ReadCommitted,
       },
     );
   }

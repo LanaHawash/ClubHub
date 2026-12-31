@@ -12,7 +12,9 @@ import {
   useStaffRecipients,
   useClubGroups,
 } from '../hooks/useExpandedMessagingResources'
-
+import {
+  clearMessagingScope,
+} from '../api/messagingPending'
 import {
   openStaffConversation,
   expandedConversationKey,
@@ -215,7 +217,35 @@ const [selected, setSelected] =
     contactPage,
     canUseGroups,
   )
+useEffect(() => {
+  const cause = contactConversations.cause as
+    | { status?: number }
+    | undefined
 
+  if (
+    cause?.status !== 401 &&
+    cause?.status !== 403
+  ) {
+    return
+  }
+
+  clearMessagingScope(
+    accessToken,
+    contactContext.side,
+    contactContext.clubId,
+  )
+
+  setSelected(current =>
+    current?.target.kind === 'CONTACT_CLUB'
+      ? null
+      : current,
+  )
+}, [
+  accessToken,
+  contactContext.side,
+  contactContext.clubId,
+  contactConversations.cause,
+])
 const contactPageCount = Math.max(
   1,
   Math.ceil(

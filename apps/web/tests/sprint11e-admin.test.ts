@@ -242,7 +242,7 @@ test('one six-entry admin navigation, distinct accessible simultaneous badges an
     assert.equal(await a.tab(name).count(), 1)
   assert.match(
     await a.tab('Messages').ariaSnapshot(),
-    /105 unread student messages/,
+    /105 unread messages/,
   )
   assert.match(
     await a.tab('Messages').ariaSnapshot(),
@@ -297,7 +297,7 @@ test('loading, error, retry and empty list are accessible without a create actio
   await a.start()
   await a.p
     .getByRole('status')
-    .filter({ hasText: 'Loading messages' })
+    .filter({ hasText: 'Loading conversations' })
     .waitFor()
   g.resolve()
   await a.p.getByRole('alert').filter({ hasText: 'Rejected list' }).waitFor()
@@ -305,7 +305,7 @@ test('loading, error, retry and empty list are accessible without a create actio
   a.state.rows = []
   a.state.total = 0
   await a.button('Retry').click()
-  await a.p.getByText('No student messages yet.').waitFor()
+  await a.p.getByText('No conversations yet', { exact: true }).waitFor()
   assert.equal(await a.p.locator('textarea').count(), 0)
   assert.equal(await a.card('New conversation|Start conversation').count(), 0)
   assert.equal(a.of('create').length, 0)
@@ -328,7 +328,9 @@ test('plain text, multilingual names, absent and null identity, 99+ and refreshe
   a.state.total = 3
   await a.start()
   await a.p.getByText(name, { exact: true }).waitFor()
-  const list = a.p.getByRole('list').filter({ hasText: unsafe })
+ const list = a.p.getByRole('region', {
+  name: 'Conversation list',
+})
   assert.equal(await list.getByText('Student', { exact: true }).count(), 2)
   assert.equal(await list.locator('img,script').count(), 0)
   assert.equal(
@@ -633,7 +635,7 @@ test('zero, failed and restored counters remain independent while viewing club p
   const a = await admin(t)
   await a.mount()
   await a.tab('Club profile').click()
-  const msgBadge = a.nav.locator('[aria-label$="student messages"]'),
+  const msgBadge = a.nav.locator('[aria-label$="unread messages"]'),
     noticeBadge = a.nav.locator('[aria-label$="notifications"]')
   await msgBadge.waitFor()
   await noticeBadge.waitFor()
@@ -680,7 +682,7 @@ test('notification filtering, pagination and mark-read do not touch student read
     .locator('[aria-label$="notifications"]')
     .waitFor({ state: 'detached' })
   assert.equal(
-    await a.nav.locator('[aria-label$="student messages"]').innerText(),
+    await a.nav.locator('[aria-label$="unread messages"]').innerText(),
     '99+',
   )
   assert.equal(a.of('read').length, 0)
@@ -927,7 +929,7 @@ test('temporary count and list failures preserve pending attempt', async (t) => 
   a.state.countStatus = 503
   await a.focus()
   await a.nav
-    .locator('[aria-label$="student messages"]')
+    .locator('[aria-label$="unread messages"]')
     .waitFor({ state: 'detached' })
   assert.equal(await a.box.inputValue(), first.body)
   a.state.listStatus = 503
@@ -957,7 +959,7 @@ test('offscreen arrivals wait for observation; read refreshes only the message b
   await until(() => a.of('read').length > 0)
   a.state.count = 2
   g.resolve()
-  await a.nav.locator('[aria-label="2 unread student messages"]').waitFor()
+  await a.nav.locator('[aria-label="2 unread messages"]').waitFor()
   await a.nav.locator('[aria-label="7 unread notifications"]').waitFor()
   await a.pane.evaluate((e) => (e.scrollTop = 0))
   await delay(100)

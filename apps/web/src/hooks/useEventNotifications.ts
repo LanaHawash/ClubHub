@@ -57,16 +57,19 @@ export function useEventNotifications(
   )
 
   const resource = useEventAdminResource(
-    JSON.stringify([
-      accessToken,
-      page,
-      state,
-      context ?? null,
-      contextClubId ?? null,
-      'event-notifications',
-    ]),
-    load,
-  )
+  JSON.stringify([
+    accessToken,
+    page,
+    state,
+    context ?? null,
+    contextClubId ?? null,
+    'event-notifications',
+  ]),
+  load,
+  {
+    silentRefresh: true,
+  },
+)
 
   const pageCount = Math.max(
     1,

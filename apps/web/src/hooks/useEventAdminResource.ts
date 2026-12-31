@@ -9,6 +9,7 @@ import { useRequestState } from './useRequestState'
 type ResourceOptions = {
   enabled?: boolean
   pollIntervalMs?: number | false
+  silentRefresh?: boolean
 }
 
 export function useEventAdminResource<T>(
@@ -16,10 +17,11 @@ export function useEventAdminResource<T>(
   loadResource: (signal: AbortSignal) => Promise<T>,
   options: ResourceOptions = {},
 ) {
-  const {
-    enabled = true,
-    pollIntervalMs = 15_000,
-  } = options
+ const {
+  enabled = true,
+  pollIntervalMs = 15_000,
+  silentRefresh = false,
+} = options
 
   const [version, setVersion] = useState(0)
 
@@ -31,12 +33,12 @@ export function useEventAdminResource<T>(
     succeed,
     fail,
   } = useRequestState<T>(
-    JSON.stringify([
-      requestKey,
-      version,
-      enabled,
-    ]),
-  )
+  JSON.stringify([
+    requestKey,
+    silentRefresh ? 0 : version,
+    enabled,
+  ]),
+)
 
   const refresh = useCallback(() => {
     setVersion(n => n + 1)
@@ -127,12 +129,13 @@ export function useEventAdminResource<T>(
       )
     }
   }, [
-    enabled,
-    pollIntervalMs,
-    loadResource,
-    succeed,
-    fail,
-  ])
+  enabled,
+  pollIntervalMs,
+  loadResource,
+  succeed,
+  fail,
+  version,
+])
 
   return {
     data: enabled ? data : null,

@@ -93,6 +93,7 @@ export function useStaffConversations(
     ]),
     load,
     {
+    silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&
@@ -153,6 +154,7 @@ export function useStaffMessageHistory(
     ]),
     load,
     {
+        silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&
@@ -195,6 +197,7 @@ export function useStaffUnreadCount(
     ]),
     load,
     {
+        silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&
@@ -257,6 +260,7 @@ export function useStaffRecipients(
     ]),
     load,
     {
+        silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&
@@ -293,6 +297,7 @@ export function useClubGroups(
     ]),
     load,
     {
+        silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken),
@@ -345,6 +350,7 @@ export function useClubGroupConversation(
     ]),
     load,
     {
+        silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&
@@ -401,6 +407,7 @@ export function useClubGroupHistory(
     ]),
     load,
     {
+        silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&
@@ -449,6 +456,7 @@ export function useClubGroupUnreadCount(
     ]),
     load,
     {
+        silentRefresh: true,
       enabled:
         enabled &&
         Boolean(accessToken) &&

@@ -24,27 +24,61 @@ import type {
   StaffRecipient,
   ClubGroupContext,
 } from '../api/expanded-messaging.types'
+import MessagingConversation from './MessagingConversation'
 
+import {
+  useMessagingConversations,
+} from '../hooks/useMessagingResources'
+
+import type {
+  ClubConversation,
+  MessagingContext,
+} from '../api/messages.types'
 type Props = {
   accessToken: string
   accountId: string
   scope: StaffMessagingScope
   onChanged?: () => void
+  initialConversation?: ClubConversation | null
 }
+
+type ContactClubTarget = {
+  kind: 'CONTACT_CLUB'
+  conversationId: string
+  context: MessagingContext
+}
+
+type InboxTarget =
+  | ExpandedConversationTarget
+  | ContactClubTarget
 
 type InboxItem = {
   key: string
   title: string
   subtitle: string
-  target: ExpandedConversationTarget
+  target: InboxTarget
   unreadCount: number
   lastMessage: string | null
   updatedAt: string | null
+  readOnly?: boolean
 }
 
 type Selection = {
-  target: ExpandedConversationTarget
+  target: InboxTarget
   title: string
+}
+
+function inboxTargetKey(target: InboxTarget) {
+  if (target.kind === 'CONTACT_CLUB') {
+    return JSON.stringify([
+      target.kind,
+      target.context.side,
+      target.context.clubId,
+      target.conversationId,
+    ])
+  }
+
+  return expandedConversationKey(target)
 }
 
 function contextLabel(
@@ -83,11 +117,45 @@ function InboxContent({
   accountId,
   scope,
   onChanged,
+  initialConversation = null,
 }: Props) {
   const [page, setPage] = useState(1)
 
-  const [selected, setSelected] =
-    useState<Selection | null>(null)
+ const contactContext: MessagingContext =
+  scope.context === 'CLUB_ADMIN'
+    ? {
+        side: 'CLUB',
+        clubId: scope.clubId,
+      }
+    : {
+        side: 'STUDENT',
+      }
+
+const [contactPage, setContactPage] =
+  useState(1)
+
+const [selected, setSelected] =
+  useState<Selection | null>(() => {
+    if (!initialConversation) return null
+
+    if (
+      scope.context !== 'STUDENT' &&
+      scope.context !== 'CLUB_ADMIN'
+    ) return null
+
+    return {
+      target: {
+        kind: 'CONTACT_CLUB',
+        conversationId: initialConversation.id,
+        context: contactContext,
+      },
+      title:
+        scope.context === 'CLUB_ADMIN'
+          ? initialConversation.studentDisplayName ||
+            'Student'
+          : initialConversation.club.name,
+    }
+  })
 
   const [composing, setComposing] =
     useState(false)
@@ -140,6 +208,33 @@ function InboxContent({
     groupContext,
     canUseGroups,
   )
+  const contactConversations =
+  useMessagingConversations(
+    accessToken,
+    contactContext,
+    contactPage,
+    canUseGroups,
+  )
+
+const contactPageCount = Math.max(
+  1,
+  Math.ceil(
+    (contactConversations.data?.total ?? 0) / 20,
+  ),
+)
+
+useEffect(() => {
+  if (
+    contactConversations.data &&
+    contactPage > contactPageCount
+  ) {
+    setContactPage(contactPageCount)
+  }
+}, [
+  contactConversations.data,
+  contactPage,
+  contactPageCount,
+])
 
   const recipients = useStaffRecipients(
     accessToken,
@@ -205,10 +300,44 @@ function InboxContent({
         }
       })
 
-  const items = [
-    ...privateItems,
-    ...groupItems,
-  ].sort((a, b) => {
+ const contactItems: InboxItem[] =
+  (!canUseGroups || contactConversations.error
+    ? []
+    : contactConversations.data?.items ?? []
+  ).map(conversation => {
+    const target: ContactClubTarget = {
+      kind: 'CONTACT_CLUB',
+      conversationId: conversation.id,
+      context: contactContext,
+    }
+
+    return {
+      key: inboxTargetKey(target),
+      title:
+        scope.context === 'CLUB_ADMIN'
+          ? conversation.studentDisplayName ||
+            'Student'
+          : conversation.club.name,
+      subtitle:
+        scope.context === 'CLUB_ADMIN'
+          ? 'Student inquiry'
+          : 'Contact Club',
+      target,
+      unreadCount: conversation.unreadCount,
+      lastMessage:
+        conversation.lastMessage?.body ?? null,
+      updatedAt:
+        conversation.lastMessage?.createdAt ??
+        conversation.updatedAt,
+      readOnly: conversation.readOnly,
+    }
+  })
+
+const items = [
+  ...contactItems,
+  ...privateItems,
+  ...groupItems,
+].sort((a, b) => {
     const first = a.updatedAt
       ? Date.parse(a.updatedAt)
       : 0
@@ -222,14 +351,15 @@ function InboxContent({
   })
 
   function refresh() {
-    conversations.refresh()
+  conversations.refresh()
 
-    if (canUseGroups) {
-      groups.refresh()
-    }
-
-    onChanged?.()
+  if (canUseGroups) {
+    groups.refresh()
+    contactConversations.refresh()
   }
+
+  onChanged?.()
+}
 
   function selectConversation(item: InboxItem) {
     setSelected({
@@ -301,12 +431,14 @@ function InboxContent({
   }
 
   const loading =
-    conversations.loading ||
-    (canUseGroups && groups.loading)
+  conversations.loading ||
+  (canUseGroups && groups.loading) ||
+  (canUseGroups && contactConversations.loading)
 
-  const hasError =
-    Boolean(conversations.error) ||
-    Boolean(groups.error)
+const hasError =
+  Boolean(conversations.error) ||
+  Boolean(groups.error) ||
+  Boolean(contactConversations.error)
 
   return (
     <div className="min-w-0 space-y-4">
@@ -355,7 +487,14 @@ function InboxContent({
               {groups.error}
             </p>
           )}
-
+{contactConversations.error && (
+  <p
+    role="alert"
+    className="text-sm text-[#6e1630]"
+  >
+    {contactConversations.error}
+  </p>
+)}
           {hasError && (
             <button
               type="button"
@@ -387,9 +526,9 @@ function InboxContent({
           {items.map(item => {
             const active =
               selected !== null &&
-              expandedConversationKey(
+              inboxTargetKey(
                 selected.target,
-              ) === item.key
+                ) === item.key
 
             return (
               <button
@@ -426,14 +565,62 @@ function InboxContent({
                   {item.subtitle}
                 </p>
 
-                <p className="mt-2 truncate text-sm text-ink-2">
-                  {item.lastMessage ??
-                    'No messages yet'}
-                </p>
+               {item.readOnly && (
+                <span className="mt-2 inline-block rounded-full bg-ink/10 px-2 py-1 text-xs font-semibold">
+                    Read-only
+                </span>
+                )}
               </button>
             )
           })}
+{canUseGroups &&
+  !contactConversations.error &&
+  contactConversations.data &&
+  contactPageCount > 1 && (
+    <div className="space-y-2 border-t border-ink/10 pt-3">
+      <p className="text-xs font-semibold text-ink-2">
+        Contact Club conversations
+      </p>
 
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          disabled={
+            contactPage <= 1 ||
+            contactConversations.loading
+          }
+          onClick={() =>
+            setContactPage(current =>
+              Math.max(1, current - 1),
+            )
+          }
+          className="text-sm font-semibold disabled:opacity-40"
+        >
+          Previous
+        </button>
+
+        <span className="text-xs text-ink-2">
+          Page {contactPage} of {contactPageCount}
+        </span>
+
+        <button
+          type="button"
+          disabled={
+            contactPage >= contactPageCount ||
+            contactConversations.loading
+          }
+          onClick={() =>
+            setContactPage(current =>
+              current + 1,
+            )
+          }
+          className="text-sm font-semibold disabled:opacity-40"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  )}
           {(page > 1 ||
             conversations.data?.hasMore) && (
             <div className="flex items-center justify-between gap-2 pt-2">
@@ -451,7 +638,7 @@ function InboxContent({
               </button>
 
               <span className="text-xs text-ink-2">
-                Page {page}
+                Private messages · Page {page}
               </span>
 
               <button
@@ -599,14 +786,34 @@ function InboxContent({
               )}
             </div>
           ) : selected ? (
-            <ExpandedMessagingConversation
-              accessToken={accessToken}
-              accountId={accountId}
-              target={selected.target}
-              title={selected.title}
-              onChanged={refresh}
-            />
-          ) : (
+  selected.target.kind === 'CONTACT_CLUB' ? (
+    <div>
+      {selected.target.context.side === 'STUDENT' && (
+        <h3 className="px-5 pt-5 font-display text-2xl [overflow-wrap:anywhere]">
+          {selected.title}
+        </h3>
+      )}
+
+      <MessagingConversation
+        key={inboxTargetKey(selected.target)}
+        accessToken={accessToken}
+        context={selected.target.context}
+        conversationId={
+          selected.target.conversationId
+        }
+        onChanged={refresh}
+      />
+    </div>
+  ) : (
+    <ExpandedMessagingConversation
+      accessToken={accessToken}
+      accountId={accountId}
+      target={selected.target}
+      title={selected.title}
+      onChanged={refresh}
+    />
+  )
+) : (
             <EmptyScene
               scene="cans"
               size="sm"

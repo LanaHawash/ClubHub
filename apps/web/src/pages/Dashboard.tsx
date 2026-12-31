@@ -58,7 +58,18 @@ import {
 import {
   getStudentEventStats,
 } from '../utils/studentEventPresentation'
+import {
+  useStaffUnreadCount,
+  useClubGroups,
+} from '../hooks/useExpandedMessagingResources'
 
+import {
+  combineMessagingUnreadCounts,
+} from '../api/expanded-messaging-history'
+
+import {
+  clearExpandedMessagingScope,
+} from '../api/messagingPending'
 import type {
   StudentMembership,
   MembershipCardStatus,
@@ -115,7 +126,28 @@ const messaging = useMessagingUnreadCount(
   accessToken,
   { side: 'STUDENT' },
 )
+const privateMessaging = useStaffUnreadCount(
+  accessToken,
+  { context: 'STUDENT' },
+)
 
+const groupMessaging = useClubGroups(
+  accessToken,
+  'STUDENT',
+)
+
+const totalUnreadMessages =
+  combineMessagingUnreadCounts(
+    messaging.unreadCount,
+    privateMessaging.unreadCount,
+    groupMessaging.unreadCount,
+  )
+
+function refreshAllMessaging() {
+  messaging.refresh()
+  privateMessaging.refresh()
+  groupMessaging.refresh()
+}
 const messagingDenied = messaging.cause instanceof EventApiError &&
   (messaging.cause.status === 401 || messaging.cause.status === 403)
 
@@ -157,10 +189,40 @@ useLayoutEffect(() => {
 
 useLayoutEffect(() => {
   if (!messagingDenied) return
+
   window.clearTimeout(snapshotTimer.current)
   messageSnapshot.current?.replaceChildren()
+
   clearMessagingScope(accessToken, 'STUDENT')
+
+  clearExpandedMessagingScope(
+    accessToken,
+    'STUDENT',
+  )
 }, [messagingDenied, accessToken])
+
+const expandedMessagingDenied =
+  [privateMessaging.cause, groupMessaging.cause]
+    .some(cause =>
+      cause instanceof EventApiError &&
+      (cause.status === 401 ||
+        cause.status === 403),
+    )
+
+useLayoutEffect(() => {
+  if (!expandedMessagingDenied) return
+
+  window.clearTimeout(snapshotTimer.current)
+  messageSnapshot.current?.replaceChildren()
+
+  clearExpandedMessagingScope(
+    accessToken,
+    'STUDENT',
+  )
+}, [
+  accessToken,
+  expandedMessagingDenied,
+])
 
 function changeCommunicationPanel(mode: 'notifications' | 'messages') {
   if (mode === panelMode) return
@@ -587,15 +649,15 @@ changeFilter('ALL')
           }
         />
 
-        {messaging.unreadCount !== null &&
-          messaging.unreadCount > 0 && (
+        {totalUnreadMessages !== null &&
+          totalUnreadMessages > 0 && (
             <span
-              aria-label={`${messaging.unreadCount} unread messages`}
+              aria-label={`${totalUnreadMessages} unread messages`}
               className="absolute -right-2 -top-2 rounded-full bg-mint px-1 text-[10px] font-bold text-ink"
             >
-              {messaging.unreadCount > 99
+              {totalUnreadMessages > 99
                 ? '99+'
-                : messaging.unreadCount}
+                : totalUnreadMessages}
             </span>
           )}
       </span>
@@ -655,13 +717,14 @@ changeFilter('ALL')
         )}
         {panelMode === 'messages' && !messagingDenied && (
           <DashboardMessages
-            key={JSON.stringify([
-              account.id,
-              accessToken,
-            ])}
-            accessToken={accessToken}
-            onChanged={messaging.refresh}
-          />
+  key={JSON.stringify([
+    account.id,
+    accessToken,
+  ])}
+  accessToken={accessToken}
+  accountId={account.id}
+  onChanged={refreshAllMessaging}
+/>
         )}
         <div ref={messageSnapshot} inert aria-hidden="true" className="empty:hidden pointer-events-none" />
       </div>

@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import {
   ArrowLeft,
   Bell,
+  Mail,
   CheckCheck,
   LayoutDashboard,
   LogOut,
@@ -19,7 +20,17 @@ import StaffApprovals from './StaffApprovals'
 import DeanshipOverview from './DeanshipOverview'
 import SupervisorOverview from './SupervisorOverview'
 import StaffNotifications from './StaffNotifications'
+import ExpandedMessagingInbox from '../components/ExpandedMessagingInbox'
 
+import {
+  useStaffUnreadCount,
+} from '../hooks/useExpandedMessagingResources'
+
+import {
+  clearExpandedMessagingScope,
+} from '../api/messagingPending'
+
+import { EventApiError } from '../api/events'
 import {
   useEventNotifications,
 } from '../hooks/useEventNotifications'
@@ -37,6 +48,7 @@ type StaffRole = 'DEANSHIP' | 'SUPERVISOR'
 type Section =
   | 'overview'
   | 'notifications'
+  | 'messages'
   | 'approvals'
   | 'clubs'
   | 'supervisors'
@@ -65,6 +77,30 @@ export default function StaffApp({
   const notifications =
   useEventNotifications(accessToken)
   const isDeanship = role === 'DEANSHIP'
+  const messaging = useStaffUnreadCount(
+  accessToken,
+  { context: role },
+)
+
+const messagingAccessDenied =
+  messaging.cause instanceof EventApiError &&
+  (
+    messaging.cause.status === 401 ||
+    messaging.cause.status === 403
+  )
+
+useLayoutEffect(() => {
+  if (!messagingAccessDenied) return
+
+  clearExpandedMessagingScope(
+    accessToken,
+    role,
+  )
+}, [
+  accessToken,
+  role,
+  messagingAccessDenied,
+])
   const requests =
   useStaffRequests(accessToken, isDeanship, eventApprovals)
   const [selectedRequest, setSelectedRequest] =
@@ -128,10 +164,15 @@ export default function StaffApp({
     Icon: LayoutDashboard,
   },
   {
-    key: 'notifications',
-    label: 'Notifications',
-    Icon: Bell,
-  },
+  key: 'notifications',
+  label: 'Notifications',
+  Icon: Bell,
+},
+ {
+  key: 'messages',
+  label: 'Messages',
+  Icon: Mail,
+},
   {
     key: 'approvals',
     label: 'Approvals',
@@ -219,7 +260,19 @@ export default function StaffApp({
       {notifications.unreadCount}
     </span>
   )}
-
+{key === 'messages' &&
+  !messagingAccessDenied &&
+  messaging.unreadCount !== null &&
+  messaging.unreadCount > 0 && (
+    <span
+      aria-label={`${messaging.unreadCount} unread messages`}
+      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white ring-[1.5px] ring-paper"
+    >
+      {messaging.unreadCount > 99
+        ? '99+'
+        : messaging.unreadCount}
+    </span>
+  )}
 {key === 'approvals' &&
   !requests.loading &&
   !requests.error &&
@@ -299,9 +352,29 @@ export default function StaffApp({
               onReview={openRequest}
             />
           </div>
-        ) : section === 'approvals' ? (
-          <div className="mx-auto max-w-[66rem] anim-rise">
-            <StaffApprovals
+       ) : section === 'messages' ? (
+  <div className="mx-auto max-w-[66rem] anim-rise">
+    {messagingAccessDenied ? (
+      <div
+        role="alert"
+        className="rounded-2xl border border-rose/20 bg-paper p-5 text-sm text-[#6e1630]"
+      >
+        <p>
+          You no longer have access to messages.
+        </p>
+      </div>
+    ) : (
+      <ExpandedMessagingInbox
+        accessToken={accessToken}
+        accountId={accountId}
+        scope={{ context: role }}
+        onChanged={messaging.refresh}
+      />
+    )}
+  </div>
+) : section === 'approvals' ? (
+  <div className="mx-auto max-w-[66rem] anim-rise">
+    <StaffApprovals
               key={accountId}
               accessToken={accessToken}
               accountId={accountId}

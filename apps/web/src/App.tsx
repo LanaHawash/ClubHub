@@ -441,8 +441,9 @@ if (page === 'club-admin') {
   }
 
   return (
-    <ClubAdminDashboard
+   <ClubAdminDashboard
   accessToken={session.accessToken}
+  accountId={session.account.id}
   clubId={managedClubId}
   onBack={() => setPage('dashboard')}
   onSignOut={handleSignOut}

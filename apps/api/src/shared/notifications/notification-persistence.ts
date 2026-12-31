@@ -2,12 +2,15 @@ import { createHash } from 'node:crypto';
 
 import {
   NotificationCategory,
+  NotificationContext,
   Prisma,
 } from '../../generated/prisma/client';
 
 export interface PersistNotificationInput {
   recipientAccountId: string;
+context?: NotificationContext;
 
+contextClubId?: string | null;
   category: NotificationCategory;
 
   kind: string;
@@ -44,6 +47,8 @@ export function buildNotificationDedupKey(
     | 'kind'
     | 'transitionId'
     | 'eventId'
+    | 'context'
+    | 'contextClubId'
   >,
 ): string {
   const identity = JSON.stringify([
@@ -52,20 +57,50 @@ export function buildNotificationDedupKey(
     input.kind,
     input.transitionId,
     input.eventId ?? null,
+
+    ...(input.context
+      ? [
+          input.context,
+          input.contextClubId ?? null,
+        ]
+      : []),
   ]);
 
   const digest = createHash('sha256')
     .update(identity, 'utf8')
     .digest('hex');
 
-  return `notification:v1:${digest}`;
+  const version = input.context ? 'v2' : 'v1';
+
+  return `notification:${version}:${digest}`;
 }
 
 function buildNotificationData(
   input: PersistNotificationInput,
 ): Prisma.EventNotificationCreateManyInput {
+  if (
+    input.context === 'CLUB_ADMIN' &&
+    !input.contextClubId
+  ) {
+    throw new Error(
+      'Club administrator notifications require a club ID.',
+    );
+  }
+
+  if (
+    input.context !== 'CLUB_ADMIN' &&
+    input.contextClubId != null
+  ) {
+    throw new Error(
+      'Only club administrator notifications may have a club ID.',
+    );
+  }
+
   return {
     recipientAccountId: input.recipientAccountId,
+    context: input.context ?? null,
+
+contextClubId: input.contextClubId ?? null,
 
     category: input.category,
 
@@ -124,6 +159,8 @@ export async function persistIndividualNotifications(
     INSERT INTO "EventNotification" (
       "id",
       "recipientAccountId",
+      "context",
+      "contextClubId",
       "category",
       "eventId",
       "kind",
@@ -136,6 +173,8 @@ export async function persistIndividualNotifications(
     SELECT
       gen_random_uuid(),
       notice.recipient,
+      notice.context::"NotificationContext",
+      notice.context_club,
       notice.category::"NotificationCategory",
       notice.event,
       notice.kind,
@@ -146,7 +185,9 @@ export async function persistIndividualNotifications(
       notice.created
     FROM unnest(
       ${notifications.map(row => row.recipientAccountId)}::uuid[],
-      ${notifications.map(row => row.category)}::text[],
+${notifications.map(row => row.context ?? null)}::text[],
+${notifications.map(row => row.contextClubId ?? null)}::uuid[],
+${notifications.map(row => row.category)}::text[],
       ${notifications.map(row => row.eventId)}::uuid[],
       ${notifications.map(row => row.kind)}::text[],
       ${notifications.map(row => row.title)}::text[],
@@ -155,8 +196,10 @@ export async function persistIndividualNotifications(
       ${notifications.map(row => row.dedupKey)}::text[],
       ${notifications.map(row => row.createdAt)}::timestamptz[]
     ) WITH ORDINALITY AS notice(
-      recipient,
-      category,
+  recipient,
+  context,
+  context_club,
+  category,
       event,
       kind,
       title,

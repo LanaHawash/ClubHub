@@ -7,6 +7,10 @@ import {
   getMyEventNotifications,
 } from '../api/events'
 
+import type {
+  NotificationScope,
+} from '../api/eventParticipation.types'
+
 import {
   useEventAdminResource,
 } from './useEventAdminResource'
@@ -20,7 +24,10 @@ const PAGE_SIZE = 10
 
 export function useEventNotifications(
   accessToken: string,
+  scope: NotificationScope = {},
 ) {
+  const { context, contextClubId } = scope
+
   const [page, setPage] = useState(1)
 
   const [state, setState] =
@@ -34,10 +41,12 @@ export function useEventNotifications(
           page,
           limit: PAGE_SIZE,
           state,
+          ...(context ? { context } : {}),
+          ...(contextClubId ? { contextClubId } : {}),
         },
         signal,
       ),
-    [accessToken, page, state],
+    [accessToken, page, state, context, contextClubId],
   )
 
   const resource = useEventAdminResource(
@@ -45,6 +54,8 @@ export function useEventNotifications(
       accessToken,
       page,
       state,
+      context ?? null,
+      contextClubId ?? null,
       'event-notifications',
     ]),
     load,
@@ -72,6 +83,8 @@ export function useEventNotifications(
 
   return {
     ...resource,
+
+    scope,
 
     page,
     setPage,

@@ -142,6 +142,36 @@ describe('General notification persistence', () => {
         buildNotificationDedupKey(input),
       );
     });
+  it('separates personal and club administrator identities', () => {
+  const personalKey = buildNotificationDedupKey({
+    ...input,
+    context: 'PERSONAL',
+  });
+
+  const adminKey = buildNotificationDedupKey({
+    ...input,
+    context: 'CLUB_ADMIN',
+    contextClubId: 'club-1',
+  });
+
+  expect(personalKey).not.toBe(adminKey);
+});
+
+it('separates notification identities for different clubs', () => {
+  const firstKey = buildNotificationDedupKey({
+    ...input,
+    context: 'CLUB_ADMIN',
+    contextClubId: 'club-1',
+  });
+
+  const secondKey = buildNotificationDedupKey({
+    ...input,
+    context: 'CLUB_ADMIN',
+    contextClubId: 'club-2',
+  });
+
+  expect(firstKey).not.toBe(secondKey);
+});
   });
 
   describe('Persistence operations', () => {
@@ -214,13 +244,13 @@ describe('General notification persistence', () => {
         recipientAccountId,
       ]);
 
-      expect(args[5]).toEqual([
-        input.title,
-      ]);
+      expect(args[7]).toEqual([
+  input.title,
+]);
 
-      expect(args[6]).toEqual([
-        input.body,
-      ]);
+      expect(args[8]).toEqual([
+  input.body,
+]);
     });
 
     it('supports notifications without event associations', async () => {
@@ -237,9 +267,9 @@ describe('General notification persistence', () => {
         targetReference: null,
       });
 
-      expect(executeRaw.mock.calls[0][7]).toEqual([
-        null,
-      ]);
+      expect(executeRaw.mock.calls[0][9]).toEqual([
+  null,
+]);
     });
 
     it('uses active-account filtering and conflict protection', async () => {
@@ -267,5 +297,70 @@ describe('General notification persistence', () => {
         persistNotification(tx, input),
       ).rejects.toThrow('Database failure');
     });
+  it('persists personal notification context', async () => {
+  await persistNotification(tx, {
+    ...input,
+    context: 'PERSONAL',
+  });
+
+  const args = executeRaw.mock.calls[0];
+
+  expect(args[2]).toEqual(['PERSONAL']);
+  expect(args[3]).toEqual([null]);
+});
+
+it('persists club administrator notification context', async () => {
+  const clubId = '11111111-1111-4111-8111-111111111111';
+
+  await persistNotification(tx, {
+    ...input,
+    context: 'CLUB_ADMIN',
+    contextClubId: clubId,
+  });
+
+  const args = executeRaw.mock.calls[0];
+
+  expect(args[2]).toEqual(['CLUB_ADMIN']);
+  expect(args[3]).toEqual([clubId]);
+});
+
+it('persists staff notification context', async () => {
+  await persistNotification(tx, {
+    ...input,
+    context: 'STAFF',
+  });
+
+  const args = executeRaw.mock.calls[0];
+
+  expect(args[2]).toEqual(['STAFF']);
+  expect(args[3]).toEqual([null]);
+});
+
+it('rejects club administrator notifications without a club ID', async () => {
+  await expect(
+    persistNotification(tx, {
+      ...input,
+      context: 'CLUB_ADMIN',
+    }),
+  ).rejects.toThrow(
+    'Club administrator notifications require a club ID.',
+  );
+
+  expect(executeRaw).not.toHaveBeenCalled();
+});
+
+it('rejects personal notifications containing a context club ID', async () => {
+  await expect(
+    persistNotification(tx, {
+      ...input,
+      context: 'PERSONAL',
+      contextClubId: '11111111-1111-4111-8111-111111111111',
+    }),
+  ).rejects.toThrow(
+    'Only club administrator notifications may have a club ID.',
+  );
+
+  expect(executeRaw).not.toHaveBeenCalled();
+});
   });
 });

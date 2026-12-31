@@ -273,10 +273,12 @@ export async function notifyRegistrationTransition(
 
     {
       recipientAccountId:
-        recipient.id,
+  recipient.id,
 
-      eventId:
-        input.registration.eventId,
+context: 'PERSONAL',
+
+eventId:
+  input.registration.eventId,
 
       transitionId:
         input.transitionId,

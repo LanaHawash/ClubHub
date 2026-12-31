@@ -70,10 +70,12 @@ export async function notifyPendingCapacityReached(
     tx,
 
     registrations.map(registration => ({
-      recipientAccountId:
-        registration.accountId,
+  recipientAccountId:
+    registration.accountId,
 
-      eventId,
+  context: 'PERSONAL' as const,
+
+  eventId,
 
       kind:
         'PAYMENT_CAPACITY_INVALIDATED',

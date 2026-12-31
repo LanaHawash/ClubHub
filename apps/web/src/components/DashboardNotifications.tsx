@@ -179,9 +179,10 @@ export default function DashboardNotifications({
 
     try {
       await markEventNotificationRead(
-        accessToken,
-        notificationId,
-      )
+  accessToken,
+  notificationId,
+  notifications.scope,
+)
 
       if (context.mode === 'student' && state === 'ALL') refresh()
       else refreshAfterAction()
@@ -207,9 +208,10 @@ export default function DashboardNotifications({
 
   try {
     await deleteEventNotification(
-      accessToken,
-      notificationId,
-    )
+  accessToken,
+  notificationId,
+  notifications.scope,
+)
 
     refreshAfterAction()
   } catch (cause) {

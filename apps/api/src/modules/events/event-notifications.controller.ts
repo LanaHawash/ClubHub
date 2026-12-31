@@ -11,7 +11,9 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-
+import {
+  NotificationScopeDto,
+} from '../notifications/dto/notification-scope.dto';
 import {
   JwtAuthGuard,
 } from '../auth/jwt-auth.guard';
@@ -51,32 +53,36 @@ export class EventNotificationsController {
     );
   }
 
-  @Patch(':id/read')
-  @Header('Cache-Control', 'private, no-store')
-  markOwnNotificationRead(
-    @Param('id', ParseUUIDPipe)
-    notificationId: string,
+ @Patch(':id/read')
+@Header('Cache-Control', 'private, no-store')
+markOwnNotificationRead(
+  @Param('id', ParseUUIDPipe)
+  notificationId: string,
 
-    @Req()
-    request: AuthenticatedRequest,
+  @Req()
+  request: AuthenticatedRequest,
 
-    @Body()
-    body: unknown,
+  @Body()
+  body: unknown,
+
+  @Query()
+  scope: NotificationScopeDto,
+) {
+  if (
+    body === null ||
+    typeof body !== 'object' ||
+    Array.isArray(body) ||
+    Object.keys(body).length !== 0
   ) {
-    if (
-      body === null ||
-      typeof body !== 'object' ||
-      Array.isArray(body) ||
-      Object.keys(body).length !== 0
-    ) {
-      throw new BadRequestException(
-        'Marking a notification as read requires an empty request body.',
-      );
-    }
-
-    return this.notifications.markOwnNotificationRead(
-      notificationId,
-      request.user.id,
+    throw new BadRequestException(
+      'Marking a notification as read requires an empty request body.',
     );
   }
+
+  return this.notifications.markOwnNotificationRead(
+    notificationId,
+    request.user.id,
+    scope,
+  );
+}
 }

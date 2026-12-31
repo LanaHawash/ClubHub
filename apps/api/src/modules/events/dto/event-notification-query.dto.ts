@@ -9,8 +9,10 @@ import {
   Max,
   Min,
 } from 'class-validator';
-
-export class EventNotificationQueryDto {
+import {
+  NotificationScopeDto,
+} from '../../notifications/dto/notification-scope.dto';
+export class EventNotificationQueryDto extends NotificationScopeDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt()

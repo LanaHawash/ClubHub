@@ -53,6 +53,7 @@ export async function notifyMembershipPaymentReminder(
     });
 
   await persistNotification(tx, {
+  context: 'PERSONAL',
     recipientAccountId:
       input.recipientAccountId,
 
@@ -97,6 +98,7 @@ export async function notifyEventPaymentReminder(
     });
 
   await persistNotification(tx, {
+  context: 'PERSONAL',
     recipientAccountId:
       input.recipientAccountId,
 

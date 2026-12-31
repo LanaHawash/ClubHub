@@ -85,6 +85,7 @@ import type {
   EventNotificationQuery,
   EventNotificationList,
   MarkEventNotificationReadResponse,
+  NotificationScope,
 } from './eventParticipation.types.ts'
 
 import type {
@@ -617,9 +618,10 @@ export function getMyEventNotifications(
 export function markEventNotificationRead(
   accessToken: string,
   notificationId: string,
+  scope: NotificationScope = {},
 ) {
   return eventRequest<MarkEventNotificationReadResponse>(
-    `/event-notifications/${id(notificationId)}/read`,
+    `/event-notifications/${id(notificationId)}/read${queryString(scope)}`,
     {
       method: 'PATCH',
       accessToken,
@@ -631,21 +633,20 @@ export function markEventNotificationRead(
 export function deleteEventNotification(
   accessToken: string,
   notificationId: string,
+  scope: NotificationScope = {},
 ) {
   return eventRequest<{
     id: string
     deleted: boolean
   }>(
-    `/notifications/${id(notificationId)}`,
+    `/notifications/${id(notificationId)}${queryString(scope)}`,
     {
       method: 'DELETE',
       accessToken,
     },
   )
 }
-
 // EVENT EXPENSES
-
 function expenseSnapshotHeaders(
   snapshot: string,
 ): Record<string, string> {

@@ -93,7 +93,7 @@ describe('Payment reminder notification persistence', () => {
     );
 
     const match = serialized.match(
-      /notification:v1:[a-f0-9]{64}/,
+      /notification:v2:[a-f0-9]{64}/,
     );
 
     expect(match).not.toBeNull();

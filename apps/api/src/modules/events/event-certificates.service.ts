@@ -1135,8 +1135,9 @@ async issueCertificates(
             select: { id: true, accountId: true },
           });
 
-          await persistIndividualNotifications(tx, issuedRegistrations.map(registration => ({
-            recipientAccountId: registration.accountId,
+            await persistIndividualNotifications(tx, issuedRegistrations.map(registration => ({
+              context: 'PERSONAL' as const,
+              recipientAccountId: registration.accountId,
             category: 'CERTIFICATE',
             kind: 'EVENT_CERTIFICATE_ISSUED',
             transitionId: `certificate-issued:${registration.id}`,

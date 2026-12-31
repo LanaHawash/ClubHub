@@ -56,16 +56,17 @@ describe('Sprint 11A notification HTTP endpoints', () => {
     recipientAccountId = ownerId,
     category: 'MEMBERSHIP' | 'PAYMENT' = 'MEMBERSHIP',
   ) {
-    const input = {
-      recipientAccountId,
-      category,
-      kind: 'TEST_NOTIFICATION',
-      transitionId: randomUUID(),
-      title: 'Test notification',
-      body: 'Sprint 11A HTTP test.',
-      targetReference: null,
-      occurredAt: new Date(),
-    };
+   const input = {
+  recipientAccountId,
+  context: 'PERSONAL' as const,
+  category,
+  kind: 'TEST_NOTIFICATION',
+  transitionId: randomUUID(),
+  title: 'Test notification',
+  body: 'Sprint 11A HTTP test.',
+  targetReference: null,
+  occurredAt: new Date(),
+};
 
     await prisma.$transaction(async tx => {
       await persistNotification(tx, input);

@@ -308,24 +308,33 @@ async function eventNote(
   kind: EventNotificationKind,
   transitionId: string,
   target = 'event-registration:' + f.id,
+  context: 'PERSONAL' | 'CLUB_ADMIN' | 'STAFF' = 'PERSONAL',
+  contextClubId: string | null = null,
 ) {
   const dedupKey = buildEventNotificationDedupKey({
     recipientAccountId: f.account,
+    context,
+    contextClubId,
     eventId: f.eventId,
     kind,
     transitionId,
   });
+
   const note = await db.eventNotification.findUniqueOrThrow({
     where: { dedupKey },
   });
+
   expect(note).toMatchObject({
     kind,
     eventId: f.eventId,
     recipientAccountId: f.account,
+    context,
+    contextClubId,
     targetReference: target,
     category: 'EVENT',
     deletedAt: null,
   });
+
   return note;
 }
 const rows = (f: Attendee) =>
@@ -770,7 +779,29 @@ it('E11 replayed organizer removal history preserves the legacy notice and revok
       occurredAt: now,
     }),
   );
-  const legacy = await eventNote(f, kind, 'legacy');
+const legacy = await db.eventNotification.findUniqueOrThrow({
+  where: {
+    dedupKey: buildEventNotificationDedupKey({
+      recipientAccountId: f.account,
+      eventId: f.eventId,
+      kind,
+      transitionId: 'legacy',
+    }),
+  },
+});
+
+expect(legacy).toMatchObject({
+  recipientAccountId: f.account,
+  eventId: f.eventId,
+  kind,
+  context: null,
+  contextClubId: null,
+  category: 'EVENT',
+  title: 'Historical removal',
+  body: 'Historical notice',
+  targetReference: 'event-registration:' + f.id,
+  deletedAt: null,
+});
   // No standalone removal endpoint. Exercise the terminal history producer directly.
   await db.$transaction(async (tx) => {
     const ended = await tx.eventRegistration.update({

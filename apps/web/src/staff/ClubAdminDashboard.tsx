@@ -169,7 +169,14 @@ function openInbox(entry: typeof inboxEntry) {
 function openNotification(notification: EventNotification) {
   if (!notification.isRead) {
     // The message still opens if marking it as read fails.
-    markEventNotificationRead(accessToken, notification.id)
+   markEventNotificationRead(
+  accessToken,
+  notification.id,
+  {
+    context: 'CLUB_ADMIN',
+    contextClubId: clubId,
+  },
+)
       .then(() => notifications.refresh(), () => {})
   }
   const canOpen =
@@ -308,8 +315,13 @@ function refreshAllMessaging() {
   privateMessaging.refresh()
   groupMessaging.refresh()
 }
-const notifications = useEventNotifications(accessToken)
-
+const notifications = useEventNotifications(
+  accessToken,
+  {
+    context: 'CLUB_ADMIN',
+    contextClubId: clubId,
+  },
+)
 const [messagingDenied, setMessagingDenied] =
   useState(false)
 

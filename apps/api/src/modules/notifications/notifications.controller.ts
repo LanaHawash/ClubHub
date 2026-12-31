@@ -12,7 +12,9 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
-
+import {
+  NotificationScopeDto,
+} from './dto/notification-scope.dto';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
 import { NotificationQueryDto } from './dto/notification-query.dto';
@@ -60,46 +62,52 @@ export class NotificationsController {
     );
   }
 
-  @Patch('read-all')
-  @Header('Cache-Control', 'private, no-store')
-  markAllOwnNotificationsRead(
-    @Req() request: NotificationRequest,
-    @Body() body: unknown,
-  ) {
-    this.assertEmptyBody(body);
+ @Patch('read-all')
+@Header('Cache-Control', 'private, no-store')
+markAllOwnNotificationsRead(
+  @Req() request: NotificationRequest,
+  @Body() body: unknown,
+  @Query() scope: NotificationScopeDto,
+) {
+  this.assertEmptyBody(body);
 
-    return this.notificationsService.markAllOwnNotificationsRead(
-      request.user.id,
-    );
-  }
+  return this.notificationsService.markAllOwnNotificationsRead(
+    request.user.id,
+    scope,
+  );
+}
 
-  @Patch(':id/read')
-  @Header('Cache-Control', 'private, no-store')
-  markOwnNotificationRead(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Req() request: NotificationRequest,
-    @Body() body: unknown,
-  ) {
-    this.assertEmptyBody(body);
+ @Patch(':id/read')
+@Header('Cache-Control', 'private, no-store')
+markOwnNotificationRead(
+  @Param('id', ParseUUIDPipe) id: string,
+  @Req() request: NotificationRequest,
+  @Body() body: unknown,
+  @Query() scope: NotificationScopeDto,
+) {
+  this.assertEmptyBody(body);
 
-    return this.notificationsService.markOwnNotificationRead(
-      id,
-      request.user.id,
-    );
-  }
+  return this.notificationsService.markOwnNotificationRead(
+    id,
+    request.user.id,
+    scope,
+  );
+}
 
   @Delete(':id')
-  @Header('Cache-Control', 'private, no-store')
-  deleteOwnNotification(
-    @Param('id', ParseUUIDPipe) id: string,
-    @Req() request: NotificationRequest,
-    @Body() body: unknown,
-  ) {
-    this.assertEmptyBody(body);
+@Header('Cache-Control', 'private, no-store')
+deleteOwnNotification(
+  @Param('id', ParseUUIDPipe) id: string,
+  @Req() request: NotificationRequest,
+  @Body() body: unknown,
+  @Query() scope: NotificationScopeDto,
+) {
+  this.assertEmptyBody(body);
 
-    return this.notificationsService.deleteOwnNotification(
-      id,
-      request.user.id,
-    );
-  }
+  return this.notificationsService.deleteOwnNotification(
+    id,
+    request.user.id,
+    scope,
+  );
+}
 }

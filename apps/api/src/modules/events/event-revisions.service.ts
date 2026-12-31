@@ -2660,10 +2660,14 @@ await reconcileEventInvitations(
       applied.id,
     ),
 
-  accountIds: [
-    applied.createdById,
-    ...previousSupervisorAccountIds,
-  ],
+  accountIds: previousSupervisorAccountIds,
+
+administratorRecipients: [
+  {
+    accountId: applied.createdById,
+    clubId: event.clubId,
+  },
+],
 
   additionalClubAdminIds:
     previousParticipatingClubIds,
@@ -3275,7 +3279,12 @@ if (
               title: "Proposed event changes rejected",
               body: "The proposed material event revision has been rejected. The existing approved event remains in effect, and the temporary registration freeze has been removed.",
               targetReference: eventNotificationRevisionTarget(rejected.id),
-              accountIds: [rejected.createdById],
+             administratorRecipients: [
+  {
+    accountId: rejected.createdById,
+    clubId: event.clubId,
+  },
+],
               includePrimaryAdmins: true,
               includeConfirmedParticipants: true,
               additionalClubAdminIds: rejected.collaborators.map(collaborator => collaborator.clubId),
@@ -3548,7 +3557,12 @@ const normalizedNote =
                 title: "Proposed event changes rejected",
                 body: "A proposed collaborating club declined participation in the material revision. The existing approved event remains in effect, and the temporary registration freeze has been removed.",
                 targetReference: eventNotificationRevisionTarget(rejected.id),
-                accountIds: [rejected.createdById],
+               administratorRecipients: [
+  {
+    accountId: rejected.createdById,
+    clubId: event.clubId,
+  },
+],
                 includePrimaryAdmins: true,
                 includeConfirmedParticipants: true,
                 additionalClubAdminIds: rejected.collaborators.map(collaborator => collaborator.clubId),

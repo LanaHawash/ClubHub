@@ -318,16 +318,18 @@ export async function getConfirmedParticipantRecipients(
   const registrations =
     await tx.eventRegistration.findMany({
       where: {
-        eventId,
+  eventId,
 
-        status: 'CONFIRMED',
+  status: 'CONFIRMED',
 
-        account: {
-          role: 'STUDENT',
+  participationType: 'ATTENDEE',
 
-          status: 'ACTIVE',
-        },
-      },
+  account: {
+    role: 'STUDENT',
+
+    status: 'ACTIVE',
+  },
+},
 
       select: {
         accountId: true,

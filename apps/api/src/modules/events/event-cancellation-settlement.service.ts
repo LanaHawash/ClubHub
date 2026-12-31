@@ -545,8 +545,14 @@ export class EventCancellationSettlementService {
       );
     }
 
-    const affectedAccountIds = new Set(activeRegistrations.map(registration => registration.accountId));
-
+const affectedAccountIds = new Set(
+  activeRegistrations
+    .filter(
+      registration =>
+        registration.participationType === 'ATTENDEE',
+    )
+    .map(registration => registration.accountId),
+);
     // Include participants with financial obligations from historical generations.
     for (const payment of capturedPayments) {
       if (payment.eventRegistration) {

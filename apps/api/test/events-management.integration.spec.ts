@@ -19268,9 +19268,15 @@ await eligibility.getStudentEligibility(
       const past = new Date((await clock()).getTime() - DAY_MS);
       const fee = await prisma.clubMembershipFeeVersion.findFirstOrThrow({ where: { clubId: f.club.id } });
       const expired = await prisma.membershipApplication.create({ data: {
-        clubId: f.club.id, studentId: student.student.id, feeType: 'FIRST_TIME', quotedAmount: '10.00',
-        feeVersionId: fee.id, paymentDeadlineAt: past, originalDeadlineAt: past,
-      } });
+  clubId: f.club.id,
+  studentId: student.student.id,
+  feeType: 'FIRST_TIME',
+  quotedAmount: '10.00',
+  feeVersionId: fee.id,
+  submittedAt: new Date(past.getTime() - DAY_MS),
+  paymentDeadlineAt: past,
+  originalDeadlineAt: past,
+} });
 
       const deanship = await auth(f.admin.deanship.id, 'DEANSHIP');
       const supervisor = await auth(f.reviewer.account.id, 'SUPERVISOR');

@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Hanken+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=EB+Garamond:wght@400;700&family=Carlito:wght@400;700&display=swap");
 @import "tailwindcss";
 
 @theme {
@@ -96,6 +96,38 @@ body {
 .anim-pop {
   animation: pop 0.25s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
+.window-in {
+  animation: window-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+@keyframes window-in {
+  from { opacity: 0; transform: translateY(18px) scale(0.97); }
+}
+@media (max-width: 639px) {
+  @keyframes window-in {
+    from { transform: translateY(100%); }
+  }
+}
+.page-in {
+  animation: page-in 0.35s ease-out;
+}
+@keyframes page-in {
+  from { opacity: 0; }
+}
+/* Waiting shapes only appear when a page takes a moment, so quick pages do not flash. */
+.waiting {
+  animation: page-in 0.25s ease-out 0.12s backwards;
+}
+.bone {
+  background: linear-gradient(100deg, #e7dfd0 40%, #f1ebdf 50%, #e7dfd0 60%) 0 0 / 220% 100%;
+  animation: bone 1.4s ease-in-out infinite;
+}
+.bone-dark {
+  background-image: linear-gradient(100deg, #ffffff24 40%, #ffffff40 50%, #ffffff24 60%);
+}
+@keyframes bone {
+  from { background-position: 100% 0; }
+  to { background-position: -10% 0; }
+}
 .anim-marquee {
   animation: marquee 40s linear infinite;
 }
@@ -107,12 +139,61 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .anim-rise,
   .anim-pop,
+  .window-in,
+  .page-in,
+  .waiting,
+  .bone,
   .anim-clear,
   .anim-clear-in,
   .anim-marquee,
   .anim-sway {
     animation: none;
   }
+}
+
+/* A table that becomes a list on a phone: one person per row, nothing cut off. */
+@media (max-width: 639px) {
+  .stack-rows {
+    min-width: 0 !important;
+  }
+  .stack-rows,
+  .stack-rows tbody {
+    display: block;
+  }
+  .stack-rows thead {
+    display: none;
+  }
+  .stack-rows tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+    padding: 14px 0;
+    border-bottom: 1px solid rgb(18 26 46 / 0.1);
+  }
+  .stack-rows tbody td {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 5px;
+    min-width: 0;
+    padding: 0 !important;
+    border: 0 !important;
+    text-align: left !important;
+    overflow-wrap: anywhere;
+  }
+  .stack-rows tbody td:first-child {
+    flex: 1 1 100%;
+  }
+  .stack-rows tbody td:not(:first-child)::before {
+    color: #4f5871;
+    font-weight: 400;
+  }
+  .stack-rows td:nth-child(2)::before { content: var(--c2, ''); }
+  .stack-rows td:nth-child(3)::before { content: var(--c3, ''); }
+  .stack-rows td:nth-child(4)::before { content: var(--c4, ''); }
+  .stack-rows td:nth-child(5)::before { content: var(--c5, ''); }
+  .stack-rows td:nth-child(6)::before { content: var(--c6, ''); }
 }
 
 /* The Regulars: small movements in the ClubHub characters */
@@ -139,6 +220,69 @@ body {
   .regular-blink {
     animation: none;
   }
+}
+
+/* The small Regulars: headings, stat cards, tickets and panels */
+@keyframes mini-float { 50% { translate: 0 -6px; } }
+@keyframes mini-hop { 50% { translate: 0 -8px; } }
+@keyframes mini-wave { 50% { rotate: 12deg; } }
+@keyframes mini-blink { 0%, 94%, 100% { scale: 1 1; } 97% { scale: 1 0.1; } }
+@keyframes mini-ring { 0%, 55%, 100% { rotate: 0deg; } 8%, 24%, 40% { rotate: 11deg; } 16%, 32%, 48% { rotate: -11deg; } }
+@keyframes mini-pulse { 50% { opacity: 0.35; } }
+@keyframes mini-spin { to { rotate: 360deg; } }
+@keyframes mini-step { 0%, 100% { rotate: 20deg; } 50% { rotate: -20deg; } }
+@keyframes mini-scan { 50% { translate: 0 38px; } }
+@keyframes mini-sand { to { stroke-dashoffset: -18; } }
+@keyframes mini-dangle { 0%, 100% { rotate: 7deg; } 50% { rotate: -9deg; } }
+@keyframes mini-walk {
+  0% { left: 0; scale: 1 1; }
+  47% { left: calc(100% - 104px); scale: 1 1; }
+  50% { left: calc(100% - 104px); scale: -1 1; }
+  97% { left: 0; scale: -1 1; }
+  100% { left: 0; scale: 1 1; }
+}
+.mini-float { animation: mini-float 4s ease-in-out infinite; }
+.mini-hop { animation: mini-hop 1.5s ease-in-out infinite; }
+.mini-wave { animation: mini-wave 1.2s ease-in-out infinite; }
+.mini-sway { animation: mini-wave 3s ease-in-out infinite; }
+.mini-tilt { animation: mini-wave 2.4s ease-in-out infinite; }
+.mini-rock { animation: mini-step 2.6s ease-in-out infinite; }
+.mini-blink { animation: mini-blink 5s infinite; transform-box: fill-box; transform-origin: center; }
+.mini-ring { animation: mini-ring 2.6s ease-in-out infinite; }
+.mini-tick { animation: mini-step 0.5s ease-in-out infinite; }
+.mini-pulse { animation: mini-pulse 1.3s ease-in-out infinite; }
+.mini-spin { animation: mini-spin 3s linear infinite; }
+.mini-step { animation: mini-step 0.9s ease-in-out infinite; }
+.mini-step-late { animation: mini-step 0.9s ease-in-out -0.45s infinite; }
+.mini-scan { animation: mini-scan 2s ease-in-out infinite; }
+.mini-sand { animation: mini-sand 0.8s linear infinite; }
+.mini-dangle { animation: mini-dangle 2.4s ease-in-out infinite; }
+.mini-dangle-late { animation: mini-dangle 2.4s ease-in-out -1.2s infinite; }
+.mini-slow { animation-duration: 5s; }
+.mini-walk { animation: mini-walk 16s linear infinite; }
+
+/* The student's notifications and messages keep one height, whatever is inside */
+.student-panel { height: min(640px, max(500px, calc(100dvh - 13.5rem))); }
+
+/* Tickets, torn stubs and receipts */
+.ticket {
+  mask:
+    radial-gradient(circle 11px at 104px 0, #0000 98%, #000) 0 0 / 100% 51% no-repeat,
+    radial-gradient(circle 11px at 104px 100%, #0000 98%, #000) 0 100% / 100% 51% no-repeat;
+}
+.torn-stub { clip-path: polygon(0 0, 94% 0, 100% 12%, 92% 25%, 100% 38%, 92% 50%, 100% 62%, 92% 75%, 100% 88%, 94% 100%, 0 100%); }
+.torn-body { clip-path: polygon(1% 0, 100% 0, 100% 100%, 1% 100%, 2.2% 88%, 0.4% 75%, 2.2% 62%, 0.4% 50%, 2.2% 38%, 0.4% 25%, 2.2% 12%); }
+.receipt { mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 16px 100%; }
+
+/* Panel rows open and close in place, so the panel never jumps */
+.fold-row { display: grid; grid-template-rows: 1fr; animation: fold-in 0.35s ease-out; transition: grid-template-rows 0.35s ease, opacity 0.25s ease; }
+.fold-row > * { min-height: 0; overflow: hidden; }
+.fold-row[data-leaving] { grid-template-rows: 0fr; opacity: 0; }
+@keyframes fold-in { from { grid-template-rows: 0fr; opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  [class*='mini-'] { animation: none; }
+  .fold-row { animation: none; transition: none; }
 }
 
 .grain::after {

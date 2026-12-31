@@ -2,12 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture, row, gate, until } from './sprint11f-harness.ts'
 export const actions = [
-  ['Publish', 'DRAFT', 'Publish'],
-  ['Withdraw', 'PUBLISHED', 'Withdraw'],
-  ['Delete draft', 'DRAFT', 'Delete draft'],
-  ['Create replacement draft', 'WITHDRAWN', 'Create replacement'],
+  ['Publish', 'DRAFT', 'Publish', 'Not yet'],
+  ['Withdraw', 'PUBLISHED', 'Take it down', 'Leave it up'],
+  ['Delete draft', 'DRAFT', 'Delete draft', 'Keep draft'],
+  ['Create replacement draft', 'WITHDRAWN', 'Make a copy', 'Not now'],
 ]
-for (const [label, status, confirm] of actions) {
+for (const [label, status, confirm, cancel] of actions) {
   test(
     'F ' +
       label +
@@ -27,7 +27,7 @@ for (const [label, status, confirm] of actions) {
         ),
       )
       assert.ok(
-        await btn('Cancel').evaluate((e) => e === document.activeElement),
+        await btn(cancel).evaluate((e) => e === document.activeElement),
       )
       for (const key of [
         'Tab',
@@ -46,7 +46,7 @@ for (const [label, status, confirm] of actions) {
       await dialog.waitFor({ state: 'hidden' })
       assert.ok(await trigger.evaluate((e) => e === document.activeElement))
       await trigger.click()
-      await btn('Cancel').click()
+      await btn(cancel).click()
       await trigger.click()
       await p.mouse.click(5, 5)
       await dialog.waitFor({ state: 'hidden' })

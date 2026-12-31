@@ -233,14 +233,19 @@ describe('Test database isolation safety', () => {
       'session_replication_role',
     );
   });
-
-  it('includes all 50 reviewed application tables', () => {
-    expect(TEST_APPLICATION_TABLES).toHaveLength(50);
+it('includes all 56 reviewed application tables', () => {
+  expect(TEST_APPLICATION_TABLES).toHaveLength(56);
     expect(TEST_APPLICATION_TABLES).toContain('StudentCvDraft');
     for (const table of [
       'Announcement',
       'AnnouncementFacultyTarget',
       'AnnouncementMajorTarget',
+      'ClubGroupConversation',
+'ClubGroupMessage',
+'ClubGroupReadState',
+'StaffConversation',
+'StaffConversationParticipant',
+'StaffMessage',
     ]) expect(TEST_APPLICATION_TABLES).toContain(table);
     expect(TEST_APPLICATION_TABLES).not.toContain('AnnouncementRoleTarget');
     expect(TEST_APPLICATION_TABLES).toContain('ClubConversation');

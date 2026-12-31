@@ -1,3 +1,4 @@
+import { LoadProblem, WaitingClubs, WaitingEventCards } from '../components/PageLoading'
 import EmptyScene from '../components/EmptyScene'
 import { useEffect, useState } from 'react'
 import { ArrowRight, Clock, MapPin, ChevronLeft, ChevronRight } from 'lucide-react'
@@ -58,12 +59,13 @@ export default function Home({
   accessToken = null,
   announcementAccessToken = null,
 }: HomeProps) {
-  const { clubs, loading: clubsLoading, error: clubsError } = useClubs()
+  const { clubs, loading: clubsLoading, error: clubsError, retry: retryClubs } = useClubs()
   const clubBadges = useClubEligibility(clubs, accessToken)
   const [upcomingEvents, setUpcomingEvents] = useState<EventFeedData[]>([])
 const [selectedEvent, setSelectedEvent] = useState<EventFeedData | null>(null)
 const [eventsLoading, setEventsLoading] = useState(true)
 const [eventsError, setEventsError] = useState<string | null>(null)
+const [eventsAttempt, setEventsAttempt] = useState(0)
 
 useEffect(() => {
   const controller = new AbortController()
@@ -104,7 +106,7 @@ const mapped = data
 
   void loadEvents()
   return () => controller.abort()
-}, [])
+}, [eventsAttempt])
 const noEvents = !eventsLoading && !eventsError && upcomingEvents.length === 0
 
 const fullCalendar = (
@@ -589,8 +591,8 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
     </div>
     {/* Club discovery results */}
     <div className="mt-8">
-      {clubsLoading && <p className="text-sm text-ink-2">Loading clubs...</p>}
-      {clubsError && <p role="alert" className="text-sm text-rose">{clubsError}</p>}
+      {clubsLoading && <WaitingClubs count={3} />}
+      {!clubsLoading && clubsError && <LoadProblem what="the clubs" onRetry={retryClubs} />}
       {!clubsLoading && !clubsError && (
         matchingClubs.length > 0 ? (
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -645,11 +647,13 @@ Featured {'\u00B7'} {safeActiveIndex + 1}/{featuredEvents.length}
         ) : (
         <div className="mt-10 grid gap-5 md:grid-cols-3">
   {eventsLoading ? (
-    <p className="text-sm text-ink-2">Loading upcoming events...</p>
+    <WaitingEventCards className="md:col-span-3" />
   ) : eventsError ? (
-    <p role="alert" className="text-sm text-rose">
-      Unable to load upcoming events: {eventsError}
-    </p>
+    <LoadProblem
+      what="the events"
+      onRetry={() => setEventsAttempt(count => count + 1)}
+      className="md:col-span-3"
+    />
   ) : (
     upcomingEvents.slice(0, 3).map((event) => (
       <EventCard

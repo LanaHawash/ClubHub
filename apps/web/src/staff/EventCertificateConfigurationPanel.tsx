@@ -134,19 +134,21 @@ function Editor({ accessToken, event, onStateChange, batchIssued, issuing, sentT
 
   if (
     dirty &&
-    !(await confirmAction(
-      reset
-        ? 'Undo your changes and go back to the standard design?'
-        : 'Undo the changes you did not save?',
-      {
-        title: reset
-          ? 'Reset certificate design?'
-          : 'Discard unsaved changes?',
-        confirmLabel: reset
-          ? 'Reset'
-          : 'Discard changes',
-      },
-    ))
+    !((reset
+    ? await confirmAction('Your words, colours and style for this certificate are removed.', {
+    kind: 'care',
+    character: 'writer',
+    title: 'Back to the standard design?',
+    cancelLabel: 'Keep my design',
+    confirmLabel: 'Start again',
+  })
+    : await confirmAction('The certificate goes back to the last design you saved.', {
+    kind: 'ask',
+    character: 'writer',
+    title: 'Undo your changes?',
+    cancelLabel: 'Keep editing',
+    confirmLabel: 'Undo changes',
+  })))
   ) return
 
   if (submitting.current) return

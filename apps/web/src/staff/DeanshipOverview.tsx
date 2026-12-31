@@ -53,7 +53,7 @@ export default function DeanshipOverview({
       money={(
         <ClubsMoneyBand
           accessToken={accessToken}
-          title="Held by all clubs"
+          title="In all club treasuries"
           clubs={data?.clubs ?? null}
           onOpenClub={onOpenClubMoney}
         />

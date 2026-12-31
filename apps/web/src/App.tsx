@@ -16,6 +16,8 @@ import Home from './pages/Home'
 import Navbar from './components/Navbar'
 import Footer from './components/Footer'
 import AuthLayout from './components/AuthLayout'
+import { PageBoundary, PageWaiting } from './components/PageLoading'
+import { useWaitingCounts } from './hooks/useWaitingCounts'
 
 const SignIn = lazy(() => import('./pages/SignIn'))
 const SignUp = lazy(() => import('./pages/SignUp'))
@@ -36,16 +38,16 @@ const VerifyEmail = lazy(
   () => import('./pages/VerifyEmail'),
 )
 
-const Events = lazy(() => import('./pages/Events'))
-const Clubs = lazy(() => import('./pages/Clubs'))
+const loadEvents = () => import('./pages/Events')
+const Events = lazy(loadEvents)
+const loadClubs = () => import('./pages/Clubs')
+const Clubs = lazy(loadClubs)
 
-const Dashboard = lazy(
-  () => import('./pages/Dashboard'),
-)
+const loadDashboard = () => import('./pages/Dashboard')
+const Dashboard = lazy(loadDashboard)
 
-const ClubPage = lazy(
-  () => import('./pages/ClubPage'),
-)
+const loadClubPage = () => import('./pages/ClubPage')
+const ClubPage = lazy(loadClubPage)
 
 const StaffApp = lazy(
   () => import('./staff/StaffApp'),
@@ -55,13 +57,11 @@ const ChangePassword = lazy(
   () => import('./pages/ChangePassword'),
 )
 
-const StudentProfile = lazy(
-  () => import('./pages/StudentProfile'),
-)
+const loadStudentProfile = () => import('./pages/StudentProfile')
+const StudentProfile = lazy(loadStudentProfile)
 
-const ClubAdminDashboard = lazy(
-  () => import('./staff/ClubAdminDashboard'),
-)
+const loadClubAdminDashboard = () => import('./staff/ClubAdminDashboard')
+const ClubAdminDashboard = lazy(loadClubAdminDashboard)
 
 type Page =
   | 'home'
@@ -103,6 +103,46 @@ type ClubAdminAssignment = {
   }
 }
 
+// Remembers only the kind of account, so a refresh opens the right page at once.
+const ROLE_KEY = 'clubhub:last-role'
+// Where to return after "Try again" reloads the site.
+const RETURN_KEY = 'clubhub:return-to'
+const RETURN_PAGES: Page[] = ['home', 'clubs', 'club', 'events', 'dashboard', 'profile']
+
+function readStored(storage: 'localStorage' | 'sessionStorage', key: string) {
+  try {
+    return window[storage].getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writeStored(storage: 'localStorage' | 'sessionStorage', key: string, value: string | null) {
+  try {
+    if (value === null) window[storage].removeItem(key)
+    else window[storage].setItem(key, value)
+  } catch {
+    // The site works without storage.
+  }
+}
+
+function readReturnPage(): { page: Page; clubId: string | null } | null {
+  const [page, clubId] = (readStored('sessionStorage', RETURN_KEY) ?? '').split(' ')
+  const known = RETURN_PAGES.find(item => item === page)
+  if (!known || (known === 'club' && !clubId)) return null
+  return { page: known, clubId: clubId || null }
+}
+
+function prepare(loaders: (() => Promise<unknown>)[]) {
+  const run = () => loaders.forEach(load => void load().catch(() => {}))
+  if ('requestIdleCallback' in window) {
+    const id = window.requestIdleCallback(run, { timeout: 3000 })
+    return () => window.cancelIdleCallback(id)
+  }
+  const id = setTimeout(run, 1200)
+  return () => clearTimeout(id)
+}
+
 let refreshPromise: Promise<RefreshResponse> | null = null
 
 function refreshAccessToken(): Promise<RefreshResponse> {
@@ -142,7 +182,7 @@ function App() {
   const [page, setPage] = useState<Page>(() => {
   const params = new URLSearchParams(window.location.search)
 
-    return params.has('resetToken') ? 'reset' : 'home'
+    return params.has('resetToken') ? 'reset' : readReturnPage()?.page ?? 'home'
   })
 
   const [resetToken, setResetToken] = useState(() => {
@@ -159,10 +199,17 @@ function App() {
   }
 }, [])
   const [session, setSession] = useState<Session | null>(null)
-  const [selectedClubId, setSelectedClubId] = useState<string | null>(null)
+  const [restoring, setRestoring] = useState(true)
+  const [lastRole] = useState(() => readStored('localStorage', ROLE_KEY))
+  const [selectedClubId, setSelectedClubId] = useState<string | null>(() => readReturnPage()?.clubId ?? null)
 
-  const [notificationNavigationRequest, setNotificationNavigationRequest] =
-  useState(0)
+  // Which part of the dashboard or staff pages the nav bar asked for.
+  const [communicationRequest, setCommunicationRequest] =
+    useState<'notifications' | 'messages' | null>(null)
+
+  useEffect(() => {
+    writeStored('sessionStorage', RETURN_KEY, null)
+  }, [])
 
   const sessionVersionRef = useRef(0)
  const [clubAdminResult, setClubAdminResult] =
@@ -243,6 +290,12 @@ useEffect(() => {
       }
     } catch {
       // No valid session exists.
+      if (!cancelled && version === sessionVersionRef.current) {
+        writeStored('localStorage', ROLE_KEY, null)
+        setPage(current => current === 'dashboard' || current === 'profile' ? 'home' : current)
+      }
+    } finally {
+      if (!cancelled) setRestoring(false)
     }
   }
 
@@ -252,6 +305,21 @@ useEffect(() => {
     cancelled = true
   }
 }, [])
+
+const accountRole = session?.account.role
+
+useEffect(() => {
+  if (accountRole) writeStored('localStorage', ROLE_KEY, accountRole)
+}, [accountRole])
+
+const runsClub = Boolean(clubAdminAssignment)
+
+// The likely next pages are fetched while nothing else happens, so they open at once.
+useEffect(() => prepare([
+  loadClubs, loadClubPage, loadEvents,
+  ...(accountRole === 'STUDENT' ? [loadDashboard, loadStudentProfile] : []),
+  ...(runsClub ? [loadClubAdminDashboard] : []),
+]), [accountRole, runsClub])
 
 useEffect(() => {
   if (!session) return
@@ -286,6 +354,7 @@ useEffect(() => {
     } catch {
       if (!cancelled && version === sessionVersionRef.current) {
         setMessagingSession(null)
+        writeStored('localStorage', ROLE_KEY, null)
         setSession(null)
         setPage('home')
       }
@@ -412,7 +481,8 @@ async function handleSignOut() {
   setClubAdminResult(null)
   setManagedClubId(null)
   setSelectedClubId(null)
-  setNotificationNavigationRequest(0)
+  setCommunicationRequest(null)
+  writeStored('localStorage', ROLE_KEY, null)
   setPage('home')
 
   try {
@@ -431,6 +501,25 @@ async function handleSignOut() {
   window.scrollTo(0, 0)
 }
 
+const onStudentSite = !['club-admin', 'admin', 'staff'].includes(page)
+const waiting = useWaitingCounts(session?.accessToken ?? null, accountRole, onStudentSite)
+
+// A page that could not be fetched is fetched again by loading the site afresh.
+function reloadHere() {
+  writeStored('sessionStorage', RETURN_KEY, `${page} ${page === 'club' ? selectedClubId ?? '' : ''}`.trim())
+  window.location.reload()
+}
+
+function openCommunication(mode: 'notifications' | 'messages') {
+  setCommunicationRequest(mode)
+  setPage(accountRole === 'DEANSHIP' ? 'admin' : accountRole === 'SUPERVISOR' ? 'staff' : 'dashboard')
+}
+
+// Staff go straight to their own pages, without seeing Home first.
+if (restoring && page === 'home' && (lastRole === 'DEANSHIP' || lastRole === 'SUPERVISOR')) {
+  return <StaffWaiting />
+}
+
 if (page === 'club-admin') {
   if (
     !session ||
@@ -441,13 +530,17 @@ if (page === 'club-admin') {
   }
 
   return (
-   <ClubAdminDashboard
-  accessToken={session.accessToken}
-  accountId={session.account.id}
-  clubId={managedClubId}
-  onBack={() => setPage('dashboard')}
-  onSignOut={handleSignOut}
-/>
+    <PageBoundary key={page} onRetry={reloadHere}>
+      <Suspense fallback={<StaffWaiting light />}>
+        <ClubAdminDashboard
+          accessToken={session.accessToken}
+          accountId={session.account.id}
+          clubId={managedClubId}
+          onBack={() => setPage('dashboard')}
+          onSignOut={handleSignOut}
+        />
+      </Suspense>
+    </PageBoundary>
   )
 }
 
@@ -472,15 +565,22 @@ if (page === 'admin' || page === 'staff') {
   }
 
   return (
-    <StaffApp
-  role={session.account.role}
-  accountId={session.account.id}
-      
-      name={session.account.supervisorProfile?.fullName}
-      accessToken={session.accessToken}
-      onStudentSite={() => setPage('home')}
-      onSignOut={handleSignOut}
-    />
+    <PageBoundary key={page} onRetry={reloadHere}>
+      <Suspense fallback={<StaffWaiting />}>
+        <StaffApp
+          role={session.account.role}
+          accountId={session.account.id}
+          name={session.account.supervisorProfile?.fullName}
+          accessToken={session.accessToken}
+          initialSection={communicationRequest ?? 'overview'}
+          onStudentSite={() => {
+            setCommunicationRequest(null)
+            setPage('home')
+          }}
+          onSignOut={handleSignOut}
+        />
+      </Suspense>
+    </PageBoundary>
   )
 }
   const isSignUp = page === 'signup' || page === 'verify' || page === 'password'
@@ -503,14 +603,11 @@ if (page === 'admin' || page === 'staff') {
             setEventsOnPast(false)
             setPage('events')
           }}
-          onNotifications={
-  session?.account.role === 'STUDENT'
-    ? () => {
-        setPage('dashboard')
-        setNotificationNavigationRequest(current => current + 1)
-      }
-    : undefined
-}
+          restoring={restoring && Boolean(lastRole)}
+          onNotifications={accountRole && accountRole !== 'CLUB' ? () => openCommunication('notifications') : undefined}
+          onMessages={accountRole && accountRole !== 'CLUB' ? () => openCommunication('messages') : undefined}
+          unreadNotifications={waiting.notifications}
+          unreadMessages={waiting.messages}
           onSignIn={() => setPage('signin')}
           accountRole={session?.account.role}
           profilePhotoUrl={session?.account.profilePhotoUrl}
@@ -548,7 +645,10 @@ if (page === 'admin' || page === 'staff') {
             window.scrollTo(0, 0)
           }}
         />
-                <main className="flex-1">
+        <main className="flex-1">
+          <PageBoundary key={page} onRetry={reloadHere}>
+          <Suspense fallback={<PageWaiting page={page} />}>
+          <div className="page-in">
         {page === 'home' ? (
           <Home
             onSignIn={() => setPage('signin')}
@@ -654,7 +754,9 @@ isSignedIn={Boolean(session)}
                 <Dashboard
                   account={session.account}
                   key={session.account.id}
-                  notificationNavigationRequest={notificationNavigationRequest}
+                  communicationRequest={communicationRequest}
+                  onCommunicationOpened={() => setCommunicationRequest(null)}
+                  onUnreadChanged={waiting.refresh}
                   onEvents={() => {
                     setEventsOnPast(false)
                     setPage('events')
@@ -678,7 +780,10 @@ isSignedIn={Boolean(session)}
                     window.scrollTo(0, 0)
                   }}
                 />
-              ) : null}
+              ) : restoring ? <PageWaiting page={page} /> : null}
+          </div>
+          </Suspense>
+          </PageBoundary>
         </main>
 
         <Footer />
@@ -772,38 +877,25 @@ else if (page === 'verify') {
     )
   }
 
-  return <AuthLayout isSignUp={isSignUp} pageKey={page}>{content}</AuthLayout>
+  return (
+    <AuthLayout isSignUp={isSignUp} pageKey={page}>
+      <PageBoundary key={page} onRetry={reloadHere}>
+        <Suspense fallback={<PageWaiting page="plain" />}>{content}</Suspense>
+      </PageBoundary>
+    </AuthLayout>
+  )
 }
 
-function AppLoading() {
+/** The staff pages while they open: the side menu stays, the page fills in. */
+function StaffWaiting({ light = false }: { light?: boolean }) {
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="grid min-h-screen place-items-center bg-paper text-ink"
-    >
-      <div className="space-y-4 text-center">
-        <div
-          aria-hidden="true"
-          className="mx-auto size-10 animate-spin rounded-full border-4 border-ink/10 border-t-ink"
-        />
-
-        <p className="font-display text-3xl">
-          ClubHub
-        </p>
-
-        <p className="text-sm text-ink-2">
-          Loading page...
-        </p>
-      </div>
+    <div className="min-h-screen bg-paper text-ink lg:grid lg:grid-cols-[17rem_1fr]">
+      <div aria-hidden="true" className={`h-[72px] lg:h-screen ${light ? 'bg-paper-2' : 'bg-ink'}`} />
+      <main className="min-w-0 px-5 py-10 sm:px-8 lg:px-12">
+        <PageWaiting page="staff" />
+      </main>
     </div>
   )
 }
 
-export default function AppRoot() {
-  return (
-    <Suspense fallback={<AppLoading />}>
-      <App />
-    </Suspense>
-  )
-}
+export default App

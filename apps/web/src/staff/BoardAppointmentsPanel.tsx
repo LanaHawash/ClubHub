@@ -507,14 +507,15 @@ async function load() {
   async function endAppointment(member: BoardAppointment) {
    if (busy) return
 
-const confirmed = await confirmAction(
-  `End ${member.student.fullName}'s board appointment immediately? Linked administrator access will be revoked.`,
-  {
-    title: 'End board appointment?',
-    confirmLabel: 'End appointment',
-    destructive: true,
-  },
-)
+const confirmed = await confirmAction(`${member.student.fullName} leaves the board today.`, {
+    kind: 'care',
+    character: 'nominee',
+    title: 'End this board role?',
+    points: [['lock', 'They can no longer manage the club.']],
+    cancelLabel: 'Keep them',
+    confirmLabel: 'End role',
+    name: member.student.fullName,
+  })
 
 if (!confirmed) return
     await perform(

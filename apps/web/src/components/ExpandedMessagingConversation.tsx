@@ -6,6 +6,10 @@ import {
   useState,
 } from 'react'
 
+import { RotateCw, SendHorizontal } from 'lucide-react'
+
+import { cx } from '../utils/uiStyles'
+import { messageDay, messageTime } from '../utils/messageDates'
 import EmptyScene from './EmptyScene'
 
 import { EventApiError } from '../api/events'
@@ -43,6 +47,8 @@ import type {
 } from '../api/expanded-messaging.types'
 
 type Props = {
+  /** Fills the student's side panel, with the writing box held at the bottom. */
+  panel?: boolean
   accessToken: string
   accountId: string
   target: ExpandedConversationTarget
@@ -99,6 +105,7 @@ function ConversationContent({
   accountId,
   target,
   title,
+  panel = false,
   onChanged,
 }: Props) {
   const targetKey = expandedConversationKey(target)
@@ -936,16 +943,22 @@ historyGeneration.current += 1
       ? history.data.nextBeforeSequence
       : cursor
 
-  return (
-    <div className="space-y-4 p-4 sm:p-5">
+  const sendLabel = sending
+    ? 'Sending…'
+    : pending
+      ? 'Retry message'
+      : 'Send message'
 
-      <h3 className="min-w-0 font-display text-2xl [overflow-wrap:anywhere]">
+  return (
+    <div className={panel ? 'flex h-full min-h-0 flex-col gap-2.5' : 'space-y-4 p-4 sm:p-5'}>
+
+      <h3 className={cx('min-w-0 [overflow-wrap:anywhere]', panel ? 'text-[17px] font-bold leading-tight' : 'font-display text-2xl')}>
         {title}
       </h3>
 
       {target.kind === 'GROUP' && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-sm text-ink-2">
+        <div className={cx('flex flex-wrap items-center justify-between gap-3', panel && '-mt-2')}>
+          <span className={panel ? 'text-[13px] text-ink-2' : 'text-sm text-ink-2'}>
             {history.data.mode === 'EVERYONE'
               ? 'Everyone can send messages'
               : 'Only club administrators can send messages'}
@@ -986,7 +999,9 @@ historyGeneration.current += 1
             element.clientHeight -
             element.scrollTop < 24
         }}
-        className="max-h-[45dvh] min-h-40 space-y-3 overflow-y-auto overscroll-contain rounded-2xl bg-paper-2 p-4"
+        className={panel
+          ? 'gold-scroll min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain rounded-[18px] bg-paper-2 p-3'
+          : 'max-h-[45dvh] min-h-40 space-y-2.5 overflow-y-auto overscroll-contain rounded-2xl bg-paper-2 p-4'}
       >
         {nextCursor && (
           <button
@@ -1016,45 +1031,32 @@ historyGeneration.current += 1
           />
         )}
 
-        {visibleMessages.map(message => (
-          <div
-            key={message.id}
-            data-message-sequence={message.sequence}
-            className={`flex ${
-              message.own
-                ? 'justify-end'
-                : 'justify-start'
-            }`}
-          >
-            <div
-              className={`max-w-[85%] rounded-2xl px-4 py-3 ${
-                message.own
-                  ? 'bg-mint text-ink'
-                  : 'border border-ink/10 bg-card text-ink'
-              }`}
-            >
-             <p
-                dir="auto"
-                className="mb-1 text-xs font-semibold [overflow-wrap:anywhere]"
-                >
-                {message.senderName}
-                </p>
-
-              <p
-                dir="auto"
-                className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]"
-              >
-                {message.body}
+        {visibleMessages.map((message, index) => (
+          <div key={message.id} data-message-sequence={message.sequence} className="space-y-2.5">
+            {(index === 0 || messageDay(visibleMessages[index - 1].createdAt) !== messageDay(message.createdAt)) && (
+              <p className="py-1 text-center text-sm font-semibold text-ink-2">
+                {messageDay(message.createdAt)}
               </p>
-
-              <time
-                dateTime={message.createdAt}
-                className="mt-2 block text-xs text-ink-2"
+            )}
+            <div className={cx('flex', message.own && 'justify-end')}>
+              <div
+                className={cx(
+                  'max-w-[85%] rounded-[18px] px-4 py-2.5',
+                  message.own
+                    ? 'rounded-br-md bg-mint text-ink'
+                    : 'rounded-bl-md border border-ink/10 bg-card text-ink',
+                )}
               >
-                {new Date(
-                  message.createdAt,
-                ).toLocaleString()}
-              </time>
+                <p dir="auto" className="mb-0.5 text-[13px] font-semibold [overflow-wrap:anywhere]">
+                  {message.senderName}
+                </p>
+                <p dir="auto" className="whitespace-pre-wrap text-[15px] [overflow-wrap:anywhere]">
+                  {message.body}
+                </p>
+                <time dateTime={message.createdAt} className="mt-0.5 block text-[13px] text-[#4f5871]">
+                  {messageTime(message.createdAt)}
+                </time>
+              </div>
             </div>
           </div>
         ))}
@@ -1072,14 +1074,16 @@ historyGeneration.current += 1
       {!history.data.canSend ? (
         <p
           role="status"
-          className="text-sm text-ink-2"
+          className={panel
+            ? 'rounded-[14px] bg-lilac px-3.5 py-3 text-sm font-semibold text-plum'
+            : 'text-sm text-ink-2'}
         >
           Only club administrators can send
           messages in this group.
         </p>
       ) : (
         <form
-          className="space-y-2"
+          className={panel ? 'flex items-end gap-2' : 'space-y-2'}
           onSubmit={event => {
             event.preventDefault()
             void submitMessage()
@@ -1093,17 +1097,21 @@ historyGeneration.current += 1
               setDraft(event.target.value)
               setActionError(null)
             }}
-            placeholder="Write your message…"
-            rows={3}
+            placeholder={panel ? 'Write your message' : 'Write your message…'}
+            rows={panel ? 2 : 3}
             maxLength={4000}
             dir="auto"
-            className="w-full resize-y rounded-2xl border border-ink/20 bg-card p-3 text-sm text-ink"
+            className={panel
+              ? 'block min-w-0 flex-1 resize-none rounded-2xl border border-ink/25 bg-card px-3.5 py-2.5 text-[15px] leading-snug text-ink'
+              : 'w-full resize-y rounded-2xl border border-ink/20 bg-card p-3 text-sm text-ink'}
           />
 
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-xs text-ink-2">
-              {draft.length}/4000
-            </span>
+          <div className={panel ? 'shrink-0' : 'flex items-center justify-between gap-3'}>
+            {draft.length > 3500 && (
+              <span className={cx('text-xs text-ink-2', panel && 'mb-1 block text-center')}>
+                {draft.length}/4000
+              </span>
+            )}
 
             <button
               type="submit"
@@ -1112,13 +1120,17 @@ historyGeneration.current += 1
                 !draft.trim() ||
                 draft.length > 4000
               }
-              className="rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+              aria-label={panel ? sendLabel : undefined}
+              title={panel ? sendLabel : undefined}
+              className={panel
+                ? 'grid size-12 place-items-center rounded-full bg-plum text-paper transition hover:bg-plum-2 disabled:opacity-50'
+                : 'rounded-full bg-ink px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50'}
             >
-              {sending
-                ? 'Sending…'
-                : pending
-                  ? 'Retry message'
-                  : 'Send message'}
+              {!panel
+                ? sendLabel
+                : pending && !sending
+                  ? <RotateCw size={18} aria-hidden="true" />
+                  : <SendHorizontal size={18} aria-hidden="true" />}
             </button>
           </div>
         </form>

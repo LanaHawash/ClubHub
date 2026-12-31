@@ -106,6 +106,7 @@ async function admin(t: TestContext, width = 1280) {
           cashByAuthority: { clubAdministrator: '0', deanship: '0', other: '0' },
         },
         balance: { amount: '0', amountAfterEventLiabilities: '0' },
+        treasury: { amount: '0', earlierYears: '0', currentYear: '0', currency: 'ILS' },
         current: {
           activeMembers: 0,
           pendingApplicationCount: 0,
@@ -173,12 +174,16 @@ async function admin(t: TestContext, width = 1280) {
     return route.fallback()
   })
   const nav = p.getByRole('navigation', { name: 'Admin' })
+  // On a phone the letter sits in the bar at the top of the page.
   const tab = (name: string) =>
-    nav.getByRole('button', { name: new RegExp('^' + name) })
+    width < 1024 && name === 'Messages'
+      ? p.getByRole('banner').getByRole('button', { name: /^Messages/ })
+      : nav.getByRole('button', { name: new RegExp('^' + name) })
   const mount = async (id = 'A', clubId = 'arts', token?: string) => {
     await show('admin', id, clubId, 0, token)
     await p
       .getByText('Club ' + clubId, { exact: true })
+      .filter({ visible: true })
       .first()
       .waitFor()
   }
@@ -265,7 +270,7 @@ test('reply, read, labels, actual CLUB request scope, refreshed preview and coun
     items: [msg(1, 'Private history', 'STUDENT'), a.state.reply],
   }
   await a.submit('Reply')
-  await a.lines.getByText('Club', { exact: true }).waitFor()
+  await a.lines.getByText('Club:', { exact: true }).waitFor()
   await until(() => a.of('count').length > before)
   a.state.rows = [{ ...thread(), lastMessage: a.state.reply, unreadCount: 0 }]
   await a.back.click()
@@ -867,7 +872,7 @@ for (const width of [390, 1366])
       const fit = await tab.evaluate((e) =>
         Array.from(e.querySelectorAll('span')).every((s) => {
           const b = s.getBoundingClientRect(),
-            n = e.closest('nav')!.getBoundingClientRect()
+            n = e.closest('nav, header')!.getBoundingClientRect()
           return (
             b.left >= n.left - 1 &&
             b.right <= n.right + 1 &&

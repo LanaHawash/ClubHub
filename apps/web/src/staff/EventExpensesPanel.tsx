@@ -273,14 +273,14 @@ export default function EventExpensesPanel({
     const expectedSnapshot = data.snapshot
 
    if (
-  !(await confirmAction(
-    `Delete "${expense.label}"?`,
-    {
-      title: 'Delete expense?',
-      confirmLabel: 'Delete',
-      destructive: true,
-    },
-  ))
+  !(await confirmAction(`${expense.label} comes off your list.`, {
+    kind: 'care',
+    character: 'purse',
+    title: 'Delete this expense?',
+    cancelLabel: 'Keep it',
+    confirmLabel: 'Delete expense',
+    name: expense.label,
+  }))
 ) {
   return
 }
@@ -315,13 +315,14 @@ if (actionLock.current) return
     const expectedSnapshot = data.snapshot
 
    if (
-  !(await confirmAction(
-    'File these expenses? This permanently locks expense creation, editing and deletion.',
-    {
-      title: 'File expenses?',
-      confirmLabel: 'File expenses',
-    },
-  ))
+  !(await confirmAction('Check the list once more. This is the final record for the event.', {
+    kind: 'ask',
+    character: 'money',
+    title: 'Finish expenses?',
+    points: [['lock', 'You cannot add, edit or delete expenses after this.']],
+    cancelLabel: 'Check again',
+    confirmLabel: 'Finish expenses',
+  }))
 ) {
   return
 }

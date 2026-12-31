@@ -1,3 +1,4 @@
+import { stackLabels } from '../utils/stackLabels'
 import { useState } from 'react'
 import type { ConfirmedMembershipPayment } from '../api/clubFinances.types'
 import { useMemberPhotos } from '../hooks/useMemberPhotos'
@@ -110,7 +111,7 @@ export default function ClubFinanceHistory({
         </p>
       ) : (
         <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[620px] text-left text-[15px]">
+          <table style={stackLabels(['', '', '', '', ''])} className="stack-rows w-full min-w-[620px] text-left text-[15px]">
             <thead className="text-[13px] text-ink-2">
               <tr className="border-b border-ink/15">
                 <th scope="col" className="w-[32%] px-2.5 py-3 font-semibold">Member</th>

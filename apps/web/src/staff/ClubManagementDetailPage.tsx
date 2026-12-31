@@ -1,3 +1,4 @@
+import { PageWaiting } from "../components/PageLoading";
 import { useEffect, useState } from "react";
 import {
   ArrowLeft,
@@ -511,18 +512,20 @@ if (previousConfigKey !== membershipConfigKey) {
       return;
     }
 
-   const confirmed = await confirmAction(
-  "Cancel this scheduled registration window?\n\n" +
-    "The window will remain in registration history, " +
-    "but it will no longer open automatically.\n\n" +
-    "Other scheduled registration windows will not be affected.\n\n" +
-    "This action cannot be undone.",
-  {
-    title: "Cancel scheduled registration?",
-    confirmLabel: "Cancel registration window",
-    destructive: true,
-  },
-);
+    const planned = club.registrationWindows?.find(({ id }) => id === windowId);
+    const openingDay = planned ? formatShortDate(planned.opensAt) : "the planned date";
+    const confirmed = await confirmAction(
+      `Registration will not open on ${openingDay}.`,
+      {
+        kind: "care",
+        character: "calendar",
+        title: "Cancel these dates?",
+        points: [["lock", "This cannot be undone. Other dates stay as they are."]],
+        cancelLabel: "Keep dates",
+        confirmLabel: "Cancel dates",
+        name: openingDay,
+      },
+    );
 
     if (!confirmed) return;
 
@@ -582,17 +585,14 @@ if (previousConfigKey !== membershipConfigKey) {
   async function closeRegistrationWindow(windowId: string) {
     if (!club || closingWindowId) return;
 
- const confirmed = await confirmAction(
-  "Close this registration window now?\n\n" +
-    "Students will no longer be allowed to register during " +
-    "this window once registration enforcement is connected.\n\n" +
-    "This action cannot be undone.",
-  {
-    title: "Close registration?",
-    confirmLabel: "Close registration",
-    destructive: true,
-  },
-);
+ const confirmed = await confirmAction('Students can no longer join or renew in this period.', {
+    kind: 'care',
+    character: 'hourglass',
+    title: 'Close registration now?',
+    points: [['lock', 'This cannot be undone.']],
+    cancelLabel: 'Keep it open',
+    confirmLabel: 'Close registration',
+  });
 
     if (!confirmed) return;
 
@@ -1097,20 +1097,23 @@ if (previousConfigKey !== membershipConfigKey) {
 
     const archiving = club.status === "ACTIVE";
 
-   const confirmed = await confirmAction(
-  archiving
-    ? `Are you sure you want to archive "${club.name}"?`
-    : `Are you sure you want to activate "${club.name}"?`,
-  {
-    title: archiving
-      ? "Archive club?"
-      : "Activate club?",
-    confirmLabel: archiving
-      ? "Archive club"
-      : "Activate club",
-    destructive: archiving,
-  },
-);
+   const confirmed = (archiving
+    ? await confirmAction(`${club.name} moves to your archived clubs. You can activate it again later.`, {
+    kind: 'care',
+    character: 'stroll',
+    title: 'Archive this club?',
+    cancelLabel: 'Keep it active',
+    confirmLabel: 'Archive club',
+    name: club.name,
+  })
+    : await confirmAction(`${club.name} becomes active again.`, {
+    kind: 'good',
+    character: 'party',
+    title: 'Welcome this club back?',
+    cancelLabel: 'Not now',
+    confirmLabel: 'Activate club',
+    name: club.name,
+  }));
 
     if (!confirmed) return;
 
@@ -1128,7 +1131,12 @@ if (previousConfigKey !== membershipConfigKey) {
       });
 
       if (!response.ok) {
-        throw new Error(`Unable to ${endpoint} club (${response.status}).`);
+        const refusal = await response.json().catch(() => null);
+        throw new Error(
+          typeof refusal?.message === "string"
+            ? refusal.message
+            : `Unable to ${endpoint} this club. Try again.`,
+        );
       }
 
       const updatedResponse = await fetch(`/api/clubs/admin/${club.id}`, {
@@ -1275,13 +1283,13 @@ if (previousConfigKey !== membershipConfigKey) {
       <button
         type="button"
         onClick={onBack}
-        className="mb-8 rounded-full border border-ink/20 px-5 py-2 text-sm font-semibold hover:bg-ink/5"
+        className="mb-4 min-h-11 rounded-full border border-ink/20 px-5 py-2 text-sm font-semibold hover:bg-ink/5 sm:mb-8"
       >
         <ArrowLeft size={16} className="mr-2 inline" />
         All clubs
       </button>
 
-      {loading && <p className="text-ink-2">Loading club details...</p>}
+      {loading && <PageWaiting page="staff" />}
 
       {error && (
         <p
@@ -1292,29 +1300,29 @@ if (previousConfigKey !== membershipConfigKey) {
         </p>
       )}
 
-      {!loading && !error && club && (
+      {!loading && club && (
         <>
-          <section className="flex flex-wrap items-center gap-6 rounded-[28px] border border-ink/10 bg-card p-5">
+          <section className="flex flex-wrap items-center gap-4 rounded-[28px] border border-ink/10 bg-card p-4 sm:gap-6 sm:p-5">
             {club.logoUrl ? (
               <img
                 src={club.logoUrl}
                 alt={`${club.name} cover`}
-                className="size-36 shrink-0 rounded-[20px] object-cover"
+                className="size-20 shrink-0 rounded-[20px] object-cover sm:size-36"
               />
             ) : (
               <span
-                className="grid size-36 shrink-0 place-items-center rounded-[20px] font-display text-5xl italic"
+                className="grid size-20 shrink-0 place-items-center rounded-[20px] font-display text-3xl italic sm:size-36 sm:text-5xl"
                 style={{ background: heroTone[0], color: heroTone[1] }}
               >
                 {getClubInitials(club.name)}
               </span>
             )}
 
-            <div className="min-w-[16rem] flex-1">
-              <p className="mb-2 font-mono text-xs uppercase tracking-[0.2em] text-rose">
+            <div className="min-w-0 flex-1 sm:min-w-[16rem]">
+              <p className="mb-2 font-mono text-xs uppercase tracking-[0.2em] text-rose max-sm:hidden">
                 Club Management
               </p>
-              <h1 className="font-display text-5xl leading-none">{club.name}</h1>
+              <h1 className="break-words font-display text-[30px] leading-none sm:text-5xl">{club.name}</h1>
               <div className="mt-4 flex flex-wrap gap-2">
                 <span
                   className={`rounded-full px-3.5 py-1.5 text-[13px] font-semibold ${
@@ -1336,7 +1344,7 @@ if (previousConfigKey !== membershipConfigKey) {
               type="button"
               onClick={() => void toggleClubStatus()}
               disabled={updatingStatus}
-              className="self-start rounded-full border border-rose px-5 py-2.5 text-sm font-semibold text-rose transition hover:bg-rose hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-11 self-start rounded-full border border-rose px-5 py-2.5 max-sm:w-full text-sm font-semibold text-rose transition hover:bg-rose hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               {updatingStatus
                 ? "Updating..."
@@ -1347,7 +1355,7 @@ if (previousConfigKey !== membershipConfigKey) {
           </section>
 
           {/* At-a-glance facts; each opens the section that edits it. */}
-          <div className="mt-4 grid gap-3 [grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]">
+          <div className="mt-3 grid grid-cols-2 gap-2.5 sm:mt-4 sm:gap-3 sm:[grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]">
             {glance.cards.map((card) => (
               <button
                 key={card.label}
@@ -1370,7 +1378,7 @@ if (previousConfigKey !== membershipConfigKey) {
           {/* Club management navigation — Figma layout */}
           <nav
             aria-label="Club management sections"
-            className="mt-10 flex gap-2 overflow-x-auto border-b border-ink/10 pb-3"
+            className="no-scrollbar mt-6 flex gap-1 overflow-x-auto border-b border-ink/10 pb-3 sm:mt-10 sm:gap-2"
           >
             {(
               [
@@ -1385,7 +1393,7 @@ if (previousConfigKey !== membershipConfigKey) {
                 type="button"
                 onClick={() => setActiveTab(tab.id)}
                 aria-current={activeTab === tab.id ? "page" : undefined}
-                className={`shrink-0 rounded-full px-5 py-2.5 text-sm font-semibold transition ${
+                className={`min-h-11 shrink-0 rounded-full px-4 py-2.5 text-sm font-semibold transition sm:px-5 ${
                   activeTab === tab.id
                     ? "bg-ink text-paper"
                     : "text-ink-2 hover:bg-ink/5 hover:text-ink"
@@ -1420,7 +1428,7 @@ if (previousConfigKey !== membershipConfigKey) {
                 ))}
               </nav>
 
-              <div className="flex min-w-0 flex-1 basis-[480px] flex-col gap-6">
+              <div className="flex min-w-0 flex-1 basis-[480px] flex-col gap-6 max-sm:basis-full">
               <div hidden={overviewSection !== "profile"} className="space-y-6">
               {/* CLUB DETAILS */}
 <section className="rounded-3xl border border-ink/10 bg-card p-6">

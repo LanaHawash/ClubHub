@@ -1,19 +1,20 @@
-import EmptyScene from './EmptyScene'
 import {
   useCallback,
   useState,
 } from 'react'
 
 import {
-  CheckCircle2,
   Clock,
-  Lock,
   QrCode,
+  RotateCw,
   Video,
+  X,
 } from 'lucide-react'
 
 import { Modal } from './PaymentUI'
-import { Chip, Eyebrow } from './FigmaUI'
+import { Btn, Chip } from './FigmaUI'
+import { MonthPicker, NothingHere, SectionHeading } from './DashboardParts'
+import Mini from './Mini'
 
 import { QRCodeSVG } from 'qrcode.react'
 
@@ -27,11 +28,23 @@ import {
 } from '../hooks/useEventAdminResource'
 
 import {
+  useStudentEventActivity,
+} from '../hooks/useStudentEventActivity'
+
+import { useKept } from '../hooks/useKept'
+import {
   formatEventDate,
   formatEventTime,
 } from '../utils/eventDates'
+import type { EventRegistration } from '../api/eventRegistrations.types'
+import { clubTone, getClubInitials } from '../utils/clubPresentation'
+import { formatMonth, getMonthIndex } from '../utils/studentPaymentMonths'
+import { buildInviteTickets } from '../utils/inviteTickets'
+import type { InviteTicket } from '../utils/inviteTickets'
+import { cx } from '../utils/uiStyles'
 
 type Props = {
+  registrations: EventRegistration[] | null
   recipientName?: string | null
   accessToken: string
 }
@@ -106,112 +119,215 @@ export function InvitationDetails({
       ? safeMeetingLink(data.meetingLink)
       : null
 
+  const shown = data && valid && !loading && !error ? data : null
+  const [background, color] = shown
+    ? clubTone(shown.event.club.id)
+    : ['var(--color-card)', 'var(--color-ink)']
+
   return (
     <Modal open onClose={onClose}>
-      <div className="text-center">
-        <Eyebrow>
-          {valid && !loading && !error && data.kind === 'QR'
-            ? 'Event invite · single use'
-            : 'Your invitation'}
-        </Eyebrow>
+      {!shown && (
+        <div className="px-8 text-center">
+          <h2 className="font-display text-3xl leading-none">Your invitation</h2>
 
-        {loading && (
-          <p role="status" className="text-sm">
-            Loading invitation...
-          </p>
-        )}
-
-        {error && (
-          <div role="alert" className="text-sm">
-            <p className="text-rose">
-              {error}
+          {loading && (
+            <p role="status" className="mt-3 text-sm">
+              Loading invitation...
             </p>
+          )}
 
-            <button
-              type="button"
-              className="mt-3 font-semibold underline"
-              onClick={refresh}
-            >
-              Check again
-            </button>
-          </div>
-        )}
+          {error && (
+            <div role="alert" className="mt-3 text-sm">
+              <p className="text-rose">
+                {error}
+              </p>
 
-        {data && !loading && !error && !valid && (
-          <p className="text-sm text-rose">
-            This invitation has changed.
-            Close it and refresh your invitations.
-          </p>
-        )}
+              <button
+                type="button"
+                className="mt-3 font-semibold underline"
+                onClick={refresh}
+              >
+                Check again
+              </button>
+            </div>
+          )}
 
-        {data && valid && !loading && !error && (
-          <>
-            <h2 className="mt-2 break-words font-display text-4xl leading-tight">
-              {data.event.title}
+          {data && !loading && !error && !valid && (
+            <p className="mt-3 text-sm text-rose">
+              This invitation has changed.
+              Close it and refresh your invitations.
+            </p>
+          )}
+        </div>
+      )}
+
+      {shown && (
+        <div className="-m-6 overflow-hidden rounded-t-3xl sm:-m-8 sm:rounded-3xl">
+          <div className="py-6 pl-7 pr-[74px]" style={{ background, color }}>
+            <p className="font-display text-[22px] italic leading-none">
+              {getClubInitials(shown.event.club.name)}
+            </p>
+            <h2 className="mt-2.5 break-words font-display text-[38px] leading-none">
+              {shown.event.title}
             </h2>
-            <p className="mt-1 break-words text-sm text-ink-2">
-              {formatEventDate(data.event)} · {formatEventTime(data.event)}
-              {data.kind === 'QR' && ` · ${data.event.location ?? 'Location not specified'}`}
+            <p className="mt-2.5 break-words font-semibold">
+              {formatEventDate(shown.event)}, {formatEventTime(shown.event)}
+              {shown.kind === 'QR' && (
+                <span className="block">{shown.event.location ?? 'Location not specified'}</span>
+              )}
             </p>
+          </div>
 
-            {data.kind === 'QR' && (
-              data.ready && data.qrPayload && data.shortCode ? (
+          <div className="flex flex-col items-center border-t-[3px] border-dashed border-ink/25 px-7 pb-5 pt-6 text-center">
+            {shown.kind === 'QR' && (
+              shown.ready && shown.qrPayload && shown.shortCode ? (
                 <>
-                  <div className="relative mx-auto mt-6 w-fit max-w-full rounded-3xl border border-ink/10 bg-white p-5">
-                    <QRCodeSVG
-                      value={data.qrPayload}
-                      size={208}
-                      level="M"
-                      marginSize={4}
-                      className="h-auto max-w-full"
-                    />
+                  <QRCodeSVG
+                    value={shown.qrPayload}
+                    size={230}
+                    level="M"
+                    marginSize={4}
+                    title="Your QR code"
+                    className="h-auto max-w-full rounded-[18px] bg-white"
+                  />
+                  <p className="mt-3.5 font-mono text-[26px] leading-none tracking-[.14em]">
+                    {shown.shortCode}
+                  </p>
+                  {recipientName && <p className="mt-2 break-words text-lg font-bold"><bdi>{recipientName}</bdi></p>}
+                  <div className="mt-3.5 flex items-center gap-3.5 self-stretch rounded-[20px] bg-paper px-4 py-2 text-left">
+                    <Mini name="scan" className="w-[92px]" />
+                    <p className="text-sm">
+                      <strong className="block">Good for one entry.</strong>
+                      Scanner not working? Read out the code.
+                    </p>
                   </div>
-                  <p className="mt-4 font-mono text-xl tracking-widest">
-                    {data.shortCode}
-                  </p>
-                  {recipientName && <p className="mt-1 break-words font-semibold"><bdi>{recipientName}</bdi></p>}
-                  <p className="mt-4 text-sm text-ink-2">
-                    Show this at the door. If the scanner fails, read the code to the organiser.
-                  </p>
                 </>
               ) : (
-                <p className="mt-4 text-sm">Invitation credentials are unavailable.</p>
+                <p className="py-4 text-sm">This invite is not available.</p>
               )
             )}
 
-            {data.kind === 'ONLINE' && (
-              data.ready && meetingLink ? (
-                <div className="mt-6">
-                  <a
-                    href={meetingLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    referrerPolicy="no-referrer"
-                    className="inline-flex items-center gap-2 rounded-full bg-ink px-5 py-3 text-sm font-semibold text-paper"
-                  >
-                    <Video size={17} />
-                    Join online event
-                  </a>
-
-                  <p className="mt-3 text-xs text-ink-2">
-                    This meeting link is intended for
-                    confirmed participants only.
+            {shown.kind === 'ONLINE' && (
+              <>
+                <Mini name="post" className="w-[150px]" />
+                {shown.ready && meetingLink ? (
+                  <>
+                    <p className="mb-4 mt-3.5">
+                      This link is only for you and the others who are confirmed.
+                    </p>
+                    <a
+                      href={meetingLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      referrerPolicy="no-referrer"
+                      className="mb-2 inline-flex min-h-11 items-center gap-2 rounded-full bg-plum px-5 text-sm font-semibold text-paper"
+                    >
+                      <Video size={17} aria-hidden="true" />
+                      Join online event
+                    </a>
+                  </>
+                ) : (
+                  <p className="mb-2 mt-3.5">
+                    The meeting link is not available yet. Check again later.
                   </p>
-                </div>
-              ) : (
-                <p className="mt-4 text-sm text-ink-2">
-                  The meeting link is not available yet. Check again later.
-                </p>
-              )
+                )}
+              </>
             )}
-          </>
-        )}
-      </div>
+          </div>
+        </div>
+      )}
     </Modal>
   )
 }
 
+const stamps = {
+  USED: { label: 'Used', veil: '#16342acc' },
+  OVER: { label: 'Event over', veil: '#2b3550d9' },
+  CANCELLED: { label: 'Cancelled', veil: '#6e1630ee' },
+  EXPIRED: { label: 'Expired', veil: '#4a4438d9' },
+}
+
+function Ticket({ ticket, onOpen }: { ticket: InviteTicket; onOpen: () => void }) {
+  const [background, tone] = clubTone(ticket.club.id)
+  const stamp = ticket.stamp && stamps[ticket.stamp]
+  const online = ticket.kind === 'ONLINE'
+  const date = ticket.date
+  const open = 'min-h-11 !bg-card !text-ink hover:!bg-paper-2'
+
+  return (
+    <li
+      className="ticket relative flex min-h-[194px] min-w-0 overflow-hidden rounded-[22px]"
+      style={{ background, color: stamp ? '#fff' : tone }}
+    >
+      {stamp && <span aria-hidden="true" className="absolute inset-0" style={{ background: stamp.veil }} />}
+
+      <div className="relative grid w-[104px] shrink-0 place-content-center border-r-2 border-dashed border-current text-center font-display">
+        <span className="text-[62px] leading-none">{date?.day ?? '?'}</span>
+        <span className="mt-1 text-2xl italic leading-none">{date?.month ?? 'Soon'}</span>
+      </div>
+
+      <div className="relative flex min-w-0 flex-1 flex-col px-[18px] py-4">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate font-display text-xl italic leading-tight" title={ticket.club.name}>
+            {getClubInitials(ticket.club.name)}
+          </span>
+          {!stamp && (
+            <Chip className="shrink-0 bg-card px-3 text-[13px] text-ink">
+              {online ? 'Online' : ticket.ready ? 'Ready' : 'Unavailable'}
+            </Chip>
+          )}
+        </div>
+
+        <h3 className="mt-2 break-words font-display text-[25px] leading-none">{ticket.title}</h3>
+        <p className="mt-1.5 break-words text-sm">
+          {[ticket.time, online ? 'Online' : ticket.location].filter(Boolean).join(', ')}
+        </p>
+
+        <div className="mt-auto pt-3">
+          {stamp ? (
+            <p className="mb-1.5 mr-1 flex min-h-12 justify-end">
+              <span className="-rotate-[10deg] whitespace-nowrap rounded-md border-4 border-white px-3.5 pb-[5px] pt-0.5 font-display text-[32px] uppercase leading-none text-white">
+                {stamp.label}
+              </span>
+            </p>
+          ) : online ? (
+            ticket.ready ? (
+              <Btn className={open} aria-haspopup="dialog" onClick={onOpen}>
+                <Video size={17} aria-hidden="true" />
+                Join online
+              </Btn>
+            ) : (
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                onClick={onOpen}
+                className="flex min-h-11 items-center gap-2 text-sm font-semibold"
+              >
+                <Clock size={17} aria-hidden="true" />
+                Link coming soon
+              </button>
+            )
+          ) : ticket.ready ? (
+            <Btn className={open} aria-haspopup="dialog" onClick={onOpen}>
+              <QrCode size={17} aria-hidden="true" />
+              Show QR
+            </Btn>
+          ) : (
+            <p className="flex min-h-11 items-center gap-2 text-sm font-semibold">
+              <X size={17} aria-hidden="true" />
+              Invite not available
+            </p>
+          )}
+        </div>
+      </div>
+    </li>
+  )
+}
+
+const PER_PAGE = 4
+
 export default function StudentEventInvitations({
+  registrations,
   recipientName,
   accessToken,
 }: Props) {
@@ -238,29 +354,74 @@ export default function StudentEventInvitations({
       'student-invitations',
     ]),
     load,
+    { silentRefresh: true },
   )
+
+  // Attendance tells a used invite from one that was simply missed.
+  const activity = useStudentEventActivity(accessToken, { limit: 100 })
+  const attendance = useKept(activity.data)
+
+  const [picked, setPicked] = useState<number | null>(null)
+  const [page, setPage] = useState(0)
+
+  const tickets = buildInviteTickets(
+    data?.items ?? [],
+    registrations ?? [],
+    attendance?.items ?? [],
+  )
+
+  const thisMonth = getMonthIndex(new Date())
+  const months = tickets.map(ticket => ticket.month ?? thisMonth)
+  const last = Math.max(thisMonth, ...months)
+  const first = Math.min(thisMonth - 12, ...months)
+
+  // Opens on the next event you can still go to, or the newest month with one.
+  const open = months.filter((_, index) => !tickets[index].stamp)
+  const month = picked ?? (
+    open.length > 0
+      ? Math.min(...open)
+      : months.length > 0 ? Math.max(...months) : thisMonth
+  )
+
+  const inMonth = tickets.filter((_, index) => months[index] === month)
+  const pages = Math.ceil(inMonth.length / PER_PAGE)
+  const current = Math.min(page, Math.max(0, pages - 1))
+  const visible = inMonth.slice(current * PER_PAGE, (current + 1) * PER_PAGE)
+
+  const selected = data?.items.find(item => item.invitationId === selectedId)
 
   return (
     <section id="student-event-invitations">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="mb-1 font-display text-4xl">My event invites</h2>
-
+      <SectionHeading
+        title="My event invites"
+        mini="scan"
+        says={<>One scan,<br />you are in</>}
+      >
         <button
           type="button"
+          aria-label="Refresh"
+          title="Refresh"
           disabled={loading}
           onClick={() => {
             setSelectedId(null)
             refresh()
+            activity.refresh()
           }}
-          className="rounded-full border border-ink/20 px-4 py-2 text-sm font-semibold disabled:opacity-40"
+          className="grid size-11 shrink-0 place-items-center rounded-full border border-ink transition hover:bg-paper-2 disabled:opacity-40"
         >
-          Refresh
+          <RotateCw size={17} aria-hidden="true" />
         </button>
-      </div>
-
-      <p className="mb-5 text-ink-2">
-        Show the QR at the door. Each invite works once.
-      </p>
+        <MonthPicker
+          label="Month of invites"
+          month={month}
+          first={first}
+          last={last}
+          onChange={next => {
+            setPicked(next)
+            setPage(0)
+          }}
+        />
+      </SectionHeading>
 
       {loading && (
         <p role="status" className="text-sm text-ink-2">
@@ -269,103 +430,61 @@ export default function StudentEventInvitations({
       )}
 
       {error && (
-        <p role="alert" className="rounded-2xl bg-rose-soft p-4 text-sm">
-          {error}
-        </p>
+        <div role="alert" className="rounded-[26px] border border-ink/10 bg-card px-6 py-3.5">
+          <NothingHere mini="purse" title="Your invites did not load" text={error}>
+            <Btn onClick={refresh}>Check again</Btn>
+          </NothingHere>
+        </div>
       )}
 
       {!loading && !error && data && (
-        <>
-          {data.items.length === 0 && (
-            <EmptyScene
-              scene="megaphone"
-              size="sm"
-              beside
-              title="Your next invite lands here"
-              text="No active event invitations. Register for an event or help organize one to get yours."
-            />
-          )}
+        visible.length === 0 ? (
+          <NothingHere mini="mailbox" title={`No invites in ${formatMonth(month)}`} />
+        ) : (
+          <>
+            <ul key={`${month}:${current}`} className="anim-rise grid gap-4 sm:grid-cols-2">
+              {visible.map(ticket => (
+                <Ticket
+                  key={ticket.key}
+                  ticket={ticket}
+                  onOpen={() => setSelectedId(ticket.invitationId)}
+                />
+              ))}
+            </ul>
 
-          <ul className="grid gap-4 sm:grid-cols-2">
-            {data.items.map(invitation => {
-              const { event, ready, invitationId } = invitation
-              const online = invitation.kind === 'ONLINE'
-              const body = (
-                <>
-                  <div className="flex items-start justify-between gap-3">
-                    <span
-                      className={`grid size-14 shrink-0 place-items-center rounded-2xl ${
-                        ready && !online ? 'bg-ink text-paper' : 'bg-paper-2'
-                      }`}
-                    >
-                      {online ? <Video size={22} /> : <QrCode size={26} />}
-                    </span>
-                    {online ? (
-                      <Chip className="bg-lilac text-plum">
-                        {ready ? <Video size={12} /> : <Clock size={12} />} Online
-                      </Chip>
-                    ) : ready ? (
-                      <Chip className="bg-mint text-[#16342a]"><CheckCircle2 size={12} /> Ready</Chip>
-                    ) : (
-                      <Chip className="bg-ink/10"><Lock size={12} /> Unavailable</Chip>
-                    )}
-                  </div>
-                  <p className="mt-4 break-words font-display text-2xl leading-tight">
-                    {event.title}
-                  </p>
-                  <p className="mt-1 text-sm text-ink-2">
-                    {formatEventDate(event)} · {formatEventTime(event)}
-                  </p>
-                  <p className="mt-3 text-sm font-semibold">
-                    {online
-                      ? ready ? 'View meeting link' : 'Awaiting meeting link'
-                      : ready ? 'Tap to show your QR' : 'Invitation credentials are unavailable.'}
-                  </p>
-                </>
-              )
+            {pages > 1 && (
+              <div role="group" aria-label="More invites this month" className="mt-2.5 flex justify-center">
+                {Array.from({ length: pages }, (_, index) => (
+                  <button
+                    key={index}
+                    type="button"
+                    aria-label={`Page ${index + 1}`}
+                    aria-current={index === current ? 'page' : undefined}
+                    onClick={() => setPage(index)}
+                    className="grid h-11 min-w-11 place-items-center"
+                  >
+                    <span className={cx('block h-2.5 rounded-full transition-all duration-300', index === current ? 'w-7 bg-rose' : 'w-2.5 bg-ink/25')} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )
+      )}
 
-              return (
-                <li key={invitationId} className="min-w-0">
-                  {ready || online ? (
-                    <button
-                      type="button"
-                      aria-haspopup="dialog"
-                      onClick={() => setSelectedId(invitationId)}
-                      className="block w-full rounded-3xl border border-ink/10 bg-card p-5 text-left transition hover:-translate-y-0.5 hover:shadow-md"
-                    >
-                      {body}
-                    </button>
-                  ) : (
-                    <div className="rounded-3xl border border-ink/10 bg-card p-5">
-                      {body}
-                    </div>
-                  )}
-
-                  {selectedId === invitationId && (ready || online) && (
-                    <InvitationDetails
-                      recipientName={recipientName}
-                      key={JSON.stringify([
-                        accessToken,
-                        invitation.invitationId,
-                        invitation.generation,
-                      ])}
-                      accessToken={accessToken}
-                      registrationId={
-                        invitation.registrationId
-                      }
-                      generation={
-                        invitation.generation
-                      }
-                      onClose={() =>
-                        setSelectedId(null)
-                      }
-                    />
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        </>
+      {selected && (selected.ready || selected.kind === 'ONLINE') && (
+        <InvitationDetails
+          key={JSON.stringify([
+            accessToken,
+            selected.invitationId,
+            selected.generation,
+          ])}
+          recipientName={recipientName}
+          accessToken={accessToken}
+          registrationId={selected.registrationId}
+          generation={selected.generation}
+          onClose={() => setSelectedId(null)}
+        />
       )}
     </section>
   )

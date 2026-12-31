@@ -652,13 +652,14 @@ export default function ClubAdminInbox({
                             }
                             onClick={async () => {
   if (
-    await confirmAction(
-      `Accept collaboration on revision ${e.revision} of "${e.title}"?`,
-      {
-        title: 'Accept collaboration?',
-        confirmLabel: 'Accept',
-      },
-    )
+    await confirmAction(`Your club joins ${e.title} as a co-host.`, {
+    kind: 'good',
+    character: 'party',
+    title: 'Host this event together?',
+    cancelLabel: 'Not now',
+    confirmLabel: 'Accept',
+    name: e.title,
+  })
   ) {
     void respond(invitation, true)
   }

@@ -1,0 +1,157 @@
+/* The student's calendar: month headers with their own ground and movement. */
+.month-band {
+  display: grid;
+  grid-template-columns: minmax(0, 170px) minmax(0, 1fr) minmax(0, 170px);
+  align-items: center;
+  gap: 10px;
+  padding: 14px clamp(12px, 3vw, 34px) 18px;
+}
+.month-scene,
+.month-scene-ground { position: absolute; inset: 0; overflow: hidden; pointer-events: none; container-type: size; }
+.month-scene-ground { bottom: -2px; }
+.month-ground { position: absolute; left: 0; bottom: 0; display: block; width: 100%; height: 68px; overflow: visible; }
+.month-ground-space { height: 60px; }
+.month-drift,
+.month-mover { position: absolute; display: block; overflow: visible; }
+
+/* Small movements inside the drawings */
+.month-float { animation: month-float 4s ease-in-out infinite; }
+.month-hop { animation: month-hop 1.5s ease-in-out infinite; }
+.month-sway { animation: month-sway 3s ease-in-out infinite; }
+.month-rock { animation: month-rock 2.6s ease-in-out infinite; }
+.month-pulse { animation: month-pulse 1.3s ease-in-out infinite; }
+.month-sun { animation: month-turn 40s linear infinite; }
+.month-slow { animation-duration: 5s; }
+@keyframes month-float { 50% { translate: 0 -6px; } }
+@keyframes month-hop { 50% { translate: 0 -8px; } }
+@keyframes month-sway { 50% { rotate: 12deg; } }
+@keyframes month-rock { 0%, 100% { rotate: 20deg; } 50% { rotate: -20deg; } }
+@keyframes month-pulse { 50% { opacity: .35; } }
+@keyframes month-turn { to { rotate: 360deg; } }
+
+/* December */
+.month-snow { position: absolute; border-radius: 50%; background: #fff; opacity: .85; animation: month-snow 9s linear infinite; }
+@keyframes month-snow {
+  from { translate: 0 -70px; opacity: 0; }
+  15%, 80% { opacity: .85; }
+  to { translate: 14px 170px; opacity: 0; }
+}
+
+/* Falling leaves and petals */
+.month-falling { animation: month-falling 9s linear infinite; }
+@keyframes month-falling {
+  from { translate: 0 -80px; rotate: -40deg; opacity: 0; }
+  12% { opacity: 1; }
+  35% { translate: 22px 0; rotate: 30deg; }
+  60% { translate: -8px 70px; rotate: 110deg; }
+  85% { opacity: 1; }
+  to { translate: 18px 160px; rotate: 210deg; opacity: 0; }
+}
+.month-flurry { animation: month-flurry 5s linear infinite; }
+@keyframes month-flurry {
+  from { translate: 0 -10px; opacity: 0; }
+  20%, 75% { opacity: 1; }
+  to { translate: 8px 90px; opacity: 0; }
+}
+
+/* Butterflies, a paper plane and a ball that cross the header */
+.month-flying { left: 10%; animation: month-flying 26s linear infinite; }
+.month-flying.month-back { animation-duration: 34s; animation-delay: -12s; animation-direction: reverse; }
+@keyframes month-flying {
+  from { translate: -20cqw 0; }
+  20% { translate: 4cqw -26px; }
+  40% { translate: 26cqw 14px; }
+  60% { translate: 48cqw -20px; }
+  80% { translate: 72cqw 16px; }
+  to { translate: 98cqw -10px; }
+}
+.month-flap { transform-box: fill-box; transform-origin: 50% 100%; animation: month-flap .5s ease-in-out infinite alternate; }
+@keyframes month-flap { to { transform: scaleX(.55); } }
+.month-plane { left: 8%; animation: month-plane 16s linear infinite; }
+@keyframes month-plane {
+  from { translate: -22cqw 40px; rotate: -6deg; }
+  30% { translate: 16cqw -10px; rotate: 8deg; }
+  50% { translate: 40cqw 14px; rotate: -10deg; }
+  75% { translate: 68cqw -30px; rotate: 4deg; }
+  to { translate: 102cqw -50px; rotate: -8deg; }
+}
+.month-ball { bottom: 24px; left: 0; width: 34px; translate: 12cqw 0; animation: month-roll 14s ease-in-out infinite alternate; }
+.month-ball .month-spin { animation: month-roll-turn 14s ease-in-out infinite alternate; }
+@keyframes month-roll {
+  from { translate: 2cqw 0; }
+  8% { translate: 9cqw -30px; }
+  16% { translate: 18cqw 0; }
+  23% { translate: 26cqw -16px; }
+  30% { translate: 34cqw 0; }
+  100% { translate: calc(98cqw - 34px) 0; }
+}
+@keyframes month-roll-turn { to { rotate: 1440deg; } }
+
+/* The sea, and what jumps out of it */
+.month-sea { animation: month-sea 7s linear infinite; }
+.month-sea-back { animation: month-sea 9s linear infinite reverse; }
+.month-sea.month-fast { animation-duration: 5s; }
+@keyframes month-sea { to { transform: translateX(100px); } }
+.month-jump { animation: month-jump 6s ease-in-out infinite; }
+.month-jump.month-late { animation-delay: -2.7s; }
+@keyframes month-jump {
+  0%, 60% { transform: translate(-30px, 26px) rotate(-40deg); }
+  78% { transform: translate(0, -34px) rotate(0); }
+  95%, 100% { transform: translate(34px, 26px) rotate(45deg); }
+}
+
+.month-firefly {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f8df7c;
+  box-shadow: 0 0 9px 3px #f8df7c88;
+  animation: month-glow 2.8s ease-in-out infinite alternate, month-wander 11s ease-in-out infinite alternate;
+}
+@keyframes month-glow { from { opacity: .1; } to { opacity: 1; } }
+@keyframes month-wander { from { translate: -12px 8px; } to { translate: 18px -16px; } }
+
+.month-steam { animation: month-steam 3.6s ease-out infinite; }
+.month-steam-2 { animation-delay: -1.2s; }
+.month-steam-3 { animation-delay: -2.4s; }
+@keyframes month-steam {
+  from { transform: translateY(16px); opacity: 0; }
+  30% { opacity: .95; }
+  to { transform: translate(5px, -26px); opacity: 0; }
+}
+.month-writing { stroke-dasharray: 1; animation: month-writing 5s ease-in-out infinite; }
+@keyframes month-writing {
+  0% { stroke-dashoffset: 1; }
+  55%, 85% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0; }
+}
+.month-pencil { animation: month-pencil 5s ease-in-out infinite; }
+@keyframes month-pencil {
+  0%, 100% { transform: translate(-84px, 0); }
+  11% { transform: translate(-68px, -11px); }
+  28% { transform: translate(-42px, 6px); }
+  44% { transform: translate(-18px, -3px); }
+  55%, 85% { transform: translate(0, 0); }
+}
+.month-bloom { transform-box: fill-box; transform-origin: 50% 50%; animation: month-bloom 4s ease-in-out infinite; }
+@keyframes month-bloom { 50% { transform: scale(1.18) rotate(14deg); } }
+
+/* Event kinds on the days */
+.day-wait { background: repeating-linear-gradient(-45deg, #dfe6f3 0 7px, #edf1f9 7px 14px); }
+
+@media (max-width: 767px) {
+  .month-band { grid-template-columns: 62px minmax(0, 1fr) 62px; gap: 4px; padding: 12px 10px 14px; }
+  .month-ground { height: 46px; }
+  .month-ground-space { height: 38px; }
+  .month-drift { scale: .72; }
+  .month-drift:nth-child(3n) { display: none; }
+  .month-ball { bottom: 16px; width: 24px; }
+  .month-snow:nth-child(3n),
+  .month-snow:nth-child(3n + 1) { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [class*='month-'] { animation: none; }
+  .month-jump { visibility: hidden; }
+}

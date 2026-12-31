@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { adminInput } from '../utils/clubAdminFormat'
+import { AdminField } from './ClubAdminUI'
 
 type Student = { studentId: string; name: string; universityId: string }
 type RawCandidate = { id?: string; studentId?: string; fullName?: string; universityId?: string; student?: { id?: string; fullName?: string; universityId?: string } }
@@ -102,17 +104,53 @@ const results =
   accessToken,
 ])
 
-  return <div className="relative min-w-0 sm:h-full">
-    <input aria-label="Search board member by name or university ID" autoComplete="off" placeholder="Name or university ID" value={selected ? `${selected.name} · ${selected.universityId}` : query} onChange={(e) => { if (selected) onSelect(null); setQuery(e.target.value) }} className="w-full rounded-xl border border-ink/20 bg-white px-4 py-3 outline-none focus:border-ink focus:ring-4 focus:ring-rose/25 sm:h-full" />
-    {selected && <button type="button" aria-label={`Clear ${selected.name}`} onClick={() => { onSelect(null); setQuery('') }} className="mt-1 text-xs font-semibold text-ink-2 underline sm:absolute sm:bottom-2 sm:left-4">Change student</button>}
-    {loading && <p className="mt-1 text-xs text-ink-2">Searching…</p>}
-    {error && <p role="alert" className="mt-1 text-xs text-rose">{error}</p>}
-    {!selected && results.length > 0 && <ul className="absolute z-20 mt-1 max-h-48 w-full overflow-y-auto rounded-xl border border-ink/15 bg-white shadow-lg">{results.map((record) => {
-      const person = record.student ?? record
-      const studentId = record.studentId ?? person.id ?? record.id ?? ''
-      const name = person.fullName ?? record.fullName ?? ''
-      const universityId = person.universityId ?? record.universityId ?? ''
-      return <li key={studentId}><button type="button" className="w-full px-3 py-2 text-left text-sm hover:bg-paper" onClick={() => { onSelect({ studentId, name, universityId }); setQuery(''); setSearchResult(null) }}>{name} · {universityId}</button></li>
-    })}</ul>}
-  </div>
+  return (
+    <div className="relative min-w-0">
+      {selected && (
+        <button
+          type="button"
+          aria-label={`Clear ${selected.name}`}
+          onClick={() => { onSelect(null); setQuery('') }}
+          className="absolute right-0 top-0 z-10 px-1 text-sm font-semibold underline underline-offset-2"
+        >
+          Clear
+        </button>
+      )}
+      <AdminField label="Student">
+        <input
+          aria-label="Search board member by name or university ID"
+          autoComplete="off"
+          placeholder="Name or university ID"
+          value={selected ? `${selected.name} · ${selected.universityId}` : query}
+          onChange={(e) => { if (selected) onSelect(null); setQuery(e.target.value) }}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}
+          className={`${adminInput} block w-full min-w-0`}
+        />
+      </AdminField>
+      {loading && <p role="status" className="mt-1 text-sm text-ink-2">Searching…</p>}
+      {error && <p role="alert" className="mt-1 text-sm font-semibold text-[#6e1630]">{error}</p>}
+      {!selected && results.length > 0 && (
+        <ul className="absolute inset-x-0 z-30 mt-1.5 max-h-56 overflow-y-auto rounded-2xl border border-ink/15 bg-white p-1.5 shadow-xl">
+          {results.map((record) => {
+            const person = record.student ?? record
+            const studentId = record.studentId ?? person.id ?? record.id ?? ''
+            const name = person.fullName ?? record.fullName ?? ''
+            const universityId = person.universityId ?? record.universityId ?? ''
+            return (
+              <li key={studentId}>
+                <button
+                  type="button"
+                  className="w-full rounded-xl px-3 py-2.5 text-left text-[15px] hover:bg-paper focus-visible:bg-paper"
+                  onClick={() => { onSelect({ studentId, name, universityId }); setQuery(''); setSearchResult(null) }}
+                >
+                  <strong className="block">{name}</strong>
+                  <span className="text-ink-2">{universityId}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </div>
+  )
 }

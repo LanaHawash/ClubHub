@@ -212,12 +212,21 @@ export function useEventRevisionDecision({
       return
     }
 
-   const confirmed = asked !== undefined || await confirmAction(
-      decision === 'DECLINE' ||
-      decision === 'REJECT'
-        ? 'Reject these proposed changes? The existing approved event will remain in effect.'
-        : 'Confirm your decision on this material revision?',
-    )
+   const confirmed = asked !== undefined || (decision === 'DECLINE' || decision === 'REJECT'
+    ? await confirmAction('The event stays exactly as it was approved.', {
+    kind: 'care',
+    character: 'stroll',
+    title: 'Reject this change?',
+    cancelLabel: 'Go back',
+    confirmLabel: 'Reject',
+  })
+    : await confirmAction('The new details replace the old ones once everyone has approved.', {
+    kind: 'good',
+    character: 'calendar',
+    title: 'Approve this change?',
+    cancelLabel: 'Go back',
+    confirmLabel: 'Approve',
+  }))
 
     if (!confirmed || lock.current) return
 

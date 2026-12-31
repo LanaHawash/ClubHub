@@ -1,10 +1,15 @@
-import { useState } from 'react'
-import { Bell, LogOut, Menu, UserRound, X } from 'lucide-react'
+import { type ReactNode, useState } from 'react'
+import { Bell, LogOut, Mail, Menu, UserRound, X } from 'lucide-react'
 
 type PublicPage = 'home' | 'clubs' | 'events'
 type Page = PublicPage | 'dashboard' | 'profile' | 'club-admin'
 type NavbarProps = {
   page: Page
+  /** The sign-in is still being checked. */
+  restoring?: boolean
+  unreadNotifications?: number | null
+  unreadMessages?: number | null
+  onMessages?: () => void
   onHome: () => void
   onClubs: () => void
   onEvents: () => void
@@ -20,8 +25,40 @@ type NavbarProps = {
   onManageClub?: () => void
 }
 
+function NavIcon({ label, unread, onClick, children }: {
+  label: string
+  unread?: number | null
+  onClick: () => void
+  children: ReactNode
+}) {
+  const waiting = unread ?? 0
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={waiting > 0 ? `${label}, ${waiting} unread` : label}
+      title={label}
+      className="relative grid size-11 place-items-center rounded-full transition hover:bg-ink/10 focus-visible:outline-2 focus-visible:outline-rose"
+    >
+      {children}
+      {waiting > 0 && (
+        <span
+          aria-hidden="true"
+          className="absolute right-0 top-0 min-w-5 rounded-full bg-rose px-1 text-center text-xs font-bold leading-5 text-white ring-2 ring-paper"
+        >
+          {waiting > 99 ? '99+' : waiting}
+        </span>
+      )}
+    </button>
+  )
+}
+
 export default function Navbar({
   page,
+  restoring = false,
+  unreadNotifications,
+  unreadMessages,
+  onMessages,
   onHome,
   onClubs,
   onEvents,
@@ -74,7 +111,7 @@ export default function Navbar({
 
   return (
     <header className="sticky top-0 z-40 border-b border-ink/10 bg-paper/85 backdrop-blur-md">
-      <div className="mx-auto flex h-16 max-w-7xl items-center gap-6 px-5 sm:px-8">
+      <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:gap-6 sm:px-8">
         <button type="button" onClick={() => navigate(onHome)} className="flex items-center gap-2 font-display text-2xl">
           <span aria-hidden="true" className="grid size-8 place-items-center rounded-full bg-ink font-display text-lg italic text-butter">CH</span>
           ClubHub
@@ -86,23 +123,19 @@ export default function Navbar({
             </button>
           ))}
         </nav>
-        <div className="ml-auto flex items-center gap-2 sm:gap-3">
+        <div className="ml-auto flex items-center gap-0.5 sm:gap-2">
           {authenticated ? (
             <>
-             <button
-  type="button"
-  disabled={!onNotifications}
-  onClick={() => {
-    if (onNotifications) {
-      navigate(onNotifications)
-    }
-  }}
-  aria-label="Notifications"
-  title="Notifications"
-  className="relative grid size-10 place-items-center rounded-full transition hover:bg-ink/10 disabled:cursor-not-allowed disabled:opacity-40"
->
-  <Bell size={19} aria-hidden="true" />
-</button>
+              {onNotifications && (
+                <NavIcon label="Notifications" unread={unreadNotifications} onClick={() => navigate(onNotifications)}>
+                  <Bell size={19} aria-hidden="true" />
+                </NavIcon>
+              )}
+              {onMessages && (
+                <NavIcon label="Messages" unread={unreadMessages} onClick={() => navigate(onMessages)}>
+                  <Mail size={19} aria-hidden="true" />
+                </NavIcon>
+              )}
               <button type="button" onClick={() => navigate(
                 accountRole === 'STUDENT' ? onProfile : onDashboard
               )} aria-label={
@@ -111,7 +144,7 @@ export default function Navbar({
                     : accountRole === 'DEANSHIP' || accountRole === 'SUPERVISOR'
                       ? 'Admin interface'
                       : 'My dashboard'
-                } title={signedInEmail} className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border-2 border-rose bg-lilac text-ink transition hover:ring-2 hover:ring-rose/40">
+                } title={signedInEmail} className="relative grid size-11 shrink-0 place-items-center overflow-hidden rounded-full border-2 border-rose bg-lilac text-ink transition hover:ring-2 hover:ring-rose/40">
                 {accountRole === 'STUDENT' && profilePhotoUrl ? (
 <img
   src={profilePhotoUrl}
@@ -126,14 +159,16 @@ export default function Navbar({
                   />
                 )}
               </button>
-              <button type="button" onClick={() => navigate(onSignOut)} aria-label="Sign out" title="Sign out" className="hidden size-10 place-items-center rounded-full transition hover:bg-paper-2 md:grid">
+              <button type="button" onClick={() => navigate(onSignOut)} aria-label="Sign out" title="Sign out" className="hidden size-11 place-items-center rounded-full transition hover:bg-paper-2 md:grid">
                 <LogOut size={18} aria-hidden="true" />
               </button>
             </>
+          ) : restoring ? (
+            <span aria-hidden="true" className="bone block size-11 rounded-full" />
           ) : (
-            <button type="button" onClick={() => navigate(onSignIn)} className="inline-flex items-center justify-center rounded-full bg-ink px-3.5 py-1.5 text-sm font-semibold text-paper transition-colors hover:bg-plum-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose">Sign in</button>
+            <button type="button" onClick={() => navigate(onSignIn)} className="inline-flex min-h-10 items-center justify-center rounded-full bg-ink px-4 text-sm font-semibold text-paper transition-colors hover:bg-plum-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose">Sign in</button>
           )}
-          <button type="button" onClick={() => setMenuOpen((open) => !open)} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} aria-controls="mobile-navigation" className="grid size-10 place-items-center rounded-full hover:bg-ink/10 md:hidden">
+          <button type="button" onClick={() => setMenuOpen((open) => !open)} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={menuOpen} aria-controls="mobile-navigation" className="grid size-11 place-items-center rounded-full hover:bg-ink/10 md:hidden">
             {menuOpen ? <X size={22} /> : <Menu size={22} />}
           </button>
         </div>

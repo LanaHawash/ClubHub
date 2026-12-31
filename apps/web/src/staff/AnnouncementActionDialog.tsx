@@ -4,7 +4,18 @@ import {
   useRef,
 } from 'react'
 
+import type { MiniName } from '../components/Mini'
 import { Modal } from '../components/PaymentUI'
+import {
+  WindowBody,
+  WindowButton,
+  WindowChoices,
+  WindowError,
+  WindowHead,
+  WindowPoints,
+  type WindowKind,
+  type WindowPoint,
+} from '../components/WindowParts'
 
 import type {
   ManagedAnnouncement,
@@ -16,43 +27,57 @@ export type AnnouncementAction =
   | 'delete'
   | 'republication'
 
-const ACTIONS = {
+const ACTIONS: Record<AnnouncementAction, {
+  title: string
+  description: string
+  confirm: string
+  cancel: string
+  pending: string
+  kind: WindowKind
+  character: MiniName
+  points: WindowPoint[]
+}> = {
   publish: {
-    title: 'Publish announcement?',
-    description:
-      'This announcement will become publicly visible. Published announcements cannot be edited.',
+    title: 'Publish this announcement?',
+    description: 'Everyone sees it on the homepage.',
     confirm: 'Publish',
+    cancel: 'Not yet',
     pending: 'Publishing…',
-    destructive: false,
+    kind: 'good',
+    character: 'post',
+    points: [['lock', 'You cannot edit it after this.']],
   },
-
   withdraw: {
-    title: 'Withdraw announcement?',
-    description:
-      'The announcement will be removed from the homepage. Its content and publication history will be retained.',
-    confirm: 'Withdraw',
-    pending: 'Withdrawing…',
-    destructive: true,
+    title: 'Take this announcement down?',
+    description: 'It leaves the homepage. You keep a copy here.',
+    confirm: 'Take it down',
+    cancel: 'Leave it up',
+    pending: 'Taking it down…',
+    kind: 'care',
+    character: 'post',
+    points: [],
   },
-
   delete: {
-    title: 'Delete announcement draft?',
-    description:
-      'This unpublished draft will be permanently deleted.',
+    title: 'Delete this draft?',
+    description: 'It was never published, so nobody has seen it.',
     confirm: 'Delete draft',
+    cancel: 'Keep draft',
     pending: 'Deleting…',
-    destructive: true,
+    kind: 'care',
+    character: 'dust',
+    points: [],
   },
-
   republication: {
-    title: 'Create replacement draft?',
-    description:
-      'A new editable draft will be created from this withdrawn announcement. The original history will remain unchanged. The replacement will not be published automatically.',
-    confirm: 'Create replacement',
-    pending: 'Creating…',
-    destructive: false,
+    title: 'Write a new version?',
+    description: 'You get a copy to edit. Nothing is published until you say so.',
+    confirm: 'Make a copy',
+    cancel: 'Not now',
+    pending: 'Making a copy…',
+    kind: 'ask',
+    character: 'writer',
+    points: [],
   },
-} as const
+}
 
 type Props = {
   action: AnnouncementAction
@@ -218,68 +243,46 @@ export default function AnnouncementActionDialog({
   return (
     <Modal
       open
+      flush
       onClose={close}
     >
       <div
         ref={contentRef}
         aria-busy={busy}
-        className="space-y-4"
       >
-        <h2
+        <WindowHead
           id={headingId}
-          className="pr-10 font-display text-3xl leading-tight"
-        >
-          {config.title}
-        </h2>
+          kind={config.kind}
+          character={config.character}
+          title={config.title}
+          sub={<p id={descriptionId}>{config.description}</p>}
+        />
 
-        <p
-          id={descriptionId}
-          className="text-sm leading-relaxed text-ink-2"
-        >
-          {config.description}
-        </p>
-
-        <div className="rounded-2xl bg-paper-2 p-4">
-          <p className="break-words font-semibold">
+        <WindowBody>
+          <p className="mt-4 break-words rounded-2xl bg-paper px-4 py-3 font-semibold">
             {announcement.title}
           </p>
-        </div>
 
-        {error && (
-          <p
-            role="alert"
-            className="break-words rounded-xl bg-rose/10 p-3 text-sm"
-          >
-            {error}
-          </p>
-        )}
+          <WindowPoints points={config.points} />
 
-        <div className="flex flex-wrap justify-end gap-3">
-          <button
-            ref={cancelRef}
-            type="button"
-            disabled={busy}
-            onClick={close}
-            className="rounded-full border border-ink/15 px-4 py-2.5 text-sm font-semibold disabled:opacity-50"
-          >
-            Cancel
-          </button>
+          {error && <WindowError>{error}</WindowError>}
 
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onConfirm}
-            className={`rounded-full px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50 ${
-              config.destructive
-                ? 'bg-rose'
-                : 'bg-ink hover:bg-plum'
-            }`}
-          >
-            {busy
-              ? config.pending
-              : config.confirm}
-          </button>
-        </div>
+          <WindowChoices>
+            <WindowButton ref={cancelRef} tone="ghost" disabled={busy} onClick={close}>
+              {config.cancel}
+            </WindowButton>
+
+            <WindowButton
+              tone={config.kind === 'care' ? 'rose' : 'navy'}
+              disabled={busy}
+              onClick={onConfirm}
+            >
+              {busy
+                ? config.pending
+                : config.confirm}
+            </WindowButton>
+          </WindowChoices>
+        </WindowBody>
       </div>
     </Modal>
   )

@@ -33,8 +33,11 @@ before(async () => {
 after(async () => {
   await browser?.close()
 })
+// Receipts are filed by month, so "4 hours ago" must not fall in the previous one
+// when the suite runs just after midnight on the 1st. The page gets the same date.
+const NOW = Date.parse('2027-01-15T10:00:00.000Z')
 const at = (hours: number) =>
-  new Date(Date.now() + hours * 3600000).toISOString()
+  new Date(NOW + hours * 3600000).toISOString()
 const membership = (
   id: string,
   status: string,
@@ -110,10 +113,9 @@ type Data = {
 }
 async function dashboard(t: TestContext, data: Data, other: Data = {}) {
   const page = await browser.newPage()
+  await page.clock.install({ time: new Date(NOW) })
   if (data.controlledClock) {
-    const now = Date.now()
-    await page.clock.install({ time: new Date(now) })
-    await page.clock.pauseAt(new Date(now + 1000))
+    await page.clock.pauseAt(new Date(NOW + 1000))
   }
   t.after(() => page.close())
   page.setDefaultTimeout(5000)
@@ -227,8 +229,9 @@ async function dashboard(t: TestContext, data: Data, other: Data = {}) {
     page.evaluate((id) => (window as any).show(id), id)
   await show('A')
   const panel = page.locator('#event-payments')
+  const eventTab = page.getByRole('button', { name: /^Event payments/ })
   const apps = page.locator('section').filter({
-    has: page.getByRole('heading', { name: 'Applications & payments' }),
+    has: page.getByRole('heading', { name: 'Applications and payments' }),
   })
   const ready = async () => {
     await apps.first().waitFor()
@@ -240,6 +243,7 @@ async function dashboard(t: TestContext, data: Data, other: Data = {}) {
   return {
     page,
     panel,
+    eventTab,
     apps,
     requests,
     tokens,
@@ -270,12 +274,12 @@ test('dashboard keeps cash, renewal, board, reconciliation and retry actions wit
   const text = await apps.innerText()
   for (const expected of [
     'Board nomination membership',
-    'Deanship',
+    'Pay at the Deanship by',
     '30 ILS',
     'Renewal',
-    'Due',
-    'Refund pending',
-    'Processing',
+    'You can try until',
+    'Money coming back',
+    'Being confirmed',
     'Paid fee',
   ])
     assert.ok(text.includes(expected), text)
@@ -286,7 +290,7 @@ const history = apps.locator('section').filter({
   }),
 })
 
-const primaryPayments = apps.locator('ul').first()
+const primaryPayments = page.locator('#membership-payments')
 
 assert.doesNotMatch(
   await primaryPayments.innerText(),
@@ -299,12 +303,12 @@ assert.match(await history.innerText(), /Free cancellation/)
   assert.equal(await page.evaluate(() => (window as any).chosen), 'Renewal fee')
 })
 test('finalized unpaid application remains accessible outside the primary payment list', async (t) => {
-  const { apps, page, ready } = await dashboard(t, {
+  const { page, ready } = await dashboard(t, {
     apps: [membership('Finalized robotics', 'EXPIRED', 'FAILED')],
   })
   await ready()
   assert.doesNotMatch(
-  await apps.locator('ul').first().innerText(),
+  await page.locator('#membership-payments').innerText(),
   /Finalized robotics/,
 )
   assert.match(await page.locator('main').innerText(), /Finalized robotics/)
@@ -319,7 +323,7 @@ test('past refunds, late captures and previous generations survive; free and unp
       endsAt: at(-395),
     },
   }
-  const { panel, requests, page, errors } = await dashboard(t, {
+  const { panel, eventTab, requests, page, errors } = await dashboard(t, {
     regs: [
       old,
       reg('Free', 'CONFIRMED', {
@@ -353,22 +357,28 @@ test('past refunds, late captures and previous generations survive; free and unp
       ],
     },
   })
-  await panel.getByText('Archive').waitFor()
+  await eventTab.click()
+  await panel.getByText('Archive').first().waitFor()
   const text = await panel.innerText()
-  assert.match(text, /Previous registration/)
-  assert.match(text, /Refund required/)
-  assert.match(text, /Refund completed/)
-  assert.match(text, /Organizer/)
+  assert.match(text, /earlier registration/)
+  assert.match(text, /Your refund is being arranged/)
+  assert.match(text, /REFUNDED/i)
+  assert.match(text, /You became an organizer/)
   assert.doesNotMatch(text, /Free|Expired|unsuccessful/)
-  assert.equal(await panel.locator('li').count(), 2)
+  // One card for each payment: two for Archive, one for Organizer.
+  assert.equal(await panel.locator('li').count(), 3)
   assert.ok(requests.includes('/api/students/me/registrations?period=all'))
-  await panel.getByText('Archive').click()
+  await panel
+    .locator('li', { hasText: 'Archive' })
+    .first()
+    .getByRole('button', { name: 'View registration' })
+    .click()
   await page.getByText('Hide payment details', { exact: true }).waitFor()
   assert.ok(requests.includes('/api/event-registrations/Archive'))
   assert.deepEqual(errors, [])
 })
 test('retryable event retains amount, deadline, detailed failed attempt and payment action', async (t) => {
-  const { panel, page, errors } = await dashboard(t, {
+  const { panel, eventTab, page, errors } = await dashboard(t, {
     regs: [reg('Retry', 'PENDING_PAYMENT', { paymentStatus: 'FAILED' })],
     payments: {
       Retry: [
@@ -385,30 +395,33 @@ test('retryable event retains amount, deadline, detailed failed attempt and paym
       ],
     },
   })
-  await panel.getByText('Retry').waitFor()
-  assert.match(await panel.innerText(), /20.00 ILS.*Due/)
-  await panel.getByText('Retry').click()
+  await eventTab.click()
+  await panel.getByText('Retry', { exact: true }).waitFor()
+  assert.match(await panel.innerText(), /20 ILS[\s\S]*You can try until/)
+  await panel.getByRole('button', { name: 'Retry payment' }).click()
   await page.getByText('Payment history (1)').click()
   assert.match(await page.locator('main').innerText(), /Unsuccessful/i)
   await page.getByText('Pay online', { exact: true }).first().waitFor()
   assert.deepEqual(errors, [])
 })
 test('processing appears once for the same pending event obligation', async (t) => {
-  const { panel } = await dashboard(t, {
+  const { panel, eventTab } = await dashboard(t, {
     regs: [reg('Processing')],
     payments: {
       Processing: [pay('PROCESSING', { attempts: [{ status: 'PROCESSING' }] })],
     },
   })
-  await panel.getByText('Payment processing', { exact: false }).waitFor()
-  assert.equal(((await panel.innerText()).match(/20\.00 ILS/g) ?? []).length, 1)
+  await eventTab.click()
+  await panel.getByText('Being confirmed').waitFor()
+  assert.equal(((await panel.innerText()).match(/20 ILS/g) ?? []).length, 1)
 })
 test('a failed history must not hide another successfully loaded capture', async (t) => {
-  const { panel, page } = await dashboard(t, {
+  const { panel, eventTab, page } = await dashboard(t, {
     regs: [reg('Good', 'CONFIRMED'), reg('Bad', 'EXPIRED')],
     fail: 'Bad',
     payments: { Good: [pay('CONFIRMED')] },
   })
+  await eventTab.click()
   await page.getByText('History unavailable').waitFor()
   assert.match(await panel.innerText(), /Good/)
 })
@@ -417,7 +430,7 @@ test('loading, account switch, stale completion and logout clear old financial d
   const hold = new Promise<void>((r) => {
     release = r
   })
-  const { page, show, tokens } = await dashboard(
+  const { page, eventTab, show, tokens } = await dashboard(
     t,
     {
       hold,
@@ -430,9 +443,11 @@ test('loading, account switch, stale completion and logout clear old financial d
       payments: { 'B-event': [pay('CONFIRMED')] },
     },
   )
+  await page.getByText('A-private').first().waitFor()
+  await eventTab.click()
   await page.getByText('Loading event payments\u2026').waitFor()
-  await page.getByText('A-private').waitFor()
   await show('B')
+  await eventTab.click()
   await page.locator('#event-payments').getByText('B-event').waitFor()
   release()
   await delay(80)
@@ -447,10 +462,11 @@ test('loading, account switch, stale completion and logout clear old financial d
 })
 test('dashboard loads every historical event in one bounded four-worker pass', async (t) => {
   const regs = Array.from({ length: 53 }, (_, i) => reg('old-' + i, 'EXPIRED'))
-  const { requests, panel, peak } = await dashboard(t, {
+  const { requests, panel, eventTab, peak } = await dashboard(t, {
     regs,
     payments: { 'old-52': [pay('REFUND_REQUIRED')] },
   })
+  await eventTab.click()
   await panel.getByText('old-52').waitFor()
   assert.equal(requests.filter((s) => s.endsWith('/payments')).length, 53)
   assert.ok(peak() <= 4)
@@ -463,16 +479,17 @@ test('membership request errors are distinct from empty history', async (t) => {
     .waitFor()
   assert.doesNotMatch(
     await page.locator('main').innerText(),
-    /No applications or payments/,
+    /No applications in|No receipts in/,
   )
 })
 
 test('one unchanged 30-second refresh fetches each registration history at most once', async (t) => {
-  const { page, panel, requests } = await dashboard(t, {
+  const { page, panel, eventTab, requests } = await dashboard(t, {
     controlledClock: true,
     regs: [reg('Polling', 'CONFIRMED')],
     payments: { Polling: [pay('CONFIRMED')] },
   })
+  await eventTab.click()
   await panel.getByText('Polling').waitFor()
   const histories = () =>
     requests.filter((path) => path.endsWith('/payments')).length
@@ -487,14 +504,17 @@ test('one unchanged 30-second refresh fetches each registration history at most 
 })
 
 test('a free membership card does not synthesize a payment', async (t) => {
-  const { page, apps, ready } = await dashboard(t, { freeMember: true })
+  const { page, apps, eventTab, ready } = await dashboard(t, {
+    freeMember: true,
+  })
   await ready()
   await page.getByText('Free member').waitFor()
  const text = await apps.innerText()
 
-assert.match(text, /No membership payments in/)
-assert.match(text, /No event payments in/)
-assert.match(text, /No historical applications in/)
+assert.match(text, /No receipts in/)
+assert.match(text, /No applications in/)
+  await eventTab.click()
+  assert.match(await apps.innerText(), /No receipts in/)
   assert.doesNotMatch(await apps.innerText(), /Arts|ILS/)
 })
 
@@ -511,13 +531,13 @@ test('board retry links the nomination and single payment row to its own club', 
   assert.equal(await apps.getByText('Chess', { exact: true }).count(), 1)
   const nomination = page
     .locator('article')
-    .filter({ hasText: 'Board nomination' })
+    .filter({ hasText: 'Board term' })
   await nomination.getByText('Retry payment', { exact: true }).click()
   assert.equal(await page.evaluate(() => (window as any).chosen), 'Chess')
 })
 
 test('expired unpaid registrations retain detailed failed history only', async (t) => {
-  const { page, panel } = await dashboard(t, {
+  const { page, panel, eventTab } = await dashboard(t, {
     regs: [reg('Old unpaid', 'EXPIRED', { paymentStatus: 'FAILED' })],
     payments: {
       'Old unpaid': [
@@ -528,11 +548,12 @@ test('expired unpaid registrations retain detailed failed history only', async (
     },
   })
   const list = page.locator('#student-event-registrations')
-  await list.getByText('Cancelled / expired', { exact: true }).click()
+  await list.getByText('Cancelled and expired', { exact: true }).click()
   await list.getByText('Old unpaid', { exact: true }).click()
   await list.getByText('Payment and refund history').click()
   await list.getByText('Payment history (1)').click()
   await list.getByText('Unsuccessful', { exact: true }).waitFor()
+ await eventTab.click()
  assert.equal(await panel.locator('li').count(), 0)
 
 assert.doesNotMatch(
@@ -542,38 +563,41 @@ assert.doesNotMatch(
 })
 
 test('mismatched history identity cannot attach to the current account', async (t) => {
-  const { page, panel } = await dashboard(t, {
+  const { page, panel, eventTab } = await dashboard(t, {
     regs: [reg('Mismatch', 'CONFIRMED')],
     payments: { Mismatch: [pay('CONFIRMED')] },
     mismatch: 'Mismatch',
   })
+  await eventTab.click()
   await page.getByText(/Payment information changed/).waitFor()
   assert.equal(await panel.locator('li').count(), 0)
 })
 
 test('cash obligation uses refreshed deadline and retains the owned registration', async (t) => {
   const row = reg('Cash')
-  const { page, panel } = await dashboard(t, {
+  const { page, panel, eventTab } = await dashboard(t, {
     regs: [row],
     payments: { Cash: [pay('AWAITING_CASH', { method: 'IN_PERSON' })] },
   })
+  await eventTab.click()
   await panel.getByText('Cash', { exact: true }).waitFor()
+  await panel.getByText(/Pay the club by/).waitFor()
   const old = await panel.innerText()
   row.paymentDeadlineAt = at(48)
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await page.waitForFunction(
     (old) =>
-      document.querySelector('#event-payments')?.textContent?.includes('Due') &&
+      document.querySelector('#event-payments')?.textContent?.includes('Pay the club by') &&
       (document.querySelector('#event-payments') as HTMLElement).innerText !==
         old,
     old,
   )
-  assert.match(await panel.innerText(), /20.00 ILS.*Payment pending.*Due/)
-  assert.equal(await panel.locator('a').count(), 1)
+  assert.match(await panel.innerText(), /To pay[\s\S]*20 ILS[\s\S]*Pay the club by/)
+  assert.equal(await panel.locator('li').count(), 1)
 })
 
 test('full cash and online refunds remain visible across voluntary and material withdrawals', async (t) => {
-  const { panel } = await dashboard(t, {
+  const { panel, eventTab } = await dashboard(t, {
     regs: [
       reg('Cash return', 'CANCELLED', { paymentStatus: 'REFUNDED' }),
       reg('Online return', 'CANCELLED', { paymentStatus: 'REFUNDED' }),
@@ -596,8 +620,9 @@ test('full cash and online refunds remain visible across voluntary and material 
       ],
     },
   })
+  await eventTab.click()
   await panel.getByText('Cash return').waitFor()
-  assert.equal(await panel.getByText(/Refund completed/).count(), 2)
+  assert.equal(await panel.getByText('Refunded', { exact: true }).count(), 2)
 })
 
 test('older monthly refund remains reachable across an empty month', async (t) => {
@@ -642,7 +667,7 @@ test('older monthly refund remains reachable across an empty month', async (t) =
   assert.equal(await monthLabel.innerText(), targetMonth)
   assert.equal(crossedEmptyMonth, true)
   assert.match(await apps.innerText(), /Older captured/)
-  assert.match(await apps.innerText(), /Refunded/)
+  assert.match(await apps.innerText(), /Refunded/i)
   assert.equal(await previous.isEnabled(), true)
 })
 

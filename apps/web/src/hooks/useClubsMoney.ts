@@ -16,7 +16,7 @@ export type MoneyClub = {
 export type ClubMoney = MoneyClub & {
   moneyIn: number
   spent: number
-  held: number
+  treasury: number
 }
 
 const AT_ONCE = 4
@@ -32,7 +32,7 @@ async function loadAll(accessToken: string, clubIds: string[], signal: AbortSign
 }
 
 /**
- * This year's money of several clubs, added up. The total is only given when
+ * What several clubs hold from all years, and this year's money, added up. The total is only given when
  * every club could be read, so it is never quietly too low.
  */
 export function useClubsMoney(accessToken: string, clubs: MoneyClub[] | null) {
@@ -60,16 +60,18 @@ export function useClubsMoney(accessToken: string, clubs: MoneyClub[] | null) {
       memberships: sum(report => report.income.membership),
       events: sum(report => report.events.netRevenue),
       spent: sum(report => report.events.expenses),
-      held: sum(report => report.balance.amount),
+      result: sum(report => report.balance.amount),
+      treasury: sum(report => report.treasury.amount),
+      earlier: sum(report => report.treasury.earlierYears),
       clubs: clubs.map((club): ClubMoney => {
         const report = byId.get(club.id)!
         return {
           ...club,
           moneyIn: roundAmount(toAmount(report.income.membership) + toAmount(report.events.netRevenue)),
           spent: toAmount(report.events.expenses),
-          held: toAmount(report.balance.amount),
+          treasury: toAmount(report.treasury.amount),
         }
-      }).sort((a, b) => b.held - a.held || a.name.localeCompare(b.name)),
+      }).sort((a, b) => b.treasury - a.treasury || a.name.localeCompare(b.name)),
     }
   }, [reports, clubs])
 

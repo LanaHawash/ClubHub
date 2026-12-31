@@ -37,7 +37,7 @@ const widths = {
 type Props = {
   scene: keyof typeof scenes
   title: string
-  text: ReactNode
+  text?: ReactNode
   size?: keyof typeof widths
   /** Puts the words beside the drawing where there is room. */
   beside?: boolean
@@ -70,7 +70,7 @@ export default function EmptyScene({
       </div>
       <div className={cx('min-w-0 max-w-md', beside ? 'mt-4 sm:mt-0' : small ? 'mt-3' : 'mt-5')}>
         <p className={cx('font-display leading-none', small ? 'text-[28px]' : 'text-4xl')}>{title}</p>
-        <p className={cx('mt-2.5 text-balance text-ink-2', small && 'text-sm')}>{text}</p>
+        {text && <p className={cx('mt-2.5 text-balance text-ink-2', small && 'text-sm')}>{text}</p>}
         {children && (
           <div className={cx('mt-5 flex flex-wrap gap-2.5', beside ? 'justify-center sm:justify-start' : 'justify-center')}>
             {children}

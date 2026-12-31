@@ -35,17 +35,21 @@ export function useCertificateIssuing({ accessToken, eventId, onIssued, onIssuin
 
   async function issue(alreadyAsked = false) {
     if (!canIssue || submitting.current) return
-    const question = count === 0
-      ? 'There are zero eligible recipients. Complete issuance with zero certificates?'
-      : `Issue certificates to all ${count} eligible attendees and organizers?`
    if (
   !alreadyAsked &&
   !(await confirmAction(
-    question +
-    ' This permanently locks the saved certificate design. This batch cannot be issued again.',
+    count === 0
+      ? 'Nobody can get one, so this event ends without certificates.'
+      : 'Everyone who came gets one on their profile.',
     {
-      title: 'Issue certificates?',
-      confirmLabel: 'Issue certificates',
+      kind: 'good',
+      character: 'party',
+      title: count === 0
+        ? 'Finish without certificates?'
+        : `Send ${count} ${count === 1 ? 'certificate' : 'certificates'}?`,
+      points: [['lock', 'The design cannot change after this.']],
+      cancelLabel: 'Not yet',
+      confirmLabel: count === 0 ? 'Finish' : 'Send certificates',
     },
   ))
 ) return

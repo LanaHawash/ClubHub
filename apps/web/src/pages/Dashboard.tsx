@@ -1,4 +1,8 @@
+import { WaitingRows } from '../components/PageLoading'
 import EmptyScene from '../components/EmptyScene'
+import { holdInView } from '../utils/holdInView'
+import Mini from '../components/Mini'
+import { SectionHeading } from '../components/DashboardParts'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import {
@@ -82,7 +86,10 @@ import {
 type DashboardProps = {
   account: SignedInAccount
   accessToken: string
-  notificationNavigationRequest?: number
+  /** The part the nav bar asked for. */
+  communicationRequest?: 'notifications' | 'messages' | null
+  onCommunicationOpened?: () => void
+  onUnreadChanged?: () => void
   onClubs: () => void
   onEvents: () => void
   onProfile: () => void
@@ -101,7 +108,9 @@ const statusOrder: Record<
 export default function Dashboard({
   account,
   accessToken,
-  notificationNavigationRequest = 0,
+  communicationRequest = null,
+  onCommunicationOpened,
+  onUnreadChanged,
   onClubs,
   onEvents,
   onProfile,
@@ -279,45 +288,46 @@ function switchCommunicationPanel() {
   } | null>(null)
 
   const notificationsSectionRef = useRef<HTMLElement | null>(null)
-const handledNotificationRequest = useRef(0)
 
 const { changeFilter } = notifications
 
 useEffect(() => {
-  if (
-    notificationNavigationRequest === 0 ||
-    handledNotificationRequest.current === notificationNavigationRequest
-  ) {
-    return
+  if (!communicationRequest) return
+
+  if (selectedNotification) {
+    const frame = requestAnimationFrame(() => {
+      setSelectedNotification(null)
+    })
+
+    return () => cancelAnimationFrame(frame)
   }
-
- if (selectedNotification) {
-  const frame = requestAnimationFrame(() => {
-    setSelectedNotification(null)
-  })
-
-  return () => cancelAnimationFrame(frame)
-}
 
   const section = notificationsSectionRef.current
 
   if (!section) return
 
- handledNotificationRequest.current = notificationNavigationRequest
+  changeCommunicationPanel(communicationRequest)
 
-changeCommunicationPanel('notifications')
+  if (communicationRequest === 'notifications') changeFilter('ALL')
 
-changeFilter('ALL')
-
-  section.scrollIntoView({
-    behavior: 'instant',
-    block: 'start',
-  })
+  holdInView(section)
+  onCommunicationOpened?.()
 }, [
-  notificationNavigationRequest,
+  communicationRequest,
+  onCommunicationOpened,
   selectedNotification,
   changeFilter,
 ])
+
+// Reading something here lowers the numbers in the nav bar too.
+const unreadNotifications = notifications.unreadCount
+const seenUnread = useRef<string | null>(null)
+useEffect(() => {
+  if (unreadNotifications === null || totalUnreadMessages === null) return
+  const next = `${unreadNotifications} ${totalUnreadMessages}`
+  if (seenUnread.current !== null && seenUnread.current !== next) onUnreadChanged?.()
+  seenUnread.current = next
+}, [unreadNotifications, totalUnreadMessages, onUnreadChanged])
 
   const student = data?.student
 
@@ -340,11 +350,13 @@ changeFilter('ALL')
       k: 'Active memberships',
       v: data?.stats.activeMemberships ?? '—',
       bg: 'bg-lilac',
+      mini: 'card' as const,
     },
     {
       k: 'Upcoming events',
       v: eventStats?.upcoming ?? '—',
       bg: 'bg-butter',
+      mini: 'party' as const,
     },
     {
       k: 'Payments pending',
@@ -354,11 +366,13 @@ changeFilter('ALL')
             eventStats.pending
           : '—',
       bg: 'bg-rose-soft',
+      mini: 'money' as const,
     },
     {
   k: 'Unread notifications',
   v: notifications.unreadCount ?? '—',
   bg: 'bg-mint',
+  mini: 'bell' as const,
 },
   ]
 
@@ -457,17 +471,10 @@ changeFilter('ALL')
         <div className="min-w-0 space-y-14">
 
          <section>
-  <h2 className="mb-5 font-display text-4xl">
-    My memberships
-  </h2>
+  <SectionHeading title="My memberships" mini="lanyard" />
 
   {loading && (
-    <p
-      role="status"
-      className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2"
-    >
-      Loading memberships...
-    </p>
+    <WaitingRows count={2} label="Loading memberships" />
   )}
 
   {error && (
@@ -486,7 +493,7 @@ changeFilter('ALL')
       <EmptyScene
         scene="door"
         title="The door is open"
-        text="You have not joined a club yet."
+        text="Your first membership card will hang here."
       >
         <Btn onClick={onClubs}>Find a club</Btn>
       </EmptyScene>
@@ -549,6 +556,7 @@ changeFilter('ALL')
   key={`invitations:${account.id}`}
   recipientName={account.universityStudent?.fullName ?? student?.fullName}
   accessToken={accessToken}
+  registrations={eventRegistrations}
 />
 {/* Unified applications and payment section */}
 
@@ -559,7 +567,7 @@ changeFilter('ALL')
       applications={data.applications}
       onClub={onClub}
     >
-      {(selectedMonth, onEarliestMonthChange) =>
+      {(selectedMonth, onEarliestMonthChange, onOpenCountChange) =>
         eventRegistrations && (
           <StudentEventPaymentSummary
             key={account.id}
@@ -567,6 +575,7 @@ changeFilter('ALL')
             registrations={eventRegistrations}
             selectedMonth={selectedMonth}
             onEarliestMonthChange={onEarliestMonthChange}
+            onOpenCountChange={onOpenCountChange}
             onOpen={id => setPaymentSelection({ id })}
           />
         )
@@ -574,12 +583,15 @@ changeFilter('ALL')
     </MembershipApplications>
   ) : (
     eventRegistrations && (
-      <StudentEventPaymentSummary
-        key={account.id}
-        accessToken={accessToken}
-        registrations={eventRegistrations}
-        onOpen={id => setPaymentSelection({ id })}
-      />
+      <section>
+        <SectionHeading title="Event payments" mini="roll" walks />
+        <StudentEventPaymentSummary
+          key={account.id}
+          accessToken={accessToken}
+          registrations={eventRegistrations}
+          onOpen={id => setPaymentSelection({ id })}
+        />
+      </section>
     )
   )}
 </div>
@@ -604,7 +616,12 @@ changeFilter('ALL')
   id="dashboard-notifications"
   className="min-w-0 scroll-mt-24 lg:sticky lg:top-24 lg:self-start"
 >
-  <div className="mb-3 flex justify-end">
+  <div className="flex items-end justify-between px-4">
+    <Mini
+      key={panelMode}
+      name={panelMode === 'notifications' ? 'bell' : 'post'}
+      className="relative z-10 -mb-[7px] w-[100px]"
+    />
     <button
       type="button"
       onClick={switchCommunicationPanel}
@@ -614,7 +631,7 @@ changeFilter('ALL')
           : 'Show notifications'
       }
       aria-controls="dashboard-communication-panel"
-      className="relative flex items-center gap-3 rounded-full border border-ink/15 bg-card px-4 py-2.5 shadow-sm transition hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
+      className="relative mb-3 flex min-h-11 items-center gap-3 rounded-full bg-plum px-5 text-paper transition hover:bg-plum-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink"
     >
       <span className="relative">
         <Bell
@@ -622,8 +639,8 @@ changeFilter('ALL')
           aria-hidden="true"
           className={
             panelMode === 'notifications'
-              ? 'text-ink'
-              : 'text-ink-2/60'
+              ? 'text-paper'
+              : 'text-paper/60'
           }
         />
 
@@ -631,7 +648,7 @@ changeFilter('ALL')
           notifications.unreadCount > 0 && (
             <span
               aria-label={`${notifications.unreadCount} unread notifications`}
-              className="absolute -right-2 -top-2 rounded-full bg-rose px-1 text-[10px] font-bold text-white"
+              className="absolute -right-2.5 -top-2.5 min-w-[18px] rounded-full bg-rose px-1 text-center text-[11px] font-bold leading-[18px] text-white ring-[1.5px] ring-paper"
             >
               {notifications.unreadCount > 99
                 ? '99+'
@@ -642,7 +659,7 @@ changeFilter('ALL')
 
       <span
         aria-hidden="true"
-        className="h-5 w-px bg-ink/15"
+        className="h-5 w-px bg-paper/30"
       />
 
       <span className="relative">
@@ -651,8 +668,8 @@ changeFilter('ALL')
           aria-hidden="true"
           className={
             panelMode === 'messages'
-              ? 'text-ink'
-              : 'text-ink-2/60'
+              ? 'text-paper'
+              : 'text-paper/60'
           }
         />
 
@@ -660,7 +677,7 @@ changeFilter('ALL')
           totalUnreadMessages > 0 && (
             <span
               aria-label={`${totalUnreadMessages} unread messages`}
-              className="absolute -right-2 -top-2 rounded-full bg-mint px-1 text-[10px] font-bold text-ink"
+              className="absolute -right-2.5 -top-2.5 min-w-[18px] rounded-full bg-rose px-1 text-center text-[11px] font-bold leading-[18px] text-white ring-[1.5px] ring-paper"
             >
               {totalUnreadMessages > 99
                 ? '99+'
@@ -753,7 +770,7 @@ changeFilter('ALL')
         className="col-start-1 row-start-1 min-w-0 [backface-visibility:hidden] [transform:rotateY(180deg)]"
       >
         {panelMode === 'messages' && messagingDenied && (
-          <p role="alert" className="p-5 text-sm text-[#6e1630]">{messaging.error}</p>
+          <p role="alert" className="student-panel rounded-[26px] border border-ink/10 bg-card p-5 text-sm text-[#6e1630]">{messaging.error}</p>
         )}
         {panelMode === 'messages' && !messagingDenied && (
           <DashboardMessages

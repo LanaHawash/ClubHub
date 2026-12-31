@@ -1,14 +1,7 @@
-import {
-  GraduationCap,
-  IdCard,
-} from 'lucide-react'
 import { PersonPhoto } from './ClubAdminUI'
 
-import {
-  Btn,
-  Eyebrow,
-  Modal,
-} from '../components/PaymentUI'
+import { Modal } from '../components/PaymentUI'
+import { WindowBody, WindowFacts, WindowHead } from '../components/WindowParts'
 
 import type {
   ClubMember,
@@ -71,167 +64,44 @@ export default function ClubMemberDetailsModal({
   return (
     <Modal
       open={true}
+      flush
       onClose={onClose}
       wide
     >
-      <Eyebrow className="text-rose opacity-100">
-        Club member
-      </Eyebrow>
-
-      <div className="mt-5 flex flex-wrap items-center gap-4">
-
-        <PersonPhoto
-          name={member.fullName}
-          photoUrl={member.profilePhotoUrl}
-          seed={member.universityId}
-          size={84}
-        />
-
-        <div className="min-w-0 flex-1">
-
-          <h2 className="font-display text-4xl leading-tight">
-            {member.fullName}
-          </h2>
-
-          <p className="mt-1 font-mono text-xs text-ink-2">
-            {member.universityId}
-          </p>
-
-          <span
-            className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-semibold ${presentation.color}`}
-          >
-            {presentation.label}
-          </span>
-
+      <WindowHead
+        band="bg-lilac"
+        title={member.fullName}
+        sub={member.status === 'ACTIVE'
+          ? `Active member until ${formatDate(member.membership.expiresAt)}`
+          : member.status === 'UPCOMING'
+            ? `Member from ${formatDate(member.membership.activatedAt)}`
+            : `Membership ended on ${formatDate(member.membership.expiresAt)}`}
+      />
+      <WindowBody className="pt-5">
+        <div className="flex flex-wrap items-start gap-5">
+          <PersonPhoto
+            name={member.fullName}
+            photoUrl={member.profilePhotoUrl}
+            seed={member.universityId}
+            size={84}
+          />
+          <div className="min-w-0 flex-[1_1_300px]">
+            <WindowFacts
+              facts={[
+                ['University ID', member.universityId],
+                ['Email', member.email],
+                ['Major', member.major.name],
+                ['Faculty', member.major.faculty.name],
+                ['Club', clubName],
+                ['Membership number', member.membership.membershipNumber],
+                ['Member since', formatDate(member.firstMembershipAt)],
+                ['Current status', presentation.label],
+                ['Membership starts', formatDate(member.membership.activatedAt)],
+                ['Membership expires', formatDate(member.membership.expiresAt)],
+              ]}
+            />
+          </div>
         </div>
-
-      </div>
-
-      <div className="mt-6 rounded-2xl bg-paper p-5">
-
-        <h3 className="flex items-center gap-2 font-semibold">
-
-          <GraduationCap size={18} />
-
-          Academic information
-
-        </h3>
-
-        <dl className="mt-4 space-y-3 text-sm">
-
-          <div>
-            <dt className="text-xs text-ink-2">
-              University email
-            </dt>
-
-            <dd className="mt-1 break-all font-semibold">
-              {member.email}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-xs text-ink-2">
-              Faculty
-            </dt>
-
-            <dd className="mt-1 font-semibold">
-              {member.major.faculty.name}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-xs text-ink-2">
-              Major
-            </dt>
-
-            <dd className="mt-1 font-semibold">
-              {member.major.name}
-            </dd>
-          </div>
-
-        </dl>
-
-      </div>
-
-      <div className="mt-4 rounded-2xl bg-lilac/40 p-5">
-
-        <h3 className="flex items-center gap-2 font-semibold">
-
-          <IdCard size={18} />
-
-          Membership information
-
-        </h3>
-
-        <dl className="mt-4 grid gap-4 sm:grid-cols-2">
-
-          <div>
-            <dt className="text-xs text-ink-2">
-              Club
-            </dt>
-
-            <dd className="mt-1 font-semibold">
-              {clubName}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-xs text-ink-2">
-              Membership number
-            </dt>
-
-            <dd className="mt-1 break-all font-mono text-sm font-semibold">
-              {member.membership.membershipNumber}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-xs text-ink-2">
-              Member since
-            </dt>
-
-            <dd className="mt-1 text-sm font-semibold">
-              {formatDate(member.firstMembershipAt)}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-xs text-ink-2">
-              Current status
-            </dt>
-
-            <dd className="mt-1 text-sm font-semibold">
-              {presentation.label}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-xs text-ink-2">
-              Membership starts
-            </dt>
-
-            <dd className="mt-1 text-sm font-semibold">
-              {formatDate(
-                member.membership.activatedAt,
-              )}
-            </dd>
-          </div>
-
-          <div>
-            <dt className="text-xs text-ink-2">
-              Membership expires
-            </dt>
-
-            <dd className="mt-1 text-sm font-semibold">
-              {formatDate(
-                member.membership.expiresAt,
-              )}
-            </dd>
-          </div>
-
-        </dl>
-
-      </div>
 
       <div className="mt-6">
 
@@ -253,15 +123,15 @@ export default function ClubMemberDetailsModal({
 
                 <div className="min-w-0">
 
-                  <p className="font-mono text-xs font-semibold">
+                  <p className="font-semibold">
                     {period.membershipNumber}
                   </p>
 
-                  <p className="mt-1 text-xs text-ink-2">
+                  <p className="text-[15px] text-ink-2">
 
                     {formatDate(period.activatedAt)}
 
-                    {' — '}
+                    {' to '}
 
                     {formatDate(period.expiresAt)}
 
@@ -270,7 +140,7 @@ export default function ClubMemberDetailsModal({
                 </div>
 
                 <span
-                  className={`rounded-full px-3 py-1 text-xs font-semibold ${status.color}`}
+                  className={`rounded-full px-3 py-1 text-sm font-semibold ${status.color}`}
                 >
                   {status.label}
                 </span>
@@ -283,14 +153,7 @@ export default function ClubMemberDetailsModal({
 
       </div>
 
-      <Btn
-        type="button"
-        className="mt-6 w-full"
-        onClick={onClose}
-      >
-        Close
-      </Btn>
-
+      </WindowBody>
     </Modal>
   )
 }

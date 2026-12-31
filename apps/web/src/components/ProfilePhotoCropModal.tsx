@@ -8,11 +8,14 @@ import {
   Plus,
 } from 'lucide-react'
 
+import { Modal } from './PaymentUI'
 import {
-  Btn,
-  Eyebrow,
-  Modal,
-} from './PaymentUI'
+  WindowBody,
+  WindowButton,
+  WindowError,
+  WindowFoot,
+  WindowHead,
+} from './WindowParts'
 
 import {
   cropProfilePhoto,
@@ -95,19 +98,11 @@ useEffect(() => {
   return (
     <Modal
       open={true}
+      flush
       onClose={handleClose}
     >
-      <Eyebrow>
-        Profile photo
-      </Eyebrow>
-
-      <h2 className="mb-2 mt-2 font-display text-4xl">
-        Adjust your photo
-      </h2>
-
-      <p className="mb-5 text-sm text-ink-2">
-        Drag and zoom to position your face.
-      </p>
+      <WindowHead title="Place your photo" sub="Drag and zoom until your face is in the middle." />
+      <WindowBody>
 
       <div className="relative aspect-square w-full overflow-hidden rounded-2xl bg-ink">
 
@@ -141,7 +136,7 @@ useEffect(() => {
               Math.max(1, current - 0.1),
             )
           }}
-          className="grid size-9 shrink-0 place-items-center rounded-full bg-paper-2 disabled:opacity-40"
+          className="grid size-11 shrink-0 place-items-center rounded-full bg-paper-2 disabled:opacity-40"
           aria-label="Zoom out"
         >
           <Minus size={18} />
@@ -169,7 +164,7 @@ useEffect(() => {
               Math.min(4, current + 0.1),
             )
           }}
-          className="grid size-9 shrink-0 place-items-center rounded-full bg-paper-2 disabled:opacity-40"
+          className="grid size-11 shrink-0 place-items-center rounded-full bg-paper-2 disabled:opacity-40"
           aria-label="Zoom in"
         >
           <Plus size={18} />
@@ -177,42 +172,25 @@ useEffect(() => {
 
       </div>
 
-      {error && (
-        <p
-          role="alert"
-          className="mt-4 rounded-xl bg-rose-soft p-3 text-sm text-ink"
-        >
-          {error}
-        </p>
-      )}
+      {error && <WindowError>{error}</WindowError>}
 
-      <div className="mt-6 flex gap-3">
-
-        <Btn
-          type="button"
-          disabled={saving}
-          onClick={handleClose}
-          className="flex-1"
-          v="rose"
-        >
+      <WindowFoot>
+        <WindowButton tone="ghost" disabled={saving} onClick={handleClose}>
           Cancel
-        </Btn>
+        </WindowButton>
 
-        <Btn
-          type="button"
+        <WindowButton
           disabled={saving || !croppedArea}
           onClick={() => {
             void handleSave()
           }}
-          className="flex-1"
         >
           {saving
             ? 'Saving...'
             : 'Save photo'}
-        </Btn>
-
-      </div>
-
+        </WindowButton>
+      </WindowFoot>
+      </WindowBody>
     </Modal>
   )
 }

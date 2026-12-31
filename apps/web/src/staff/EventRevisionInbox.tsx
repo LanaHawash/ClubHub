@@ -1,3 +1,4 @@
+import Mini from '../components/Mini'
 import {
   useCallback,
   useEffect,
@@ -98,7 +99,11 @@ function DecisionInbox({
         </div>
       )}
       {!loading && !error && items.length === 0 && (
-        <p className="px-1 py-4 text-ink-2">No event changes need your answer.</p>
+        <div className="flex flex-col items-center rounded-[26px] border border-ink/10 bg-card px-6 pb-11 pt-10 text-center">
+          <Mini name="calendar" className="w-[250px] max-w-full" />
+          <p className="mt-[18px] font-display text-[40px] leading-none">Every event is settled</p>
+          <p className="mt-2 text-ink-2">No event changes need your answer.</p>
+        </div>
       )}
       {items.length > 0 && (
         <ul className="space-y-3">

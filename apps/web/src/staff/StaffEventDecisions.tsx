@@ -1,9 +1,11 @@
 import { useCallback, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
 
 import { getActiveEventRevision, getEventApprovalHistory } from '../api/events'
 import type { EventCancellationRequest } from '../api/eventCancellation.types'
 import type { EventApproval, ManagementEvent } from '../api/events.types'
 import Asleep from '../components/regulars/Asleep'
+import { WindowButton, WindowChoices, WindowFoot, WindowPoints } from '../components/WindowParts'
 import { useEventAdminResource } from '../hooks/useEventAdminResource'
 import { isAwaitingDeanshipDecision, useEventCancellation } from '../hooks/useEventCancellation'
 import { useEventRevisionDecision } from '../hooks/useEventRevisionDecision'
@@ -46,6 +48,9 @@ export function CancelDialog({ open, cancellation, registered, onClose }: {
     <AdminDialog
       open={open}
       title={deanship ? 'Cancel this event?' : 'Recommend cancelling?'}
+      kind={deanship ? 'care' : 'ask'}
+      character={deanship ? 'bell' : 'post'}
+      sub={deanship ? 'This cannot be undone.' : 'The Deanship reads your reason and makes the final decision.'}
       onClose={() => { if (!busy) onClose() }}
     >
       <form
@@ -59,11 +64,9 @@ export function CancelDialog({ open, cancellation, registered, onClose }: {
           if (await (deanship ? submitDirectCancellation(true) : submitRequest(true))) onClose()
         }}
       >
-        <p>
-          {deanship
-            ? `${students} Everyone who paid gets their money back. This cannot be undone.`
-            : 'The Deanship reads your reason and makes the final decision.'}
-        </p>
+        {deanship && (
+          <WindowPoints points={[['users', students], ['cash', 'Everyone who paid gets their money back.']]} />
+        )}
         <div className="mt-4">
           <AdminField label="Reason" error={missing && !text.trim() ? 'Write the reason first.' : undefined}>
             <textarea
@@ -78,12 +81,12 @@ export function CancelDialog({ open, cancellation, registered, onClose }: {
           </AdminField>
         </div>
         {actionError && <AdminMessage failed className="mt-3">{actionError}</AdminMessage>}
-        <div className="mt-4 flex flex-wrap gap-2.5">
-          <Pill type="submit" className="!bg-rose" disabled={busy}>
+        <WindowChoices>
+          <WindowButton tone="ghost" disabled={busy} onClick={onClose}>Go back</WindowButton>
+          <WindowButton type="submit" tone={deanship ? 'rose' : 'navy'} disabled={busy}>
             {busy ? 'Saving…' : deanship ? 'Cancel the event' : 'Send to the Deanship'}
-          </Pill>
-          <Pill tone="ghost" disabled={busy} onClick={onClose}>Go back</Pill>
-        </div>
+          </WindowButton>
+        </WindowChoices>
       </form>
     </AdminDialog>
   )
@@ -225,22 +228,24 @@ function Change({ accessToken, event, revisionId, onChanged }: {
       </section>
       {success && <AdminMessage className="mt-4">Your answer was saved.</AdminMessage>}
 
-      <AdminDialog open={open} title="The change they want" onClose={() => { if (!busy) setOpen(false) }}>
-        <p className="-mt-3 text-ink-2">{event.title}</p>
+      <AdminDialog open={open} title="The change they want" sub={event.title} onClose={() => { if (!busy) setOpen(false) }}>
         {loading && !revision && <p role="status" className="mt-4">Loading the change…</p>}
         {error && <LoadFailed message={error} onRetry={refresh} />}
         {revision && rows.length === 0 && <p className="mt-4">The plan is the same as the published event.</p>}
-        <dl className="mt-3.5">
+        <dl className="grid gap-2.5">
           {rows.map(row => (
-            <div key={row.label} className="border-t border-[#e3b42f] py-3">
-              <dt className="font-bold">{row.label}</dt>
-              <dd className="mt-1 break-words text-ink-2"><span className="sr-only">Now: </span><s>{row.now}</s></dd>
-              <dd className="mt-0.5 break-words text-[17px] font-semibold"><span className="sr-only">New: </span>{row.next}</dd>
+            <div key={row.label} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[18px] bg-paper px-4 py-3.5">
+              <dt className="w-full text-sm font-bold">{row.label}</dt>
+              <dd className="min-w-0 break-words text-ink-2"><span className="sr-only">Now: </span><s>{row.now}</s></dd>
+              <dd className="flex min-w-0 items-center gap-3 break-words font-semibold">
+                <ChevronRight size={16} className="shrink-0" aria-hidden="true" />
+                <span className="min-w-0"><span className="sr-only">New: </span>{row.next}</span>
+              </dd>
             </div>
           ))}
         </dl>
         {revision?.note && (
-          <p className="mt-2 whitespace-pre-wrap break-words rounded-2xl bg-paper-2 px-4 py-3">{revision.note}</p>
+          <p className="mt-2 whitespace-pre-wrap break-words rounded-2xl bg-paper px-4 py-3">{revision.note}</p>
         )}
         {revision && (
           <ul aria-label="Who decides" className="mt-3 flex flex-wrap gap-2">
@@ -269,10 +274,10 @@ function Change({ accessToken, event, revisionId, onChanged }: {
         )}
         {actionError && <AdminMessage failed className="mt-3">{actionError}</AdminMessage>}
         {canReview && (
-          <div className="mt-4 flex flex-wrap gap-2.5">
-            <Pill disabled={busy} onClick={() => void answer('APPROVE')}>{busy ? 'Saving…' : 'Approve the change'}</Pill>
-            <Pill tone="ghost" disabled={busy} onClick={() => void answer('REJECT')}>Decline</Pill>
-          </div>
+          <WindowFoot>
+            <WindowButton tone="ghost" disabled={busy} onClick={() => void answer('REJECT')}>Decline</WindowButton>
+            <WindowButton disabled={busy} onClick={() => void answer('APPROVE')}>{busy ? 'Saving…' : 'Approve the change'}</WindowButton>
+          </WindowFoot>
         )}
       </AdminDialog>
     </>

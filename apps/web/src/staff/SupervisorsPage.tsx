@@ -2,6 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
 import { useSupervisorClubs } from '../hooks/useSupervisorClubs'
 import { useConfirmation } from '../components/ConfirmationProvider'
+import { WindowButton, WindowError, WindowFoot } from '../components/WindowParts'
+import { adminInput } from '../utils/clubAdminFormat'
+import { AdminDialog, AdminField, PersonPhoto, Pill } from './ClubAdminUI'
 type Supervisor = {
   id: string
   fullName: string
@@ -27,6 +30,8 @@ type Props = {
 export default function SupervisorsPage({ accessToken }: Props) {
   const confirmAction = useConfirmation()
 
+  // On a phone the form opens from its button, so the list comes first.
+  const [formOpen, setFormOpen] = useState(false)
   const [supervisors, setSupervisors] = useState<Supervisor[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -214,20 +219,23 @@ export default function SupervisorsPage({ accessToken }: Props) {
   const isActive = supervisor.account.status === 'ACTIVE'
   const nextStatus = isActive ? 'DISABLED' : 'ACTIVE'
 
-  const confirmed = await confirmAction(
-  isActive
-    ? `Deactivate ${supervisor.fullName}? This supervisor will no longer be able to sign in.`
-    : `Reactivate ${supervisor.fullName}? This supervisor will be able to sign in again.`,
-  {
-    title: isActive
-      ? 'Deactivate supervisor?'
-      : 'Reactivate supervisor?',
-    confirmLabel: isActive
-      ? 'Deactivate'
-      : 'Reactivate',
-    destructive: isActive,
-  },
-)
+  const confirmed = (isActive
+    ? await confirmAction(`${supervisor.fullName} can no longer sign in. You can reactivate them later.`, {
+    kind: 'care',
+    character: 'lanyard',
+    title: 'Deactivate this supervisor?',
+    cancelLabel: 'Keep active',
+    confirmLabel: 'Deactivate',
+    name: supervisor.fullName,
+  })
+    : await confirmAction(`${supervisor.fullName} can sign in again.`, {
+    kind: 'good',
+    character: 'lanyard',
+    title: 'Reactivate this supervisor?',
+    cancelLabel: 'Not now',
+    confirmLabel: 'Reactivate',
+    name: supervisor.fullName,
+  }))
 
   if (!confirmed) return
 
@@ -357,7 +365,18 @@ function handleCloseEdit() {
         </p>
       </div>
       {/* FIGMA: NEW SUPERVISOR */}
-      <div className="mb-8 rounded-3xl border border-ink/10 bg-card p-6 sm:p-8">
+      <Pill
+        className="mb-4 w-full sm:hidden"
+        aria-expanded={formOpen}
+        aria-controls="new-supervisor"
+        onClick={() => setFormOpen(open => !open)}
+      >
+        <Plus size={17} aria-hidden="true" /> New supervisor
+      </Pill>
+      <div
+        id="new-supervisor"
+        className={`mb-8 rounded-3xl border border-ink/10 bg-card p-5 sm:block sm:p-8 ${formOpen ? '' : 'hidden'}`}
+      >
 
         <div className="mb-6">
           <h2 className="font-display text-3xl">
@@ -490,7 +509,50 @@ function handleCloseEdit() {
     {statusError}
   </div>
 )}
-      <div className="relative overflow-x-auto rounded-3xl border border-ink/10 bg-card">
+      <div className="grid gap-3 sm:hidden">
+        {loading && <p role="status" className="py-4 text-ink-2">Loading supervisors...</p>}
+        {!loading && error && <p role="alert" className="py-4 text-rose">{error}</p>}
+        {!loading && !error && supervisors.length === 0 && (
+          <p className="py-4 text-ink-2">No supervisors have been created yet.</p>
+        )}
+        {!loading && !error && supervisors.map((supervisor) => {
+          const active = supervisor.account.status === 'ACTIVE'
+          return (
+            <article key={supervisor.id} className="rounded-3xl border border-ink/10 bg-card p-4">
+              <div className="flex items-start gap-3.5">
+                <PersonPhoto name={supervisor.fullName} seed={supervisor.id} size={48} />
+                <div className="min-w-0 flex-1">
+                  <h2 className="break-words text-lg font-semibold leading-snug">{supervisor.fullName}</h2>
+                  <p className="break-all text-[15px] text-ink-2">{supervisor.account.email}</p>
+                  <p className="text-[15px] text-ink-2">{supervisor.faculty.name}</p>
+                </div>
+                {!active && (
+                  <span className="shrink-0 rounded-full bg-ink/10 px-3 py-1 text-xs font-semibold text-ink-2">
+                    Deactivated
+                  </span>
+                )}
+              </div>
+              <p className="mt-3 text-[15px]">{assignedClubs.textFor(supervisor.id)}</p>
+              <div className="mt-4 grid grid-cols-2 gap-2.5">
+                <Pill tone="ghost" disabled={updatingSupervisorId !== null} onClick={() => handleOpenEdit(supervisor)}>
+                  Edit
+                </Pill>
+                <Pill
+                  tone={active ? 'ghost' : undefined}
+                  className={active ? '!text-rose' : ''}
+                  disabled={updatingSupervisorId !== null}
+                  onClick={() => void handleUpdateStatus(supervisor)}
+                >
+                  {updatingSupervisorId === supervisor.id
+                    ? 'Updating...'
+                    : active ? 'Deactivate' : 'Reactivate'}
+                </Pill>
+              </div>
+            </article>
+          )
+        })}
+      </div>
+      <div className="relative hidden overflow-x-auto rounded-3xl border border-ink/10 bg-card sm:block">
 
         <table className="w-full min-w-[38rem] text-left text-sm">
 
@@ -606,94 +668,59 @@ function handleCloseEdit() {
         </table>
       </div>
 
-      {editingSupervisor && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-ink/60 p-4"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) handleCloseEdit()
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') handleCloseEdit()
-          }}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="edit-supervisor-title"
-            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-paper p-6 shadow-2xl sm:p-8"
-          >
-            <p className="mb-2 font-mono text-xs uppercase tracking-widest text-rose">
-              Supervisor management
-            </p>
-            <h2 id="edit-supervisor-title" className="font-display text-3xl text-ink">
-              Edit supervisor
-            </h2>
-            <p className="mt-2 text-sm text-ink-2">Update the supervisor's account information.</p>
-            <form onSubmit={handleSaveEdit} className="mt-6 space-y-4">
-              <label className="block">
-                <span className="mb-2 block text-sm font-semibold">Full name</span>
-                <input
-                  autoFocus
-                  type="text"
-                  value={editName}
-                  onChange={(event) => setEditName(event.target.value)}
-                  required
-                  disabled={savingEdit}
-                  className="w-full rounded-xl border border-line bg-card px-4 py-3 outline-none focus:border-plum focus:ring-2 focus:ring-plum/20"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-2 block text-sm font-semibold">Email</span>
-                <input
-                  type="email"
-                  value={editEmail}
-                  onChange={(event) => setEditEmail(event.target.value)}
-                  required
-                  disabled={savingEdit}
-                  className="w-full rounded-xl border border-line bg-card px-4 py-3 outline-none focus:border-plum focus:ring-2 focus:ring-plum/20"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-2 block text-sm font-semibold">Faculty</span>
-                <select
-                  value={editFacultyId}
-                  onChange={(event) => setEditFacultyId(event.target.value)}
-                  required
-                  disabled={savingEdit}
-                  className="w-full rounded-xl border border-line bg-card px-4 py-3 outline-none focus:border-plum focus:ring-2 focus:ring-plum/20"
-                >
-                  <option value="">Select a faculty</option>
-                  {faculties.map((faculty) => (
-                    <option key={faculty.id} value={faculty.id}>{faculty.name}</option>
-                  ))}
-                </select>
-              </label>
-              {editError && (
-                <p role="alert" className="rounded-xl bg-rose/10 p-4 text-sm text-rose">
-                  {editError}
-                </p>
-              )}
-              <div className="flex justify-end gap-3 pt-4">
-                <button
-                  type="button"
-                  onClick={handleCloseEdit}
-                  disabled={savingEdit}
-                  className="rounded-full border border-ink/20 px-6 py-3 text-sm font-semibold hover:bg-ink/5 disabled:opacity-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingEdit || faculties.length === 0}
-                  className="rounded-full bg-ink px-6 py-3 text-sm font-semibold text-paper hover:bg-plum-2 disabled:opacity-50"
-                >
-                  {savingEdit ? 'Saving...' : 'Save changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <AdminDialog
+        open={editingSupervisor !== null}
+        title="Edit supervisor"
+        sub={editingSupervisor?.fullName}
+        onClose={handleCloseEdit}
+      >
+        <form onSubmit={handleSaveEdit} className="space-y-4">
+          <AdminField label="Full name">
+            <input
+              autoFocus
+              type="text"
+              value={editName}
+              onChange={(event) => setEditName(event.target.value)}
+              required
+              disabled={savingEdit}
+              className={`${adminInput} w-full`}
+            />
+          </AdminField>
+          <AdminField label="Email">
+            <input
+              type="email"
+              value={editEmail}
+              onChange={(event) => setEditEmail(event.target.value)}
+              required
+              disabled={savingEdit}
+              className={`${adminInput} w-full`}
+            />
+          </AdminField>
+          <AdminField label="Faculty">
+            <select
+              value={editFacultyId}
+              onChange={(event) => setEditFacultyId(event.target.value)}
+              required
+              disabled={savingEdit}
+              className={`${adminInput} w-full`}
+            >
+              <option value="">Select a faculty</option>
+              {faculties.map((faculty) => (
+                <option key={faculty.id} value={faculty.id}>{faculty.name}</option>
+              ))}
+            </select>
+          </AdminField>
+          {editError && <WindowError>{editError}</WindowError>}
+          <WindowFoot>
+            <WindowButton tone="ghost" onClick={handleCloseEdit} disabled={savingEdit}>
+              Cancel
+            </WindowButton>
+            <WindowButton type="submit" disabled={savingEdit || faculties.length === 0}>
+              {savingEdit ? 'Saving…' : 'Save changes'}
+            </WindowButton>
+          </WindowFoot>
+        </form>
+      </AdminDialog>
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import { PageWaiting } from '../components/PageLoading'
 import {
   type ReactNode,
   useCallback,
@@ -6,7 +7,7 @@ import {
   useState,
 } from 'react'
 
-import { ArrowLeft, Bell, Pencil } from 'lucide-react'
+import { ArrowLeft, Bell, CheckCheck, ChevronRight, Pencil } from 'lucide-react'
 
 import {
   getManagedEvent,
@@ -285,9 +286,7 @@ const [linkVersion, setLinkVersion] =
       <>
         {back}
 
-        <p role="status" className="text-ink-2">
-          Loading event…
-        </p>
+        <PageWaiting page="staff" />
       </>
     )
   }
@@ -415,14 +414,13 @@ async function saveLink(
   }
 if (
   normalized === null &&
-  !(await confirmAction(
-    'Remove the meeting link from this event?',
-    {
-      title: 'Remove meeting link?',
-      confirmLabel: 'Remove',
-      destructive: true,
-    },
-  ))
+  !(await confirmAction('Students will not see a link until you add a new one.', {
+    kind: 'care',
+    character: 'dust',
+    title: 'Remove the meeting link?',
+    cancelLabel: 'Keep link',
+    confirmLabel: 'Remove link',
+  }))
 ) {
   return
 }
@@ -722,22 +720,28 @@ linkLock.current = true
       >
         <div className="flex flex-col gap-3">
           {([
-            ['details', 'Name, description or photo', 'Saves right away'],
-            ['plan', 'Date, place, seats or co-hosts', 'Needs approval first'],
-          ] as const).map(([target, label, note]) => (
+            ['details', 'Name, description or photo', 'Saves right away', Pencil, 'bg-mint'],
+            ['plan', 'Date, place, seats or co-hosts', 'Needs approval first', CheckCheck, 'bg-butter'],
+          ] as const).map(([target, label, note, Icon, tone]) => (
             <button
               key={target}
               type="button"
               disabled={target === 'details' && Boolean(e.registrationFrozenAt)}
               onClick={() => setWindow(target)}
-              className="admin-lift rounded-[20px] border border-ink/20 px-5 py-4 text-left disabled:cursor-not-allowed disabled:opacity-50"
+              className="admin-lift flex items-center gap-4 rounded-[20px] border border-ink/20 px-5 py-4 text-left disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <strong className="block text-lg">{label}</strong>
-              <span className="mt-0.5 block text-ink-2">
-                {target === 'details' && e.registrationFrozenAt
-                  ? 'Not while a change is waiting for approval'
-                  : note}
+              <span className={cx('grid size-11 shrink-0 place-items-center rounded-full', tone)}>
+                <Icon size={19} aria-hidden="true" />
               </span>
+              <span className="min-w-0 flex-1">
+                <strong className="block text-lg leading-snug">{label}</strong>
+                <span className="mt-0.5 block text-ink-2">
+                  {target === 'details' && e.registrationFrozenAt
+                    ? 'Not while a change is waiting for approval'
+                    : note}
+                </span>
+              </span>
+              <ChevronRight size={18} className="shrink-0" aria-hidden="true" />
             </button>
           ))}
         </div>
@@ -782,7 +786,7 @@ linkLock.current = true
           <p role="status" className="mb-3 text-sm text-ink-2">Loading registrations…</p>
         )}
         {live && (
-          <div className="mb-4 flex flex-wrap gap-3.5">
+          <div className="mb-4 flex flex-wrap gap-3.5 max-sm:grid max-sm:grid-cols-2 max-sm:gap-2.5">
             {e.registrationOpen && (
               <Figure label="Registered" value={taken ?? '—'} tone="bg-lilac text-plum"
                 note={unlimited ? 'no seat limit' : `of ${e.capacity} seats`}

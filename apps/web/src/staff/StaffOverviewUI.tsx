@@ -34,14 +34,14 @@ export default function StaffOverviewUI({
   const waitingId = useId()
   const { items, loading, error: requestsError, refresh } = requests
   const tones = ['border border-ink/10 bg-card', 'bg-lilac text-plum', 'bg-mint text-[#16342a]']
-  const box = 'min-w-0 rounded-3xl px-[22px] py-5'
+  const box = 'min-w-0 rounded-3xl px-4 py-4 sm:px-[22px] sm:py-5'
   const number = 'mt-3.5 block font-display text-5xl leading-none'
 
   return (
     <>
       <AdminHead eyebrow={eyebrow} title="Good to see you," em={hello} />
 
-      <div className="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mt-7 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <button
           type="button"
           onClick={onOpenApprovals}

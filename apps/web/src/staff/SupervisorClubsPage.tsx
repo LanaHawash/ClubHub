@@ -1,3 +1,4 @@
+import { WaitingClubs } from '../components/PageLoading'
 import EmptyScene from '../components/EmptyScene'
 import {
   useEffect,
@@ -348,9 +349,7 @@ const [selectedClubId, setSelectedClubId] =
 
   if (loading) {
     return (
-      <p role="status" className="text-ink-2">
-        Loading your clubs...
-      </p>
+      <WaitingClubs count={3} />
     )
   }
 

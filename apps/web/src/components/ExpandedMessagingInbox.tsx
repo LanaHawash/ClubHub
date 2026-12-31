@@ -4,7 +4,12 @@ import {
   useState,
 } from 'react'
 
+import { ArrowLeft } from 'lucide-react'
+
+import { cx } from '../utils/uiStyles'
+import { ClubTile } from './DashboardParts'
 import EmptyScene from './EmptyScene'
+import Cans from './regulars/Cans'
 import ExpandedMessagingConversation from './ExpandedMessagingConversation'
 
 import {
@@ -42,6 +47,8 @@ type Props = {
   scope: StaffMessagingScope
   onChanged?: () => void
   initialConversation?: ClubConversation | null
+  /** The student's side panel: one fixed height, contacts fold to a rail. */
+  panel?: boolean
 }
 
 type ContactClubTarget = {
@@ -63,6 +70,7 @@ type InboxItem = {
   lastMessage: string | null
   updatedAt: string | null
   readOnly?: boolean
+  clubId?: string
 }
 
 type Selection = {
@@ -81,6 +89,25 @@ function inboxTargetKey(target: InboxTarget) {
   }
 
   return expandedConversationKey(target)
+}
+
+function ContactTile({ item, active = false }: { item: InboxItem; active?: boolean }) {
+  const person = item.target.kind === 'PRIVATE'
+  return (
+    <ClubTile
+      id={item.target.kind === 'CONTACT_CLUB'
+        ? item.clubId ?? item.key
+        : item.target.kind === 'GROUP'
+          ? item.target.clubId
+          : item.key}
+      name={item.title}
+      className={cx(
+        'size-11 text-[15px]',
+        person ? 'rounded-full' : 'rounded-[14px]',
+        active && 'shadow-[0_0_0_3px_var(--color-card),0_0_0_5px_var(--color-rose)]',
+      )}
+    />
+  )
 }
 
 function contextLabel(
@@ -120,6 +147,7 @@ function InboxContent({
   scope,
   onChanged,
   initialConversation = null,
+  panel = false,
 }: Props) {
   const [page, setPage] = useState(1)
 
@@ -368,6 +396,7 @@ useEffect(() => {
         conversation.lastMessage?.createdAt ??
         conversation.updatedAt,
       readOnly: conversation.readOnly,
+      clubId: conversation.club.id,
     }
   })
 
@@ -479,42 +508,8 @@ const hasError =
   Boolean(groups.error) ||
   Boolean(contactConversations.error)
 
-  return (
-    <div className="min-w-0 space-y-4">
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-2xl">
-          Messages
-        </h2>
-
-        {canCompose && (
-          <button
-            type="button"
-            disabled={creating}
-            onClick={() => {
-              setSelected(null)
-              setComposing(true)
-              setSearch('')
-              setRecipientCursor(undefined)
-              setActionError(null)
-            }}
-            className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-          >
-            New message
-          </button>
-        )}
-      </div>
-
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
-
-        <section
-          aria-label="Conversation list"
-          className={`min-w-0 space-y-3 rounded-2xl border border-ink/10 bg-card p-3 ${
-            selected || composing
-              ? 'hidden lg:block'
-              : ''
-          }`}
-        >
+  const listErrors = (
+    <>
           {conversations.error && (
             <p role="alert" className="text-sm text-[#6e1630]">
               {conversations.error}
@@ -544,82 +539,11 @@ const hasError =
             </button>
           )}
 
-          {loading && items.length === 0 && (
-            <p role="status" className="p-3 text-sm text-ink-2">
-              Loading conversations…
-            </p>
-          )}
+    </>
+  )
 
-          {!loading &&
-            !hasError &&
-            items.length === 0 && (
-              <EmptyScene
-                scene="cans"
-                size="sm"
-                bare
-                title="No conversations yet"
-                text="Your conversations will appear here."
-              />
-            )}
-
-          {items.map(item => {
-            const active =
-              selected !== null &&
-              inboxTargetKey(
-                selected.target,
-                ) === item.key
-
-            return (
-              <button
-                key={item.key}
-                type="button"
-                aria-pressed={active}
-                onClick={() =>
-                  selectConversation(item)
-                }
-                className={`block w-full min-w-0 rounded-xl border p-3 text-left ${
-                  active
-                    ? 'border-ink/20 bg-mint'
-                    : 'border-transparent bg-paper-2 hover:border-ink/20'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">
-                    {item.title}
-                  </span>
-
-                  {item.unreadCount > 0 && (
-                    <span
-                      aria-label={`${item.unreadCount} unread messages`}
-                      className="shrink-0 rounded-full bg-ink px-2 py-1 text-xs font-semibold text-white"
-                    >
-                      {item.unreadCount > 99
-                        ? '99+'
-                        : item.unreadCount}
-                    </span>
-                  )}
-                </div>
-
-                <p className="mt-1 text-xs text-ink-2">
-                  {item.subtitle}
-                </p>
-                {item.lastMessage !== null && (
-  <p
-    dir="auto"
-    className="mt-2 truncate text-sm text-ink-2"
-  >
-    {item.lastMessage}
-  </p>
-)}
-
-               {item.readOnly && (
-                <span className="mt-2 inline-block rounded-full bg-ink/10 px-2 py-1 text-xs font-semibold">
-                    Read-only
-                </span>
-                )}
-              </button>
-            )
-          })}
+  const listPagers = (
+    <>
 {canUseGroups &&
   !contactConversations.error &&
   contactConversations.data &&
@@ -702,6 +626,276 @@ const hasError =
               </button>
             </div>
           )}
+    </>
+  )
+
+  if (panel) {
+    const talking = selected && (
+      selected.target.kind === 'CONTACT_CLUB' ? (
+        <>
+          <h3 className="text-[17px] font-bold leading-tight [overflow-wrap:anywhere]">
+            {selected.title}
+          </h3>
+          <div className="mt-2 min-h-0 flex-1">
+            <MessagingConversation
+              key={inboxTargetKey(selected.target)}
+              panel
+              accessToken={accessToken}
+              context={selected.target.context}
+              conversationId={selected.target.conversationId}
+              onChanged={refresh}
+            />
+          </div>
+        </>
+      ) : (
+        <ExpandedMessagingConversation
+          panel
+          accessToken={accessToken}
+          accountId={accountId}
+          target={selected.target}
+          title={selected.title}
+          onChanged={refresh}
+        />
+      )
+    )
+
+    return (
+      <section className="student-panel flex min-w-0 flex-col overflow-hidden rounded-[26px] border border-ink/10 bg-card p-5">
+        {selected ? (
+          <div className="anim-rise flex min-h-0 flex-1 gap-3.5">
+            <div className="no-scrollbar -mx-1.5 -mt-1.5 flex w-[62px] shrink-0 flex-col items-center gap-3 overflow-y-auto overscroll-contain px-1.5 pb-1.5 pt-1.5">
+              <button
+                type="button"
+                aria-label="Back to messages"
+                title="Back to messages"
+                onClick={() => {
+                  setSelected(null)
+                  setActionError(null)
+                  refresh()
+                }}
+                className="grid size-11 shrink-0 place-items-center rounded-full border border-ink transition hover:bg-paper-2"
+              >
+                <ArrowLeft size={17} aria-hidden="true" />
+              </button>
+
+              {items.map(item => {
+                const active = inboxTargetKey(selected.target) === item.key
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    aria-pressed={active}
+                    aria-label={`${item.title}, ${item.subtitle}`}
+                    title={`${item.title}, ${item.subtitle}`}
+                    onClick={() => selectConversation(item)}
+                    className="relative shrink-0"
+                  >
+                    <ContactTile item={item} active={active} />
+                    {item.unreadCount > 0 && (
+                      <span className="absolute -right-1.5 -top-1.5 min-w-5 rounded-full bg-rose px-1 text-center text-xs font-bold leading-5 text-white">
+                        {item.unreadCount > 99 ? '99+' : item.unreadCount}
+                      </span>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+
+            <div role="region" aria-label="Conversation" className="flex min-w-0 flex-1 flex-col">
+              {talking}
+            </div>
+          </div>
+        ) : (
+          <>
+            <h2 className="font-display text-[32px] leading-none">Messages</h2>
+
+            <div className="mt-2 space-y-2 empty:hidden">{hasError && listErrors}</div>
+
+            {loading && items.length === 0 && (
+              <p role="status" className="py-3 text-sm text-ink-2">
+                Loading conversations…
+              </p>
+            )}
+
+            {!loading && !hasError && items.length === 0 ? (
+              <EmptyScene
+                scene="cans"
+                bare
+                className="flex-1 justify-center"
+                title="No conversations yet"
+              />
+            ) : (
+              <>
+                <div
+                  role="region"
+                  aria-label="Conversation list"
+                  tabIndex={0}
+                  className="gold-scroll -mx-2 mt-2.5 min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain"
+                >
+                  {items.map(item => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => selectConversation(item)}
+                      className="flex min-h-[60px] w-full items-center gap-3 rounded-2xl p-2 text-left transition hover:bg-paper-2"
+                    >
+                      <ContactTile item={item} />
+                      <span className="min-w-0 flex-1 leading-tight">
+                        <strong className="block truncate">{item.title}</strong>
+                        <span className="block truncate text-[13px] text-ink-2">{item.subtitle}</span>
+                        {item.lastMessage !== null && (
+                          <span dir="auto" className="block truncate text-[13px] text-ink-2">
+                            {item.lastMessage}
+                          </span>
+                        )}
+                      </span>
+                      {item.readOnly && (
+                        <span className="shrink-0 rounded-full bg-paper-2 px-2.5 py-1 text-xs font-semibold">
+                          Read-only
+                        </span>
+                      )}
+                      {item.unreadCount > 0 && (
+                        <span
+                          aria-label={`${item.unreadCount} unread messages`}
+                          className="min-w-6 shrink-0 rounded-full bg-rose px-1.5 text-center text-[13px] font-bold leading-6 text-white"
+                        >
+                          {item.unreadCount > 99 ? '99+' : item.unreadCount}
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                  <div className="space-y-2 px-2 empty:hidden">{listPagers}</div>
+                </div>
+
+                {items.length > 0 && (
+                  <div className="flex items-center gap-3.5 border-t border-ink/10 pt-3">
+                    <div className="w-[150px] shrink-0"><Cans /></div>
+                    <p className="font-display text-[25px] leading-none">Select a conversation</p>
+                  </div>
+                )}
+              </>
+            )}
+          </>
+        )}
+      </section>
+    )
+  }
+
+  return (
+    <div className="min-w-0 space-y-4">
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="font-display text-2xl">
+          Messages
+        </h2>
+
+        {canCompose && (
+          <button
+            type="button"
+            disabled={creating}
+            onClick={() => {
+              setSelected(null)
+              setComposing(true)
+              setSearch('')
+              setRecipientCursor(undefined)
+              setActionError(null)
+            }}
+            className="rounded-full bg-ink px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            New message
+          </button>
+        )}
+      </div>
+
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(240px,1fr)_minmax(0,2fr)]">
+
+        <section
+          aria-label="Conversation list"
+          className={`min-w-0 space-y-3 rounded-2xl border border-ink/10 bg-card p-3 ${
+            selected || composing
+              ? 'hidden lg:block'
+              : ''
+          }`}
+        >
+          {listErrors}
+
+          {loading && items.length === 0 && (
+            <p role="status" className="p-3 text-sm text-ink-2">
+              Loading conversations…
+            </p>
+          )}
+
+          {!loading &&
+            !hasError &&
+            items.length === 0 && (
+              <EmptyScene
+                scene="cans"
+                size="sm"
+                bare
+                title="No conversations yet"
+                text="Your conversations will appear here."
+              />
+            )}
+
+          {items.map(item => {
+            const active =
+              selected !== null &&
+              inboxTargetKey(
+                selected.target,
+                ) === item.key
+
+            return (
+              <button
+                key={item.key}
+                type="button"
+                aria-pressed={active}
+                onClick={() =>
+                  selectConversation(item)
+                }
+                className={`block w-full min-w-0 rounded-xl border p-3 text-left ${
+                  active
+                    ? 'border-ink/20 bg-mint'
+                    : 'border-transparent bg-paper-2 hover:border-ink/20'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+                    {item.title}
+                  </span>
+
+                  {item.unreadCount > 0 && (
+                    <span
+                      aria-label={`${item.unreadCount} unread messages`}
+                      className="shrink-0 rounded-full bg-ink px-2 py-1 text-xs font-semibold text-white"
+                    >
+                      {item.unreadCount > 99
+                        ? '99+'
+                        : item.unreadCount}
+                    </span>
+                  )}
+                </div>
+
+                <p className="mt-1 text-xs text-ink-2">
+                  {item.subtitle}
+                </p>
+                {item.lastMessage !== null && (
+  <p
+    dir="auto"
+    className="mt-2 truncate text-sm text-ink-2"
+  >
+    {item.lastMessage}
+  </p>
+)}
+
+               {item.readOnly && (
+                <span className="mt-2 inline-block rounded-full bg-ink/10 px-2 py-1 text-xs font-semibold">
+                    Read-only
+                </span>
+                )}
+              </button>
+            )
+          })}
+          {listPagers}
         </section>
 
         <section

@@ -32,6 +32,7 @@ import type {
 import { Plus, X } from 'lucide-react'
 import { adminInput } from '../utils/clubAdminFormat'
 import { cx } from '../utils/uiStyles'
+import { WindowButton, WindowFoot } from '../components/WindowParts'
 import { AdminField, AdminMessage, Choice, Pill, Switch } from './ClubAdminUI'
 
 
@@ -425,18 +426,15 @@ export default function EventMaterialRevisionEditor({
         )}
       </fieldset>
 
-      <p className="mt-5">
+      <p className="mt-5 rounded-2xl bg-[#e4ebf7] px-4 py-3 text-[15px]">
         {event.registrationOpen
           ? 'Registration pauses until the change is approved.'
           : 'The event stays as it is until the change is approved.'}
         {form.collaboratingClubIds.length > 0 && ' Every co-host has to agree first.'}
       </p>
       {error && <AdminMessage failed className="mt-4">{error}</AdminMessage>}
-      <div className="mt-4 flex flex-wrap gap-2.5">
-        <Pill type="submit" disabled={busy || unavailable}>
-          {busy ? 'Saving…' : 'Send for approval'}
-        </Pill>
-        <Pill
+      <WindowFoot>
+        <WindowButton
           tone="ghost"
           disabled={busy || unavailable}
           onClick={ev => {
@@ -445,8 +443,11 @@ export default function EventMaterialRevisionEditor({
           }}
         >
           Save for later
-        </Pill>
-      </div>
+        </WindowButton>
+        <WindowButton type="submit" disabled={busy || unavailable}>
+          {busy ? 'Saving…' : 'Send for approval'}
+        </WindowButton>
+      </WindowFoot>
     </form>
   )
 }

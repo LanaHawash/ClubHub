@@ -1,3 +1,4 @@
+import { Pencil, Trash2 } from 'lucide-react'
 import {
   useRef,
   useState,
@@ -15,6 +16,7 @@ import type {
 
 import { adminInput } from '../utils/clubAdminFormat'
 import { cx } from '../utils/uiStyles'
+import { WindowButton, WindowFoot } from '../components/WindowParts'
 import { AdminDialog, AdminField, AdminMessage, Pill } from './ClubAdminUI'
 
 
@@ -184,7 +186,7 @@ export default function EventMinorEditPanel({
   const disabled = busy || !available || stale
 
   return (
-    <AdminDialog open={open} title="Edit event" onClose={onClose}>
+    <AdminDialog open={open} title="Edit event" sub={available && 'Saves right away.'} onClose={onClose}>
       {!available ? (
         <p role="status" className="text-lg">This event cannot be edited now.</p>
       ) : (
@@ -201,6 +203,56 @@ export default function EventMinorEditPanel({
               <Pill tone="ghost" disabled={busy} onClick={beginEditing}>Load the latest</Pill>
             </div>
           )}
+          <div>
+            <p className="mb-1.5 font-semibold">Photo</p>
+            <input
+              ref={picker}
+              type="file"
+              accept="image/*"
+              aria-label="Choose a photo"
+              className="hidden"
+              onChange={ev => {
+                const file = ev.target.files?.[0]
+                if (file) void uploadImage(file)
+                ev.target.value = ''
+              }}
+            />
+            <div className="relative overflow-hidden rounded-[22px] bg-lilac">
+              {imageUrl && (
+                <img src={imageUrl} alt="Event photo" className="h-52 w-full object-cover" />
+              )}
+              <div className={cx(
+                'flex gap-2 p-3',
+                imageUrl ? 'absolute bottom-0 right-0' : 'h-32 items-center justify-center',
+              )}>
+                <Pill tone="butter" disabled={disabled} onClick={() => picker.current?.click()}>
+                  <Pencil size={15} aria-hidden="true" />
+                  {imageUrl ? 'Change' : 'Add a photo'}
+                </Pill>
+                {imageUrl && (
+                  <Pill
+                    tone="ghost"
+                    className="w-11 !border-ink/10 bg-card !px-0"
+                    aria-label="Remove photo"
+                    title="Remove photo"
+                    disabled={disabled}
+                    onClick={() => setImageUrl('')}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                  </Pill>
+                )}
+              </div>
+            </div>
+          </div>
+          <AdminField label="Or paste a photo link" optional>
+            <input
+              className={input}
+              value={imageUrl}
+              maxLength={2048}
+              disabled={disabled}
+              onChange={ev => setImageUrl(ev.target.value)}
+            />
+          </AdminField>
           <AdminField label="Name" hint={`${title.length} of 70`}>
             <input
               className={input}
@@ -221,49 +273,9 @@ export default function EventMinorEditPanel({
               onChange={ev => setDescription(ev.target.value)}
             />
           </AdminField>
-          <div>
-            <p className="mb-1.5 font-semibold">Photo</p>
-            {imageUrl && (
-              <img
-                src={imageUrl}
-                alt="Event photo"
-                className="mb-3 max-h-52 w-full rounded-[18px] object-cover"
-              />
-            )}
-            <input
-              ref={picker}
-              type="file"
-              accept="image/*"
-              aria-label="Choose a photo"
-              className="hidden"
-              onChange={ev => {
-                const file = ev.target.files?.[0]
-                if (file) void uploadImage(file)
-                ev.target.value = ''
-              }}
-            />
-            <div className="flex flex-wrap gap-2">
-              <Pill tone="ghost" disabled={disabled} onClick={() => picker.current?.click()}>
-                {imageUrl ? 'Change photo' : 'Add a photo'}
-              </Pill>
-              {imageUrl && (
-                <Pill tone="ghost" disabled={disabled} onClick={() => setImageUrl('')}>Remove photo</Pill>
-              )}
-            </div>
-          </div>
-          <AdminField label="Or paste a photo link" optional>
-            <input
-              className={input}
-              value={imageUrl}
-              maxLength={2048}
-              disabled={disabled}
-              onChange={ev => setImageUrl(ev.target.value)}
-            />
-          </AdminField>
           {error && <AdminMessage failed>{error}</AdminMessage>}
-          <div className="flex flex-wrap gap-2.5">
-            <Pill type="submit" disabled={disabled}>{busy ? 'Working…' : 'Save'}</Pill>
-            <Pill
+          <WindowFoot>
+            <WindowButton
               tone="ghost"
               disabled={busy}
               onClick={() => {
@@ -273,8 +285,9 @@ export default function EventMinorEditPanel({
               }}
             >
               Cancel
-            </Pill>
-          </div>
+            </WindowButton>
+            <WindowButton type="submit" disabled={disabled}>{busy ? 'Working…' : 'Save'}</WindowButton>
+          </WindowFoot>
         </form>
       )}
     </AdminDialog>

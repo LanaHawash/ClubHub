@@ -117,13 +117,13 @@ export default function EventSubmissionBlockers({
       return
     }
 
-   const confirmed = await confirmAction(
-  'Refresh this approval round? Previous approvals will no longer authorize the event under the changed reviewer assignments.',
-  {
-    title: 'Refresh approval round?',
-    confirmLabel: 'Refresh',
-  },
-)
+   const confirmed = await confirmAction('The people who approve this event have changed, so everyone decides again.', {
+    kind: 'ask',
+    character: 'hourglass',
+    title: 'Ask for approval again?',
+    cancelLabel: 'Not now',
+    confirmLabel: 'Ask again',
+  })
 
 if (!confirmed || lock.current) return
 

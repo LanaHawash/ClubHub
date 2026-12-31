@@ -1,3 +1,4 @@
+import { stackLabels } from '../utils/stackLabels'
 import EmptyScene from '../components/EmptyScene'
 import {
   useState,
@@ -214,7 +215,7 @@ export default function ClubAdminMembers({
         {!loading && !error && list.length > 0 && (
           <>
             <div className="mt-3 overflow-x-auto">
-              <table className="w-full min-w-[620px] text-left text-[15px]">
+              <table style={stackLabels(['', '', '', 'Since'])} className="stack-rows w-full min-w-[620px] text-left text-[15px]">
                 <thead className="text-[13px] text-ink-2">
                   <tr className="border-b border-ink/15">
                     <th scope="col" className="w-[34%] px-2.5 py-3 font-semibold">Member</th>

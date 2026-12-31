@@ -93,7 +93,7 @@ export default function EventPlanChange({
         </AdminNotice>
       )}
 
-      <AdminDialog open={open} title="Change the plan" onClose={onClose}>
+      <AdminDialog open={open} title="Change the plan" sub="Needs approval before students see it." onClose={onClose}>
         {change.canCreate || change.canEdit ? (
           <EventMaterialRevisionEditor
             key={change.canEdit ? revision?.id : `new:${event.revision}`}

@@ -1,3 +1,4 @@
+import { PhoneMenu, PhoneTop } from './PhoneShell'
 import { useLayoutEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -59,6 +60,7 @@ type Props = {
   name?: string
   accountId: string
   accessToken: string
+  initialSection?: Section
   onStudentSite: () => void
   onSignOut: () => void
 }
@@ -68,10 +70,11 @@ export default function StaffApp({
   accountId,
   name,
   accessToken,
+  initialSection = 'overview',
   onStudentSite,
   onSignOut,
 }: Props) {
-  const [section, setSection] = useState<Section>('overview')
+  const [section, setSection] = useState<Section>(initialSection)
   const eventApprovals =
   useStaffEventApprovals(accessToken)
   const notifications =
@@ -202,7 +205,7 @@ useLayoutEffect(() => {
   return (
     <div className="min-h-screen bg-paper text-ink lg:grid lg:grid-cols-[17rem_1fr]">
       {/* STAFF SIDEBAR */}
-      <aside className="border-b border-ink/10 bg-ink text-paper lg:sticky lg:top-0 lg:h-screen lg:border-b-0">
+      <aside className="hidden bg-ink text-paper lg:sticky lg:top-0 lg:block lg:h-screen">
         <div className="flex h-full flex-col gap-4 p-4 lg:gap-6 lg:p-5">
 
           {/* STAFF IDENTITY */}
@@ -228,7 +231,7 @@ useLayoutEffect(() => {
 
           {/* NAVIGATION */}
           <nav
-            className="flex gap-1 overflow-x-auto lg:flex-col"
+            className="grid grid-cols-[repeat(auto-fit,minmax(92px,1fr))] gap-1.5 lg:flex lg:flex-col lg:gap-1"
             aria-label="Staff administration"
           >
             {navigation.map(({ key, label, Icon }) => {
@@ -240,7 +243,7 @@ useLayoutEffect(() => {
                   type="button"
                   onClick={() => openSection(key)}
                   aria-current={active ? 'page' : undefined}
-                  className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-semibold transition ${
+                  className={`relative flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-[18px] px-1 text-center text-[13px] font-semibold leading-tight transition lg:min-h-0 lg:shrink-0 lg:flex-row lg:justify-start lg:gap-3 lg:whitespace-nowrap lg:rounded-full lg:px-4 lg:py-2.5 lg:text-left lg:text-sm lg:leading-normal ${
                     active
                       ? 'bg-paper text-ink'
                       : 'hover:bg-paper/10'
@@ -255,7 +258,7 @@ useLayoutEffect(() => {
   notifications.unreadCount > 0 && (
     <span
       aria-label={`${notifications.unreadCount} unread event notifications`}
-      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white ring-[1.5px] ring-paper"
+      className="absolute left-[calc(50%+13px)] top-1.5 grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white ring-[1.5px] ring-paper lg:static lg:ml-auto"
     >
       {notifications.unreadCount}
     </span>
@@ -266,7 +269,7 @@ useLayoutEffect(() => {
   messaging.unreadCount > 0 && (
     <span
       aria-label={`${messaging.unreadCount} unread messages`}
-      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white ring-[1.5px] ring-paper"
+      className="absolute left-[calc(50%+13px)] top-1.5 grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white ring-[1.5px] ring-paper lg:static lg:ml-auto"
     >
       {messaging.unreadCount > 99
         ? '99+'
@@ -279,7 +282,7 @@ useLayoutEffect(() => {
   requests.count > 0 && (
     <span
       aria-label={`${requests.count} pending approvals`}
-      className="ml-auto grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white ring-[1.5px] ring-paper"
+      className="absolute left-[calc(50%+13px)] top-1.5 grid min-w-6 place-items-center rounded-full bg-rose px-1.5 py-0.5 text-xs font-bold text-white ring-[1.5px] ring-paper lg:static lg:ml-auto"
     >
       {requests.count}
     </span>
@@ -312,8 +315,23 @@ useLayoutEffect(() => {
         </div>
       </aside>
 
+      <PhoneTop
+        dark
+        name={displayName}
+        badge={
+          <span className="grid size-11 shrink-0 place-items-center rounded-[14px] bg-butter font-display text-lg italic text-ink">
+            {isDeanship ? <Users size={20} aria-hidden="true" /> : person.initials}
+          </span>
+        }
+        current={section === 'notifications' || section === 'messages' ? section : undefined}
+        unreadNotifications={notifications.unreadCount}
+        unreadMessages={messagingAccessDenied ? null : messaging.unreadCount}
+        onNotifications={() => openSection('notifications')}
+        onMessages={() => openSection('messages')}
+      />
+
       {/* MAIN CONTENT */}
-<main className="min-w-0 px-5 py-10 sm:px-8 lg:px-12">
+<main className="min-w-0 px-4 pb-32 pt-7 sm:px-8 lg:px-12 lg:py-10">
         {section === 'overview' ? (
           <div className="mx-auto max-w-[66rem] anim-rise">
             {isDeanship ? (
@@ -417,12 +435,33 @@ useLayoutEffect(() => {
           />
         )}
 
-        {/* MOBILE ACTIONS */}
-        <div className="mx-auto mt-10 flex max-w-[66rem] gap-4 text-sm font-semibold text-ink-2 lg:hidden">
-          <button type="button" className="min-h-11" onClick={onStudentSite}>Student site</button>
-          <button type="button" className="min-h-11" onClick={onSignOut}>Sign out</button>
-        </div>
       </main>
+
+      <PhoneMenu
+        label="Staff administration"
+        items={navigation
+          .filter(({ key }) => ['overview', 'approvals', 'clubs', 'supervisors'].includes(key))
+          .map(({ key, label, Icon }) => ({
+            key,
+            label,
+            Icon,
+            active: section === key,
+            count: key === 'approvals' && !requests.loading && !requests.error ? requests.count : null,
+            countLabel: 'pending approvals',
+            onClick: () => openSection(key),
+          }))}
+        more={[
+          ...(isDeanship ? [{
+            key: 'announcements',
+            label: 'Announcements',
+            Icon: Megaphone,
+            active: section === 'announcements',
+            onClick: () => openSection('announcements'),
+          }] : []),
+          { key: 'site', label: 'Student site', Icon: ArrowLeft, onClick: onStudentSite },
+          { key: 'out', label: 'Sign out', Icon: LogOut, onClick: onSignOut },
+        ]}
+      />
     </div>
   )
 }

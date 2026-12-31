@@ -1,3 +1,4 @@
+import { stackLabels } from '../utils/stackLabels'
 import {
   useState,
 } from 'react'
@@ -275,7 +276,7 @@ const matchesFilter =
 
           <div className="overflow-x-auto rounded-3xl border border-ink/10 bg-card">
 
-            <table className="w-full min-w-[32rem] text-left text-sm">
+            <table style={stackLabels(['', '', 'Since', ''])} className="stack-rows w-full min-w-[32rem] text-left text-sm">
 
               <thead className="border-b border-ink/10 text-xs uppercase tracking-wider text-ink-2">
 

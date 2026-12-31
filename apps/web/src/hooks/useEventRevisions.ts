@@ -222,20 +222,21 @@ useEffect(() => {
     ) return
 
    if (action === 'withdraw') {
-  const confirmed = await confirmAction(
-    revision.state === 'DRAFT'
-      ? 'Delete this change? The event stays as it is.'
-      : 'Take this change back? The event stays as it is and registration opens again.',
-    {
-      title: revision.state === 'DRAFT'
-        ? 'Delete change?'
-        : 'Withdraw change?',
-      confirmLabel: revision.state === 'DRAFT'
-        ? 'Delete'
-        : 'Withdraw',
-      destructive: true,
-    },
-  )
+  const confirmed = (revision.state === 'DRAFT'
+    ? await confirmAction('The event stays as it is.', {
+    kind: 'care',
+    character: 'dust',
+    title: 'Delete this change?',
+    cancelLabel: 'Keep it',
+    confirmLabel: 'Delete change',
+  })
+    : await confirmAction('The event stays as it is and registration opens again.', {
+    kind: 'ask',
+    character: 'stroll',
+    title: 'Take this change back?',
+    cancelLabel: 'Leave it',
+    confirmLabel: 'Take it back',
+  }))
 
   if (!confirmed || lock.current) return
 }

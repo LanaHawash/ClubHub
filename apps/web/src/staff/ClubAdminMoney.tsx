@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { ClubEventFinancialItem, ConfirmedMembershipPayment } from '../api/clubFinances.types'
 import { useClubFinances } from '../hooks/useClubFinances'
+import { useKept } from '../hooks/useKept'
 import { useClubOverviewEvents } from '../hooks/useClubOverviewEvents'
 import {
   adminInput,
@@ -11,11 +12,13 @@ import {
   eventsInYear,
   roundAmount,
   toAmount,
+  yearResult,
 } from '../utils/clubAdminFormat'
 import type { OpenEvent } from '../utils/clubAdminNavigation'
 import { isPastEvent } from '../utils/eventDates'
 import { cx } from '../utils/uiStyles'
 import { AdminHead, Choice, DateTile, MoneyBreakdown, MoneyEquation, Pill } from './ClubAdminUI'
+import TreasuryStrip from './TreasuryStrip'
 import ClubFinanceHistory, { type FeeFilter } from './ClubFinanceHistory'
 
 type Props = {
@@ -154,6 +157,7 @@ export default function ClubAdminMoney({ accessToken, clubId, clubName, onOpenEv
   const [query, setQuery] = useState('')
   const [status, setStatus] = useState<EventStatusFilter>('ALL')
   const { data, loading, error, refresh } = useClubFinances(accessToken, clubId, year)
+  const kept = useKept(data)
   const managed = useClubOverviewEvents(accessToken, clubId)
 
   const reportingYear = data?.reportingPeriod.year ?? year
@@ -209,6 +213,12 @@ export default function ClubAdminMoney({ accessToken, clubId, clubName, onOpenEv
       )}
       {loading && <p role="status" className="mt-4 text-sm text-ink-2">Loading your club's money…</p>}
 
+      <TreasuryStrip
+        label="In the treasury now"
+        treasury={(data ?? kept)?.treasury}
+        currentYear={(data ?? kept)?.reportingPeriod.currentYear}
+      />
+
       <MoneyEquation
         ready={Boolean(data)}
         moneyIn={moneyIn}
@@ -216,8 +226,7 @@ export default function ClubAdminMoney({ accessToken, clubId, clubName, onOpenEv
         left={left}
         inNote="ILS from events and memberships"
         spentNote="ILS on events"
-        leftLabel="Your balance"
-        leftNote="ILS left to use"
+        {...yearResult(data)}
       />
 
       <div role="group" aria-label="Break it down" className="mt-9 flex flex-wrap items-center gap-2.5">

@@ -1,4 +1,4 @@
-import type { ClubEventFinancialItem } from '../api/clubFinances.types'
+import type { ClubEventFinancialItem, ClubFinancesResponse } from '../api/clubFinances.types.ts'
 
 /** Reads an API amount. Missing amounts count as zero. */
 export function toAmount(value: string | number | null | undefined): number {
@@ -17,6 +17,17 @@ export function amountText(value: string | number | null | undefined): string {
   return toAmount(value)
     .toLocaleString('en-US', { maximumFractionDigits: 2 })
     .replace('-', '−')
+}
+
+/** How a year's result reads, next to what the club holds from all years. */
+export function yearResult(report: ClubFinancesResponse | null | undefined) {
+  if (!report) return { leftLabel: 'This year', leftNote: 'ILS' }
+  const { year, currentYear } = report.reportingPeriod
+  const now = year === currentYear
+  const leftNote = toAmount(report.balance.amount) < 0
+    ? toAmount(report.treasury.amount) < 0 ? 'ILS, more spent than came in' : 'ILS, paid from the treasury'
+    : now ? 'ILS kept so far' : 'ILS kept that year'
+  return { leftLabel: now ? `${year} so far` : `${year} result`, leftNote }
 }
 
 const adminDate = new Intl.DateTimeFormat('en-GB', {

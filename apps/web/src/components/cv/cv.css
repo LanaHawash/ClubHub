@@ -1,0 +1,55 @@
+/* A CV page is always 794 by 1123 pixels (A4) and is scaled to fit, so the
+   lines break in the same places on every screen and in the PDF. */
+.cv-sheet { position: relative; box-sizing: border-box; width: 794px; height: 1123px; overflow: hidden; background: #fff; color: #000; font-size: 14.69px; font-weight: 400; line-height: 1.3; text-align: left; }
+.cv-sheet.cv-tall { height: auto; }
+.cv-sheet .cv-p, .cv-sheet .cv-item, .cv-sheet .cv-row, .cv-sheet header { overflow-wrap: anywhere; }
+.cv-foot { position: absolute; left: 0; right: 0; bottom: 2.2em; text-align: center; font-size: .85em; }
+
+.cv-ieee { font-family: 'EB Garamond', Garamond, serif; }
+.cv-ieee .cv-body { padding: 4.2em 6.4em 0; }
+.cv-ieee header { text-align: center; font-weight: 700; margin-bottom: 2em; }
+.cv-ieee .cv-label { font-weight: 700; }
+.cv-ieee .cv-p + .cv-label { margin-top: .5em; }
+.cv-ieee .cv-h { font: 700 1.02em Arial, Helvetica, sans-serif; font-kerning: none; border-bottom: .13em solid #000; margin: 1.05em 0 .4em; padding-bottom: .12em; }
+.cv-ieee .cv-item { margin-bottom: .55em; }
+.cv-ieee .cv-extra { display: block; }
+.cv-ieee .cv-year { display: grid; grid-template-columns: 4.4em minmax(0, 1fr); }
+.cv-ieee .cv-year .cv-when { grid-row: 1 / 4; padding-left: .6em; }
+.cv-ieee .cv-foot { font-weight: 700; }
+
+.cv-harvard { font-family: Carlito, Calibri, sans-serif; }
+.cv-harvard .cv-body { padding: 3.6em 5.4em 0; }
+.cv-harvard header { margin-bottom: .6em; }
+.cv-harvard .cv-name { text-align: center; font-weight: 700; font-size: 1.15em; }
+.cv-harvard .cv-contact { display: flex; justify-content: space-between; gap: 2em; }
+.cv-harvard .cv-contact > :last-child { text-align: right; }
+.cv-harvard .cv-h { text-align: center; font-weight: 700; margin: 1.2em 0 .35em; }
+.cv-harvard .cv-extra { padding-left: 2.4em; position: relative; }
+.cv-harvard .cv-bullet { position: absolute; left: 1.2em; }
+.cv-harvard .cv-row { display: grid; grid-template-columns: 7em minmax(0, 1fr); margin-bottom: .3em; }
+
+.cv-harvard .cv-item, .cv-modern .cv-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1em; margin-bottom: .6em; }
+.cv-harvard .cv-when, .cv-modern .cv-when { text-align: right; }
+.cv-harvard .cv-place, .cv-harvard .cv-extra, .cv-modern .cv-place, .cv-modern .cv-extra { grid-column: 1 / -1; }
+
+.cv-europass { font-family: Arial, Helvetica, sans-serif; font-kerning: none; font-size: 13.66px; color: #3f3f3f; }
+.cv-europass .cv-body { padding: 0 5.2em; }
+.cv-europass header { background: #eeeff1; margin: 0 -5.48em 1em; padding: 3em 5.48em 2.2em; font-size: .95em; }
+.cv-europass .cv-name { font-weight: 700; font-size: 2em; margin-bottom: .4em; }
+.cv-europass .cv-h { display: flex; align-items: center; gap: .6em; font-size: .88em; font-weight: 700; margin: 1.3em 0 .6em; }
+.cv-europass .cv-rule { flex: 1; height: .09em; background: #9a9a9a; }
+.cv-europass .cv-item { display: flex; flex-wrap: wrap; column-gap: .45em; margin-bottom: .7em; }
+.cv-europass .cv-title { color: #111; }
+.cv-europass .cv-when { font-size: .9em; }
+.cv-europass .cv-extra { width: 100%; }
+.cv-europass .cv-foot { text-align: right; padding-right: 5.2em; }
+
+.cv-modern { font-family: 'Hanken Grotesk', sans-serif; font-size: 13.82px; color: #121a2e; }
+.cv-modern .cv-body { padding: 0 5.4em; }
+.cv-modern header { background: #1b2a4a; color: #fff; margin: 0 -5.4em .6em; padding: 2.8em 5.4em 2.2em; }
+.cv-modern .cv-name { font-family: 'Instrument Serif', serif; font-size: 3em; line-height: 1; }
+.cv-modern .cv-major { color: #f5d968; font-weight: 600; margin: .5em 0 .4em; }
+.cv-modern .cv-h { font-size: .84em; letter-spacing: .1em; text-transform: uppercase; color: #8a1c3b; font-weight: 700; margin: 1.35em 0 .5em; }
+.cv-modern .cv-when, .cv-modern .cv-place { color: #4f5871; }
+
+.cv-europass .cv-body > :first-child:not(header), .cv-modern .cv-body > :first-child:not(header) { margin-top: 3.6em; }

@@ -6,14 +6,55 @@ import {
   eventLocalDate,
 } from './eventDates.ts'
 
+export type ActivityDayKind =
+  | 'earned'
+  | 'upcoming'
+  | 'payment'
+  | 'expected'
+  | 'checking'
+  | 'past'
+  | 'missed'
+
 export type ActivityCalendarEntry = {
   id: string
   title: string
   club: string
+  start: string
+  end: string
+  kind: ActivityDayKind
   past: boolean
   pending: boolean
   inactive: boolean
   certificateEligible: boolean
+}
+
+/** Cancelled events and places the student no longer has stay out of the calendar. */
+export function isActiveActivity({ event, registration }: StudentEventActivityItem): boolean {
+  return event.status !== 'CANCELLED' &&
+    registration.status !== 'CANCELLED' &&
+    registration.status !== 'EXPIRED'
+}
+
+export function hasActivityEnded({ event }: StudentEventActivityItem, now = Date.now()): boolean {
+  const effectiveEnd = event.effectiveEndAt ?? event.endsAt
+  if (effectiveEnd) return new Date(effectiveEnd).getTime() <= now
+  const lastDay = event.endDate ??
+    (event.startsAt ? eventLocalDate(new Date(event.startsAt)) : event.startDate)
+  return lastDay !== null && lastDay.slice(0, 10) < eventLocalDate(new Date(now))
+}
+
+export function activityDayKind(item: StudentEventActivityItem, now = Date.now()): ActivityDayKind {
+  const { event, registration, attendance, certificate } = item
+  if (certificate) return 'earned'
+  if (registration.status === 'PENDING_PAYMENT') return 'payment'
+  if (!hasActivityEnded(item, now)) return 'upcoming'
+  if (attendance.state === 'ABSENT') return 'missed'
+  if (attendance.state === 'NOT_RECORDED') return 'checking'
+  if (attendance.state === 'PRESENT') {
+    if (!attendance.finalized) return 'checking'
+    if (event.issuesCertificate) return 'expected'
+  }
+  return 'past'
 }
 
 export function groupActivityEvents(
@@ -35,9 +76,6 @@ export function groupActivityEvents(
   const monthStart = `${month}-01`
   const monthEnd = last.toISOString().slice(0, 10)
 
-  const now = Date.now()
-  const today = eventLocalDate()
-
   for (const item of items) {
    const { event, registration, attendance } = item
 
@@ -53,22 +91,16 @@ export function groupActivityEvents(
       continue
     }
 
-    const inactive =
-      event.status === 'CANCELLED' ||
-      registration.status === 'CANCELLED' ||
-      registration.status === 'EXPIRED'
-
-    const effectiveEnd =
-      event.effectiveEndAt ?? event.endsAt
-
-    const past = effectiveEnd
-      ? new Date(effectiveEnd).getTime() <= now
-      : end < today
+    const inactive = !isActiveActivity(item)
+    const past = hasActivityEnded(item)
 
  const entry: ActivityCalendarEntry = {
   id: event.id,
   title: event.title,
   club: event.primaryClub.name,
+  start,
+  end,
+  kind: activityDayKind(item),
   past,
   pending: registration.status === 'PENDING_PAYMENT',
   inactive,

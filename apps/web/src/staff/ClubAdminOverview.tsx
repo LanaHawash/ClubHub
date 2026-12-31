@@ -59,7 +59,7 @@ function Tile({ label, value, note, tone, onClick }: {
     <button
       type="button"
       onClick={onClick}
-      className={cx('admin-lift min-w-0 flex-[1_1_200px] rounded-3xl px-[22px] py-5 text-left', tone)}
+      className={cx('admin-lift min-w-0 flex-[1_1_200px] rounded-3xl px-4 py-4 text-left sm:px-[22px] sm:py-5', tone)}
     >
       <span className="block text-[15px] font-bold">{label}</span>
       <span className="mt-3.5 block break-words font-display text-5xl leading-none">{value}</span>
@@ -113,7 +113,7 @@ export default function ClubAdminOverview({
   const moneyIn = roundAmount(
     toAmount(data?.income.membership) + toAmount(data?.events.netRevenue),
   )
-  const left = toAmount(data?.balance.amount)
+  const treasury = toAmount(data?.treasury.amount)
   const registrations = events.upcoming.reduce(
     (sum, event) => sum + (event.confirmedAttendeeCount ?? 0), 0,
   )
@@ -231,7 +231,7 @@ export default function ClubAdminOverview({
       {finances.error && <Problem text={finances.error} onRetry={finances.refresh} />}
       {events.error && <Problem text={events.error} onRetry={events.refresh} />}
 
-      <div className="mt-6 flex flex-wrap gap-3.5">
+      <div className="mt-6 flex flex-wrap gap-3.5 max-sm:grid max-sm:grid-cols-2 max-sm:gap-2.5">
         <Tile
           label="Upcoming events"
           value={eventsReady ? events.upcoming.length : '—'}
@@ -309,18 +309,22 @@ export default function ClubAdminOverview({
           >
             <span className="flex items-center justify-between gap-4">
               <span className="min-w-0">
-                <span className="block text-[17px] font-bold">Your balance</span>
+                <span className="block text-[17px] font-bold">In the treasury</span>
                 <span className="mt-3.5 block break-words font-display text-[clamp(3rem,6vw,4.5rem)] leading-none text-butter">
-                  {data ? amountText(left) : '—'}
+                  {data ? amountText(treasury) : '—'}
                 </span>
                 <span className="mt-2 block text-sm">
-                  ILS left to use{data && ` in ${data.reportingPeriod.year}`}
+                  ILS, all years together
                 </span>
               </span>
-              <BalanceJar left={left} moneyIn={moneyIn} size={94} />
+              <BalanceJar
+                left={treasury}
+                moneyIn={Math.max(treasury, toAmount(data?.treasury.earlierYears))}
+                size={94}
+              />
             </span>
             <span className="mt-5 flex flex-wrap gap-x-5 gap-y-1.5 border-t border-paper/20 pt-4 text-[15px]">
-              <span><strong>{data ? amountText(moneyIn) : '—'}</strong> in</span>
+              <span>{data ? `In ${data.reportingPeriod.year}: ` : ''}<strong>{data ? amountText(moneyIn) : '—'}</strong> in</span>
               <span><strong>{data ? amountText(toAmount(data.events.expenses)) : '—'}</strong> spent</span>
               <span className="ml-auto font-semibold underline underline-offset-4">Open money</span>
             </span>

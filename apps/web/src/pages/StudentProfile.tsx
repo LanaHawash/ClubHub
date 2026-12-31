@@ -1,5 +1,6 @@
+import { LoadProblem, PageWaiting } from '../components/PageLoading'
 import EmptyScene from '../components/EmptyScene'
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 
 import {
   GraduationCap,
@@ -15,7 +16,11 @@ import StudentProfilePhoto from '../components/StudentProfilePhoto'
 import StudentEventCalendar from '../components/StudentEventCalendar'
 import { CertificateSession, useCertificateSession } from '../hooks/useStudentCertificates'
 import StudentCertificates from '../components/StudentCertificates'
-import { SectionHead } from '../components/FigmaUI'
+import CvCard from '../components/cv/CvCard'
+import { SectionHeading } from '../components/DashboardParts'
+import Mini from '../components/Mini'
+import { getStudentCv } from '../api/studentCv'
+import { useEventAdminResource } from '../hooks/useEventAdminResource'
 import { Btn } from '../components/PaymentUI'
 
 import {
@@ -25,6 +30,8 @@ import {
 import type {
   MembershipCardStatus,
 } from '../api/membership.types'
+
+const StudentCv = lazy(() => import('../components/cv/StudentCv'))
 
 type StudentProfileData = {
   id: string
@@ -60,8 +67,8 @@ type StudentProfileProps = {
 const words = [
   ['MEMBER', 'left-[4%] top-[14%]'],
   ['DEBATER', 'right-[3%] top-[22%]'],
-  ['BUILDER', 'left-[6%] bottom-[18%]'],
-  ['STORYTELLER', 'right-[2%] bottom-[12%]'],
+  ['BUILDER', 'left-[6%] bottom-[34%]'],
+  ['STORYTELLER', 'right-[2%] bottom-[30%]'],
 ] as const
 
 const statusOrder: Record<
@@ -86,13 +93,17 @@ export default function StudentProfile({
   const [loading, setLoading] =
     useState(true)
 
+  const [attempt, setAttempt] = useState(0)
+
   const [error, setError] =
     useState('')
 
   const [photoError, setPhotoError] =
     useState('')
 
-
+  const [cvStep, setCvStep] = useState<1 | 3 | null>(null)
+  const loadCv = useCallback((signal: AbortSignal) => getStudentCv(accessToken, signal), [accessToken])
+  const cv = useEventAdminResource('student-cv', loadCv, { pollIntervalMs: false, silentRefresh: true })
 
   const {
     data: membershipData,
@@ -154,38 +165,40 @@ export default function StudentProfile({
     void load()
 
     return () => controller.abort()
-  }, [accessToken])
+  }, [accessToken, attempt])
 
-  if (loading) {
-    return (
-      <main
-        className="mx-auto max-w-7xl px-5 py-16"
-        role="status"
-      >
-        Loading your profile...
-      </main>
-    )
-  }
+  if (loading) return <PageWaiting page="profile" />
 
   if (error || !profile) {
     return (
-      <main className="mx-auto max-w-7xl px-5 py-16">
-        <p
-          role="alert"
-          className="text-rose"
-        >
-          {error || 'Student profile unavailable.'}
-        </p>
-
-        <button
-          type="button"
-          onClick={onBack}
-          className="mt-5 underline"
-        >
+      <main className="mx-auto max-w-7xl px-5 py-16 text-center">
+        <LoadProblem what="your profile" onRetry={() => setAttempt(count => count + 1)} />
+        <button type="button" onClick={onBack} className="min-h-11 px-3 font-semibold underline">
           Back to dashboard
         </button>
       </main>
     )
+  }
+
+  if (cvStep) {
+    return (
+      <Suspense fallback={<PageWaiting page="plain" />}>
+        <StudentCv
+          accessToken={accessToken}
+          startAt={cvStep}
+          onClose={() => {
+            setCvStep(null)
+            cv.refresh()
+            window.scrollTo(0, 0)
+          }}
+        />
+      </Suspense>
+    )
+  }
+
+  function openCv(step: 1 | 3) {
+    setCvStep(step)
+    window.scrollTo(0, 0)
   }
 
   const firstName =
@@ -290,8 +303,6 @@ const profileClubs =
   return (
     <div>
 
-      {/* Original profile hero and hanging badge */}
-
       <section className="grain relative overflow-hidden bg-plum text-white">
 
         <div
@@ -316,7 +327,18 @@ const profileClubs =
           </span>
         ))}
 
-        <div className="relative mx-auto flex max-w-7xl flex-col items-center px-5 pb-20 pt-10 sm:px-8">
+        <svg
+          viewBox="0 0 1440 220"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+          className="absolute -bottom-px left-0 block h-[clamp(110px,15vw,220px)] w-full fill-paper"
+        >
+          <path d="M0 60C260 170 520 10 800 70S1240 150 1440 40V220H0Z" fillOpacity=".12" />
+          <path d="M0 110C300 200 600 60 880 112S1280 190 1440 92V220H0Z" fillOpacity=".28" />
+          <path d="M0 160C320 236 620 112 920 154S1300 216 1440 146V220H0Z" />
+        </svg>
+
+        <div className="relative mx-auto flex max-w-7xl flex-col items-center px-5 pb-[clamp(120px,16vw,232px)] pt-10 sm:px-8">
 
           <div className="anim-sway">
 
@@ -324,9 +346,13 @@ const profileClubs =
 
             <div className="-mt-1 mx-auto h-3 w-16 rounded-full bg-lilac/70" />
 
-            <div className="w-72 rounded-[2rem] border-[5px] border-lilac/70 bg-paper p-4 text-ink shadow-[0_30px_80px_-20px_rgba(0,0,0,0.7)]">
+            <div className="relative w-72 rounded-[2rem] border-[5px] border-lilac/70 bg-paper p-4 text-ink shadow-[0_30px_80px_-20px_rgba(0,0,0,0.7)]">
 
-                <StudentProfilePhoto
+              <div className="pointer-events-none absolute -right-1 -top-[89px] z-10">
+                <Mini name="sitting" className="w-[150px]" />
+              </div>
+
+              <StudentProfilePhoto
                 accessToken={accessToken}
                 fullName={profile.fullName}
                 profilePhotoUrl={student.profilePhotoUrl}
@@ -383,7 +409,7 @@ const profileClubs =
             {profile.fullName}
           </h1>
 
-          <p className="mt-2 text-center text-white/70">
+          <p className="mt-2 text-center text-white/80">
             {profile.major.name}, {profile.major.faculty.name}
           </p>
 
@@ -396,19 +422,17 @@ const profileClubs =
             </p>
           )}
 
-          <p className="mt-4 text-xs text-white/50">
-            Photo appears on your membership cards · JPG, PNG or WebP up to 5 MB
+          <p className="mt-3 text-center text-[13px] text-white/70">
+            Your photo shows on your membership cards. JPG, PNG or WebP, up to 5 MB.
           </p>
 
         </div>
 
       </section>
 
-      {/* Original student details layout */}
+      <div className="mx-auto max-w-7xl space-y-[84px] px-5 pb-[90px] pt-9 sm:px-8">
 
-      <div className="mx-auto max-w-7xl space-y-20 px-5 py-20 sm:px-8">
-
-        <section className="grid gap-10 lg:grid-cols-[1fr_1.4fr]">
+        <section className="grid grid-cols-1 gap-10 lg:grid-cols-[1fr_1.4fr]">
 
           <div>
 
@@ -420,12 +444,12 @@ const profileClubs =
               Details
             </h2>
 
-            <dl className="divide-y divide-ink/10 rounded-3xl border border-ink/10 bg-card">
+            <dl className="divide-y divide-ink/10 rounded-3xl border border-ink/10 bg-card px-4">
 
               {rows.map(({ label, value, Icon }) => (
                 <div
                   key={label}
-                  className="flex items-center gap-4 p-4"
+                  className="flex items-center gap-4 py-4"
                 >
 
                   <span className="grid size-10 shrink-0 place-items-center rounded-full bg-paper-2">
@@ -584,7 +608,7 @@ const profileClubs =
 
           <span className="min-w-0 flex-1">
 
-            <span className="block truncate font-semibold">
+            <span className="block font-semibold leading-tight [overflow-wrap:anywhere]">
               {club.name}
             </span>
 
@@ -631,17 +655,27 @@ const profileClubs =
 
         <CertificateSession.Provider value={certificateSession}>
           <section>
-            <SectionHead eyebrow="Activity history" title="My calendar" />
+            <SectionHeading title="My calendar" mini="calendar" large />
             <StudentEventCalendar accessToken={accessToken} />
           </section>
 
           <StudentCertificates accessToken={accessToken} />
         </CertificateSession.Provider>
 
+        <section>
+          <h2 className="mb-6 border-b-2 border-ink pb-3.5 font-display text-5xl leading-none">My CV</h2>
+          <CvCard
+            name={profile.fullName}
+            major={profile.major.name}
+            draft={cv.data}
+            loading={cv.loading}
+            error={cv.error}
+            onRetry={cv.refresh}
+            onOpen={openCv}
+          />
+        </section>
+
       </div>
-
-
-
     </div>
   )
 }

@@ -42,39 +42,42 @@ export default function ClubsMoneyBand({ accessToken, title, clubs, onOpenClub }
   if (clubs?.length === 0) return null
 
   const show = (value: number | undefined) => (value === undefined ? '—' : amountText(value))
-  const moneyIn = money ? money.memberships + money.events : 0
   const parts = [
     ['', money?.memberships, 'from memberships'],
     ['+', money?.events, 'from events'],
     ['−', money?.spent, 'spent'],
+    ['=', money?.result, 'so far'],
   ] as const
 
   return (
     <>
       <section
         aria-label={title}
-        className="mt-4 flex flex-wrap items-center justify-between gap-x-10 gap-y-5 rounded-[26px] bg-plum px-6 py-6 text-paper sm:px-[30px]"
+        className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-5 rounded-[26px] bg-plum px-6 py-6 text-paper sm:px-[30px]"
       >
         <div className="flex min-w-0 items-center gap-6">
-          <BalanceJar left={money?.held ?? 0} moneyIn={moneyIn} size={84} />
+          <BalanceJar left={money?.treasury ?? 0} moneyIn={money ? Math.max(money.treasury, money.earlier) : 0} size={84} />
           <div className="min-w-0">
             <h2 className="text-[17px] font-bold">{title}</h2>
             <p className="mt-2 break-words font-display text-[clamp(3rem,7vw,4.5rem)] leading-none text-butter">
-              {show(money?.held)}
+              {show(money?.treasury)}
             </p>
-            <p className="mt-1.5 text-sm">ILS{money?.year ? ` in ${money.year}` : ''}</p>
+            <p className="mt-1.5 text-sm">ILS, all years together</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-start gap-x-5 gap-y-2.5">
-          {parts.map(([sign, value, label]) => (
-            <div key={label} className="flex items-start gap-5">
-              {sign && <span aria-hidden="true" className="font-display text-[34px] leading-none text-lilac">{sign}</span>}
-              <p>
-                <span className="block font-display text-[34px] leading-none">{show(value)}</span>
-                <span className="mt-1 block text-sm text-lilac">{label}</span>
-              </p>
-            </div>
-          ))}
+        <div className="min-w-0">
+          <h3 className="mb-2.5 text-[15px] font-bold">{money?.year ? `In ${money.year}` : 'This year'}</h3>
+          <div className="flex flex-wrap items-start gap-x-4 gap-y-2.5">
+            {parts.map(([sign, value, label]) => (
+              <div key={label} className="flex items-start gap-4">
+                {sign && <span aria-hidden="true" className="font-display text-[34px] leading-none text-lilac">{sign}</span>}
+                <p>
+                  <span className="block font-display text-[34px] leading-none">{show(value)}</span>
+                  <span className="mt-1 block text-sm text-lilac">{label}</span>
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
         <Pill tone="butter" disabled={!money} onClick={() => setOpen(true)} className="focus-visible:outline-butter">
           See every club
@@ -88,7 +91,7 @@ export default function ClubsMoneyBand({ accessToken, title, clubs, onOpenClub }
       </section>
 
       <AdminDialog wide open={open && money !== null} title="Money by club" onClose={() => setOpen(false)}>
-        <p className="text-ink-2">In {money?.year}. Choose a club to open its finances.</p>
+        <p className="text-ink-2">What each club has in its treasury. Choose a club to open its finances.</p>
         <ul className="gold-scroll mt-3 max-h-[min(470px,60dvh)] overflow-y-auto overscroll-contain pr-3">
           {money?.clubs.map(club => (
             <li key={club.id} className="border-t border-ink/10">
@@ -104,12 +107,12 @@ export default function ClubsMoneyBand({ accessToken, title, clubs, onOpenClub }
                 <span className="min-w-0 flex-1">
                   <strong className="block break-words leading-snug group-hover:underline">{club.name}</strong>
                   <span className="text-sm text-ink-2">
-                    {amountText(club.moneyIn)} in, {amountText(club.spent)} spent
+                    In {money.year}: {amountText(club.moneyIn)} in, {amountText(club.spent)} spent
                     {club.status === 'ARCHIVED' && ', archived club'}
                   </span>
                 </span>
                 <span className="shrink-0 whitespace-nowrap font-display text-[28px] leading-none">
-                  {amountText(club.held)} ILS
+                  {amountText(club.treasury)} ILS
                 </span>
               </button>
             </li>

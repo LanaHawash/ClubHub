@@ -1,5 +1,6 @@
+import { LoadProblem, WaitingRows } from '../components/PageLoading'
 import EmptyScene from '../components/EmptyScene'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import EventModal from '../components/EventModal'
 
@@ -140,8 +141,6 @@ return () => {
   fail,
 ])
 
-  const periodLabel = useMemo(() => period === 'upcoming' ? 'Upcoming events' : 'Past events', [period])
-
   return (
     <div className="min-h-screen bg-paper text-ink">
       <main className="mx-auto max-w-7xl px-5 pb-24 pt-14 sm:px-8">
@@ -163,13 +162,9 @@ return () => {
         </div>
 
         {loading ? (
-          <p role="status" className="rounded-3xl border border-dashed border-ink/25 p-10 text-center text-ink-2">Loading {periodLabel.toLowerCase()}â€¦</p>
+          <WaitingRows />
        ) : error && data === null ? (
-          <div role="alert" className="rounded-3xl border border-rose/30 bg-rose-soft p-8 text-ink">
-            <p className="font-semibold">Couldn't load events.</p>
-            <p className="mt-2 text-sm">{error}</p>
-            <button type="button" onClick={() => setRetry((value) => value + 1)} className="mt-4 rounded-full bg-ink px-5 py-2 text-sm font-semibold text-paper">Retry</button>
-          </div>
+          <LoadProblem what="the events" onRetry={() => setRetry((value) => value + 1)} />
         ) : (
           <EventFeed
   key={period}

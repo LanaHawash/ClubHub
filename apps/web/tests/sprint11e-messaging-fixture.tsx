@@ -45,7 +45,7 @@ Object.assign(window, {
           onClubs={noop}
           onEvents={noop}
           onClub={noop}
-          notificationNavigationRequest={nav}
+          communicationRequest={nav ? "notifications" : null}
         />
       ) : view === 'club' ? (
         <ClubPage

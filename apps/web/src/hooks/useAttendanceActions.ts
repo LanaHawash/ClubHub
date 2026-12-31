@@ -123,17 +123,14 @@ export function useAttendanceActions({ accessToken, eventId, resource }: {
       return
     }
 
-   const confirmed = alreadyAsked || await confirmAction(
-  'Finalize attendance for this event? ' +
-  'Participants without recorded attendance ' +
-  'will be marked absent. Attendance cannot ' +
-  'be changed after finalization.',
-  {
-    title: 'Finalize attendance?',
-    confirmLabel: 'Finalize',
-    destructive: true,
-  },
-)
+   const confirmed = alreadyAsked || await confirmAction('Anyone you did not check in is marked absent.', {
+    kind: 'ask',
+    character: 'scan',
+    title: 'Finish attendance?',
+    points: [['lock', 'You cannot change attendance after this.']],
+    cancelLabel: 'Not yet',
+    confirmLabel: 'Finish attendance',
+  })
 
 if (!confirmed || actionLock.current) {
   return

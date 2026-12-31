@@ -13,12 +13,14 @@ import {
   formatAdminDate,
   roundAmount,
   toAmount,
+  yearResult,
 } from '../utils/clubAdminFormat'
 import { cx } from '../utils/uiStyles'
 import { EventRow, YearSwitch } from './ClubAdminMoney'
 import { Choice, MoneyEquation } from './ClubAdminUI'
 import { Chip } from './EventAdminUI'
 import { LoadFailed, PersonCell, ScrollTable } from './StaffEventUI'
+import TreasuryStrip from './TreasuryStrip'
 
 type Shared = { accessToken: string; clubId: string; data: ClubFinancesResponse }
 
@@ -200,6 +202,11 @@ export default function StaffClubFinance({ accessToken, clubId, onOpenEvent }: {
       </div>
       {error && <LoadFailed message={error} onRetry={refresh} />}
       {loading && !data && <p role="status" className="mt-4 text-ink-2">Loading the club's money…</p>}
+      <TreasuryStrip
+        label="In the club's treasury now"
+        treasury={(data ?? kept)?.treasury}
+        currentYear={(data ?? kept)?.reportingPeriod.currentYear}
+      />
       <MoneyEquation
         ready={Boolean(data)}
         moneyIn={roundAmount(toAmount(data?.income.membership) + toAmount(data?.events.netRevenue))}
@@ -207,8 +214,7 @@ export default function StaffClubFinance({ accessToken, clubId, onOpenEvent }: {
         left={toAmount(data?.balance.amount)}
         inNote="ILS from events and memberships"
         spentNote="ILS on events"
-        leftLabel="Club balance"
-        leftNote="ILS left to use"
+        {...yearResult(data)}
       />
       <div className="mt-8 flex flex-wrap items-center justify-between gap-3.5">
         <h2 className="font-display text-[34px] leading-none">Where it comes from</h2>

@@ -6,7 +6,9 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { ChevronLeft, ChevronRight, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
+import type { MiniName } from '../components/Mini'
+import { WindowBody, WindowClose, WindowHead, type WindowKind } from '../components/WindowParts'
 import { amountText } from '../utils/clubAdminFormat'
 import { clubTone } from '../utils/clubPresentation'
 import { EVENT_TIME_ZONE } from '../utils/eventDates'
@@ -209,12 +211,14 @@ export function ConfirmRow({ question, okLabel, busy, onOk, onBack, children }: 
 
 const JAR = 'M22 26h56c10 6 14 14 14 26v46c0 10-6 16-16 16H24c-10 0-16-6-16-16V52c0-12 4-20 14-26z'
 
-export function BalanceJar({ left, moneyIn, size = 112 }: {
+export function BalanceJar({ left, moneyIn, size = 112, onLight = false }: {
   left: number
   moneyIn: number
   size?: number
+  onLight?: boolean
 }) {
   const id = useId()
+  const line = onLight ? '#1b2a4a' : '#f6f1e9'
   const share = moneyIn > 0 ? Math.max(0, Math.min(1, left / moneyIn)) : 0
   return (
     <svg
@@ -232,8 +236,8 @@ export function BalanceJar({ left, moneyIn, size = 112 }: {
           <circle key={x} cx={x} cy={y} r="9" fill="none" stroke="#1b2a4a40" strokeWidth="2" />
         ))}
       </g>
-      <path d={JAR} fill="none" stroke="#f6f1e9" strokeWidth="3" />
-      <rect x="18" y="10" width="64" height="15" rx="5" fill="#8a1c3b" stroke="#f6f1e9" strokeWidth="3" />
+      <path d={JAR} fill="none" stroke={line} strokeWidth="3" />
+      <rect x="18" y="10" width="64" height="15" rx="5" fill="#8a1c3b" stroke={line} strokeWidth="3" />
     </svg>
   )
 }
@@ -364,12 +368,16 @@ export function Pager({ page, pages, onPage, label }: {
  * A window over the page. Its contents stay mounted while it is closed, so
  * closing it by accident never loses what was typed.
  */
-export function AdminDialog({ open, title, onClose, children, wide = false }: {
+export function AdminDialog({ open, title, onClose, children, wide = false, sub, kind, character, band }: {
   open: boolean
   title: string
   onClose: () => void
   children: ReactNode
   wide?: boolean
+  sub?: ReactNode
+  kind?: WindowKind
+  character?: MiniName
+  band?: string
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -399,16 +407,12 @@ export function AdminDialog({ open, title, onClose, children, wide = false }: {
       onClick={event => {
         if (event.target === event.currentTarget) onClose()
       }}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none place-items-center overflow-hidden bg-transparent p-4 text-ink open:grid backdrop:bg-ink/55"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none items-end justify-items-center overflow-hidden bg-transparent text-ink sm:items-center sm:p-4 open:grid backdrop:bg-ink/55"
     >
-      <div className={cx('max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-[28px] bg-card p-6 shadow-2xl sm:px-8 sm:py-7', wide ? 'max-w-[640px]' : 'max-w-[560px]')}>
-        <div className="flex items-center justify-between gap-3">
-          <h2 id={titleId} className="font-display text-4xl leading-none">{title}</h2>
-          <Pill tone="ghost" className="w-11 !px-0" aria-label="Close" onClick={onClose}>
-            <X size={17} />
-          </Pill>
-        </div>
-        <div className="mt-5">{children}</div>
+      <div className={cx('window-in relative max-h-[92dvh] w-full overflow-y-auto rounded-t-[28px] bg-card shadow-2xl sm:max-h-[calc(100dvh-2rem)] sm:rounded-[28px]', wide ? 'max-w-[640px]' : character ? 'max-w-[480px]' : 'max-w-[560px]')}>
+        <WindowClose onClose={onClose} className="pr-4" />
+        <WindowHead id={titleId} title={title} sub={sub} kind={kind} character={character} band={band} />
+        <WindowBody className={band ? 'pt-5' : undefined}>{children}</WindowBody>
       </div>
     </dialog>
   )

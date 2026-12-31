@@ -1,3 +1,4 @@
+import { stackLabels } from '../utils/stackLabels'
 import type { ReactNode } from 'react'
 import { Download } from 'lucide-react'
 import type {
@@ -141,7 +142,7 @@ export default function ClubEventRegistrations({
         {data && !error && (
           <>
             <div className="mt-2 overflow-x-auto">
-              <table className="w-full min-w-[600px] text-left text-[15px]">
+              <table style={stackLabels(['', 'Registered', 'Price', ''])} className="stack-rows w-full min-w-[600px] text-left text-[15px]">
                 <thead className="text-[13px] text-ink-2">
                   <tr className="border-b border-ink/15">
                     <th scope="col" className="w-[46%] px-2.5 py-3 font-semibold">Student</th>

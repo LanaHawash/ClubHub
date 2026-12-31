@@ -8,6 +8,7 @@ import { isActiveFormalRequest, useEventCancellation } from '../hooks/useEventCa
 import { adminInput } from '../utils/clubAdminFormat'
 import { cx } from '../utils/uiStyles'
 import { useKept } from '../hooks/useKept'
+import { WindowButton, WindowChoices } from '../components/WindowParts'
 import { AdminDialog, AdminField, AdminMessage, AdminNotice, Pill } from './ClubAdminUI'
 
 type Props = {
@@ -82,7 +83,16 @@ export default function EventCancelRequest({
         </AdminNotice>
       ))}
 
-      <AdminDialog open={open} title="Cancel this event?" onClose={onClose}>
+      <AdminDialog
+        open={open}
+        title="Ask to cancel this event?"
+        kind="care"
+        character="bell"
+        sub={cancel.canRequest && (organizing
+          ? 'The Deanship decides. The event stays open until then.'
+          : `${event.club.name} and the Deanship decide. The event stays open until then.`)}
+        onClose={onClose}
+      >
         {cancel.canRequest ? (
           <form
             onSubmit={event => {
@@ -90,12 +100,7 @@ export default function EventCancelRequest({
               void cancel.submitRequest(true).then(onClose)
             }}
           >
-            <p className="text-base">
-              {organizing
-                ? 'The Deanship decides. The event stays open until then.'
-                : `${event.club.name} and the Deanship decide. The event stays open until then.`}
-            </p>
-            <div className="mt-3.5">
+            <div className="mt-4">
               <AdminField label="Why?">
                 <textarea
                   className={box}
@@ -110,9 +115,12 @@ export default function EventCancelRequest({
             {cancel.actionError && (
               <AdminMessage failed className="mt-3">{cancel.actionError}</AdminMessage>
             )}
-            <Pill type="submit" className="mt-4" disabled={cancel.busy || !cancel.reason.trim()}>
-              {cancel.busy ? 'Sending…' : 'Send request'}
-            </Pill>
+            <WindowChoices>
+              <WindowButton tone="ghost" disabled={cancel.busy} onClick={onClose}>Keep the event</WindowButton>
+              <WindowButton type="submit" tone="rose" disabled={cancel.busy || !cancel.reason.trim()}>
+                {cancel.busy ? 'Sending…' : 'Send request'}
+              </WindowButton>
+            </WindowChoices>
           </form>
         ) : (
           <div>
@@ -134,11 +142,17 @@ export default function EventCancelRequest({
 
       <AdminDialog
         open={answer !== null}
-        title={answer?.decision === 'DECLINE' ? 'Decline this request?' : 'Send to the Deanship?'}
+        title={answer?.decision === 'DECLINE' ? 'Decline this suggestion?' : 'Send to the Deanship?'}
+        kind={answer?.decision === 'DECLINE' ? 'care' : 'ask'}
+        character={answer?.decision === 'DECLINE' ? 'stroll' : 'post'}
+        sub={answer?.decision === 'DECLINE'
+          ? 'The event goes ahead unless the Deanship cancels it.'
+          : 'They make the final decision about this event.'}
         onClose={() => setAnswer(null)}
       >
         {answer && (
           <form
+            className="mt-4"
             onSubmit={event => {
               event.preventDefault()
               void cancel
@@ -161,11 +175,18 @@ export default function EventCancelRequest({
                 }}
               />
             </AdminField>
-            <Pill type="submit" className="mt-4" disabled={cancel.busy}>
-              {cancel.busy
-                ? 'Saving…'
-                : answer.decision === 'DECLINE' ? 'Decline' : 'Send to the Deanship'}
-            </Pill>
+            <WindowChoices>
+              <WindowButton tone="ghost" disabled={cancel.busy} onClick={() => setAnswer(null)}>Go back</WindowButton>
+              <WindowButton
+                type="submit"
+                tone={answer.decision === 'DECLINE' ? 'rose' : 'navy'}
+                disabled={cancel.busy}
+              >
+                {cancel.busy
+                  ? 'Saving…'
+                  : answer.decision === 'DECLINE' ? 'Decline' : 'Send to the Deanship'}
+              </WindowButton>
+            </WindowChoices>
           </form>
         )}
       </AdminDialog>

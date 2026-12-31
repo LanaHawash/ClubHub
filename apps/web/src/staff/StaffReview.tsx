@@ -24,6 +24,7 @@ import {
   type StaffRequest,
 } from '../utils/staffRequests'
 import { cx } from '../utils/uiStyles'
+import { WindowButton, WindowChoices } from '../components/WindowParts'
 import { AdminDialog, AdminField, AdminMessage, DateTile, Pill } from './ClubAdminUI'
 import { Chip } from './EventAdminUI'
 import EventApprovalTracking from './EventApprovalTracking'
@@ -120,7 +121,14 @@ function SendBackDialog({ open, title, explanation, note, maxLength, busy, error
 }) {
   const [missing, setMissing] = useState(false)
   return (
-    <AdminDialog open={open} title="Send back to the club" onClose={() => { if (!busy) onClose() }}>
+    <AdminDialog
+      open={open}
+      title="Send back to the club"
+      sub={<>{explanation} <strong className="block break-words">{title}</strong></>}
+      kind="ask"
+      character="post"
+      onClose={() => { if (!busy) onClose() }}
+    >
       <form
         noValidate
         onSubmit={event => {
@@ -129,7 +137,6 @@ function SendBackDialog({ open, title, explanation, note, maxLength, busy, error
           else setMissing(true)
         }}
       >
-        <p>{title}. {explanation}</p>
         <div className="mt-4">
           <AdminField
             label="What should the club change?"
@@ -148,7 +155,10 @@ function SendBackDialog({ open, title, explanation, note, maxLength, busy, error
           </AdminField>
         </div>
         {error && <AdminMessage failed className="mt-3">{error}</AdminMessage>}
-        <Pill type="submit" className="mt-4" disabled={busy}>{busy ? 'Sending…' : 'Send back'}</Pill>
+        <WindowChoices>
+          <WindowButton tone="ghost" disabled={busy} onClick={onClose}>Go back</WindowButton>
+          <WindowButton type="submit" disabled={busy}>{busy ? 'Sending…' : 'Send back'}</WindowButton>
+        </WindowChoices>
       </form>
     </AdminDialog>
   )

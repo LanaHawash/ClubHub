@@ -1,3 +1,5 @@
+import { PhoneMenu, PhoneTop } from './PhoneShell'
+import { PageWaiting } from '../components/PageLoading'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import {
   ArrowLeft,
@@ -147,6 +149,8 @@ const [inboxEntry, setInboxEntry] = useState<{
   conversation?: ClubConversation
   notification?: EventNotification
 }>({ tab: 'messages' })
+// Opens the inbox afresh when the bell or the letter is pressed inside it.
+const [inboxVisit, setInboxVisit] = useState(0)
 
 function openEventFrom(from: Section, eventId: string, tab: EventTab = 'summary') {
   setEventEntry({ from, tab })
@@ -381,6 +385,26 @@ useLayoutEffect(() => {
   expandedMessagingDenied,
 ])
 
+  function openSection(key: Section) {
+    setEventEditor(null)
+    setSelectedEventId(null)
+    setInboxEntry({ tab: 'messages' })
+    // The overview shows the newest notifications, not a leftover filter.
+    if (key !== 'messages') {
+      notifications.changeFilter('ALL')
+    }
+    setSection(key)
+  }
+
+  function openFromTop(tab: 'notifications' | 'messages') {
+    setEventEditor(null)
+    setSelectedEventId(null)
+    if (tab === 'notifications') notifications.changeFilter('ALL')
+    openInbox({ tab })
+    setInboxVisit(count => count + 1)
+    window.scrollTo(0, 0)
+  }
+
   const initials = club
     ? getClubInitials(club.name).slice(0, 3)
     : 'CH'
@@ -456,7 +480,7 @@ if (section === 'events') {
 if (section === 'messages') {
   return (
       <ClubAdminInbox
-      key={`${clubId}:${accessToken}`}
+      key={`${clubId}:${accessToken}:${inboxVisit}`}
       accessToken={accessToken}
       accountId={accountId}
       clubId={clubId}
@@ -560,7 +584,7 @@ if (section === 'payments') {
 
   return (
     <div className="min-h-screen bg-paper text-ink lg:grid lg:grid-cols-[17rem_1fr]">
-      <aside className="border-b border-ink/10 bg-paper-2 lg:sticky lg:top-0 lg:h-screen lg:border-b-0 lg:border-r">
+      <aside className="hidden border-ink/10 bg-paper-2 lg:sticky lg:top-0 lg:block lg:h-screen lg:border-r">
         <div className="flex h-full flex-col gap-4 p-4 lg:gap-6 lg:p-5">
           <div className="flex items-center gap-3">
             <span
@@ -577,20 +601,11 @@ if (section === 'payments') {
               <p className="mt-1 font-mono text-[10px] uppercase tracking-widest text-ink-2">Club admin</p>
             </div>
           </div>
-          <nav className="flex gap-1 overflow-x-auto lg:flex-col" aria-label="Admin">
+          <nav className="grid grid-cols-[repeat(auto-fit,minmax(92px,1fr))] gap-1.5 lg:flex lg:flex-col lg:gap-1" aria-label="Admin">
             {NAV.map(([key, label, Icon]) => {
               const active = section === key
               return (
-                <button key={key} type="button" onClick={() => {
-  setEventEditor(null)
-  setSelectedEventId(null)
-  setInboxEntry({ tab: 'messages' })
-  // The overview shows the newest notifications, not a leftover filter.
-  if (key !== 'messages') {
-    notifications.changeFilter('ALL')
-  }
-  setSection(key)
-}} aria-current={active ? 'page' : undefined} className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-full px-4 py-2.5 text-sm font-semibold transition ${active ? 'bg-ink text-paper' : 'hover:bg-ink/10'}`}>
+                <button key={key} type="button" onClick={() => openSection(key)} aria-current={active ? 'page' : undefined} className={`relative flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-[18px] px-1 text-center text-[13px] font-semibold leading-tight transition lg:min-h-0 lg:shrink-0 lg:flex-row lg:justify-start lg:gap-3 lg:whitespace-nowrap lg:rounded-full lg:px-4 lg:py-2.5 lg:text-left lg:text-sm lg:leading-normal ${active ? 'bg-ink text-paper' : 'hover:bg-ink/10'}`}>
 <Icon size={17} aria-hidden="true" />
 {label}
 
@@ -600,7 +615,7 @@ if (section === 'payments') {
   totalUnreadMessages > 0 && (
     <span
       aria-label={`${totalUnreadMessages} unread messages`}
-      className="ml-auto rounded-full bg-rose px-2 py-0.5 text-xs font-bold text-paper"
+      className="absolute left-[calc(50%+13px)] top-1.5 rounded-full bg-rose px-1.5 text-xs font-bold leading-5 text-paper ring-2 ring-card lg:static lg:ml-auto lg:px-2 lg:py-0.5 lg:leading-4 lg:ring-0"
     >
       {totalUnreadMessages > 99
         ? '99+'
@@ -613,7 +628,7 @@ if (section === 'payments') {
   notifications.unreadCount > 0 && (
     <span
       aria-label={`${notifications.unreadCount} unread notifications`}
-      className="inline-flex items-center gap-1 rounded-full bg-mint px-2 py-0.5 text-xs font-bold text-[#16342a]"
+      className="absolute right-[calc(50%+13px)] top-1.5 inline-flex items-center gap-1 rounded-full bg-mint px-1.5 text-xs font-bold leading-5 text-[#16342a] ring-2 ring-card lg:static lg:px-2 lg:py-0.5 lg:leading-4 lg:ring-0"
     >
       <Bell size={12} aria-hidden="true" />
 
@@ -651,30 +666,47 @@ if (section === 'payments') {
 </div>
         </div>
       </aside>
-      <main className="min-w-0 px-5 py-10 sm:px-8 lg:px-12">
+
+      <PhoneTop
+        name={club?.name ?? 'Club administration'}
+        badge={
+          <span
+            className="grid size-11 shrink-0 place-items-center rounded-[14px] font-display text-lg italic"
+            style={{ background: badgeBackground, color: badgeForeground }}
+          >
+            {initials}
+          </span>
+        }
+        current={section === 'messages' ? inboxEntry.tab === 'notifications' ? 'notifications' : 'messages' : undefined}
+        unreadNotifications={notifications.unreadCount}
+        unreadMessages={messagingAccessDenied ? null : totalUnreadMessages}
+        onNotifications={() => openFromTop('notifications')}
+        onMessages={() => openFromTop('messages')}
+      />
+      <main className="min-w-0 px-4 pb-32 pt-7 sm:px-8 lg:px-12 lg:py-10">
         <div className="mx-auto max-w-[66rem] anim-rise">
-          {loading ? <p className="text-ink-2">Loading club administration...</p> : error ? (
+          {loading ? <PageWaiting page="staff" /> : error ? (
             <div role="alert" className="rounded-3xl border border-rose/30 bg-card p-6"><p className="text-rose">{error}</p><button type="button" onClick={onBack} className="mt-4 rounded-full border border-ink/20 px-4 py-2">Student site</button></div>
           ) : sectionBody()}
         </div>
-        <div className="mx-auto mt-10 flex max-w-[66rem] gap-4 text-sm font-semibold text-ink-2 lg:hidden">
-
-  <button
-    type="button"
-    onClick={onBack}
-  >
-    Student site
-  </button>
-
-  <button
-    type="button"
-    onClick={onSignOut}
-  >
-    Sign out
-  </button>
-
-</div>
       </main>
+      <PhoneMenu
+        label="Admin"
+        items={NAV
+          .filter(([key]) => key !== 'messages' && key !== 'club')
+          .map(([key, label, Icon]) => ({
+            key: key || 'overview',
+            label,
+            Icon,
+            active: section === key,
+            onClick: () => openSection(key),
+          }))}
+        more={[
+          { key: 'club', label: 'Club profile', Icon: Building2, active: section === 'club', onClick: () => openSection('club') },
+          { key: 'site', label: 'Student site', Icon: ArrowLeft, onClick: onBack },
+          { key: 'out', label: 'Sign out', Icon: LogOut, onClick: onSignOut },
+        ]}
+      />
     </div>
   )
 }

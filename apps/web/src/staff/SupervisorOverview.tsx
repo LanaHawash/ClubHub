@@ -33,7 +33,7 @@ export default function SupervisorOverview({
       money={(
         <ClubsMoneyBand
           accessToken={accessToken}
-          title="Held by your clubs"
+          title="In your clubs' treasuries"
           clubs={data?.clubs ?? null}
           onOpenClub={onOpenClubMoney}
         />

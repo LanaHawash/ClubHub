@@ -350,14 +350,14 @@ for (const status of [401, 403])
   )
 for (const view of ['dashboard', 'club'])
   test('uncertain send keeps its key after leaving ' + view, async (t) => {
-    const { state, show, submit, button, of, p, open, box } = await fixture(t)
+    const { state, show, submit, button, of, open, box } = await fixture(t)
     await show(view)
     const enter = async () =>
       view === 'dashboard' ? open() : button('Contact the club').click()
     await enter()
     state.sendStatus = 0
     await submit()
-    await p.getByText('Retry message').waitFor()
+    await button('Retry message').waitFor()
     const first = of('send')[0].body
     await button(
       view === 'dashboard' ? 'Show notifications' : 'Close conversation',

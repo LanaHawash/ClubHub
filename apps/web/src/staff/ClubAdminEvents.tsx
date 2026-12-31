@@ -1,3 +1,4 @@
+import { WaitingRows } from '../components/PageLoading'
 import EmptyScene from '../components/EmptyScene'
 import {
   useEffect,
@@ -310,14 +311,14 @@ const events = useMemo(
       return
     }
 
-    const confirmed = await confirmAction(
-  `Delete "${event.title}"? This draft cannot be recovered.`,
-  {
-    title: 'Delete event draft?',
-    confirmLabel: 'Delete',
-    destructive: true,
-  },
-)
+    const confirmed = await confirmAction(`${event.title} will be gone for good.`, {
+    kind: 'care',
+    character: 'dust',
+    title: 'Delete this draft?',
+    cancelLabel: 'Keep draft',
+    confirmLabel: 'Delete draft',
+    name: event.title,
+  })
 
     if (!confirmed) {
       return
@@ -432,12 +433,7 @@ const events = useMemo(
       )}
 
       {loading ? (
-        <div
-          role="status"
-          className="rounded-3xl border-2 border-dashed border-ink/20 p-10 text-center text-ink-2"
-        >
-          Loading events…
-        </div>
+        <WaitingRows />
       ) : error ? (
         <div
           role="alert"

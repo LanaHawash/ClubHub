@@ -1,728 +1,376 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Award, CalendarDays, ChevronLeft, ChevronRight, Clock, MapPin, Users, Video, X } from 'lucide-react'
-import { getPublicEvent } from '../api/events'
-import { useEventAdminResource } from '../hooks/useEventAdminResource'
-import type { EventRegistration } from '../api/eventRegistrations.types'
-import { useStudentEventRegistrations } from '../hooks/useStudentEventRegistrations'
-import { eventLocalDate, formatEventDate, formatEventTime } from '../utils/eventDates'
-import { eventCategoryLabel, eventCategoryTone, organiserNames } from '../utils/eventPresentation'
-import { studentEventPeriod } from '../utils/studentEventPresentation'
-import { cx } from '../utils/uiStyles'
-import { Btn, Chip, Eyebrow } from './FigmaUI'
-import { createPortal } from 'react-dom'
-import StudentEventRegistrationDetails from './StudentEventRegistrationDetails'
+import { useEffect, useState } from 'react'
+import { Award, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
+
+import type { StudentEventActivityItem, StudentEventActivityQuery } from '../api/studentEventActivity.types.ts'
 import { useStudentCalendarActivity } from '../hooks/useStudentCalendarActivity.ts'
+import { eventLocalDate } from '../utils/eventDates'
+import { eventCategoryLabel } from '../utils/eventPresentation'
 import {
   groupActivityEvents,
+  isActiveActivity,
   type ActivityCalendarEntry,
 } from '../utils/studentActivityCalendar.ts'
+import { cx } from '../utils/uiStyles'
+import CertificateStamp from './calendar/CertificateStamp'
+import { categoryDots, dayKindOrder, dayKinds } from './calendar/dayKinds'
+import EventPopup from './calendar/EventPopup'
+import MonthHeader from './calendar/MonthHeader'
+import { monthThemes } from './calendar/monthThemes'
+import { Btn } from './FigmaUI'
 
-import type {
-  StudentEventActivityItem,
-  StudentEventActivityQuery,
-} from '../api/studentEventActivity.types.ts'
+type CalendarCategory = NonNullable<StudentEventActivityQuery['category']>
 
-import StudentActivityRegistrationHistory
-  from './StudentActivityRegistrationHistory.tsx'
-
-import {
-  activityEndReasonLabel,
-} from '../utils/studentActivityPresentation.ts'
-
-import StudentActivityWithdrawalHistory
-  from './StudentActivityWithdrawalHistory.tsx'
-
-import StudentActivityEventRevisions
-  from './StudentActivityEventRevisions.tsx'
-
-  import StudentActivityAttendance
-  from './StudentActivityAttendance.tsx'
-
-import StudentActivityCertificate
-  from './StudentActivityCertificate.tsx'
-
-type CalendarCategory =
-  NonNullable<StudentEventActivityQuery['category']>
-
-const CALENDAR_CATEGORIES: CalendarCategory[] = [
+const CATEGORIES: CalendarCategory[] = [
   'WORKSHOP',
   'SEMINAR',
   'CAMPAIGN',
   'CONFERENCE',
   'SOCIAL',
   'VOLUNTEERING',
-  'OTHER',
   'COMPETITION',
   'TALK',
   'PERFORMANCE',
+  'OTHER',
 ]
-
-type Entry = ActivityCalendarEntry
 
 const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
-const tone = (e: Entry) =>
-  e.inactive
-    ? 'border border-ink/20 bg-paper-2 text-ink-2'
-    : e.certificateEligible
-      ? 'bg-green-200 text-green-900'
-      : e.past
-        ? 'bg-plum text-white'
-        : e.pending
-          ? 'border-2 border-dashed border-ink/50 bg-butter text-ink'
-          : 'bg-rose text-white'
+const dayTitle = (key: string) =>
+  new Date(`${key}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' })
 
-const dot = (e: Entry) =>
-  e.inactive
-    ? 'border border-ink/30 bg-paper-2'
-    : e.certificateEligible
-      ? 'bg-green-500'
-      : e.past
-        ? 'bg-plum'
-        : e.pending
-          ? 'border border-dashed border-ink bg-butter'
-          : 'bg-rose'
-const fmtDate = (startDate: string) => formatEventDate({ startsAt: null, startDate })
+const topKind = (list: ActivityCalendarEntry[]) =>
+  dayKindOrder.find(kind => list.some(entry => entry.kind === kind))
 
-
-
-
-// Native dialog stacking keeps Escape scoped to the topmost certificate or payment dialog.
-function ActivityDialog({ label, wide, onClose, children }: {
-  label: string
-  wide?: boolean
-  onClose: () => void
-  children: ReactNode
+function CategoryFilter({ value, onChange }: {
+  value: CalendarCategory | ''
+  onChange: (value: CalendarCategory | '') => void
 }) {
-  const ref = useRef<HTMLDialogElement>(null)
-  useLayoutEffect(() => {
-    const dialog = ref.current!
-    const opener = document.activeElement
-    const overflow = document.body.style.overflow
-    dialog.showModal()
-    document.body.style.overflow = 'hidden'
-    return () => {
-      dialog.close()
-      document.body.style.overflow = overflow
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
-    }
-  }, [])
-
-  return createPortal(
-    <dialog ref={ref} aria-label={label}
-      onCancel={event => {
-        // React propagates cancel events from nested portals through this tree.
-        if (event.target !== event.currentTarget) return
-        event.preventDefault()
-        onClose()
-      }}
-      onClick={event => { if (event.target === event.currentTarget) onClose() }}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none items-end justify-center overflow-hidden bg-transparent text-ink backdrop:bg-ink/60 backdrop:backdrop-blur-sm open:flex sm:items-center sm:p-6">
-      <div className={cx(
-        'anim-pop relative max-h-[92dvh] w-full min-w-0 overflow-y-auto overscroll-contain rounded-t-3xl bg-card p-4 shadow-2xl [overflow-wrap:anywhere] min-[380px]:p-6 sm:rounded-3xl sm:p-8',
-        wide ? 'max-w-2xl' : 'max-w-lg',
-      )}>
-        <button type="button" aria-label="Close event details" onClick={onClose}
-          className="absolute right-3 top-3 z-10 grid size-11 place-items-center rounded-full border border-ink/15 bg-paper-2 hover:bg-ink hover:text-paper focus-visible:outline-2 focus-visible:outline-plum">
-          <X size={18} aria-hidden="true" />
-        </button>
-        {children}
-      </div>
-    </dialog>,
-    document.body,
-  )
-}
-
-const registrationLabels = {
-  CONFIRMED: 'Confirmed',
-  PENDING_PAYMENT: 'Payment pending',
-  CANCELLED: 'Cancelled',
-  EXPIRED: 'Expired',
-}
-
-function eventDateRange(event: Pick<StudentEventActivityItem['event'], 'startsAt' | 'startDate' | 'endsAt' | 'endDate'>) {
-  const start = formatEventDate(event)
-  const end = event.endsAt || event.endDate
-    ? formatEventDate({ startsAt: event.endsAt, startDate: event.endDate })
-    : null
-  return end && end !== start ? start + ' – ' + end : start
-}
-
-function CalendarEventPopup({
-  registration,
-  activity,
-  accessToken,
-  onClose,
-  onChanged,
-}: {
-  registration: EventRegistration
-  activity: StudentEventActivityItem
-  accessToken: string
-  onClose: () => void
-  onChanged: () => void
-}) {
-  const { event, eventId } = registration
-  const loadDetails = useCallback(async (signal: AbortSignal) => {
-    const result = await getPublicEvent(eventId, signal)
-    if (result.id !== eventId || result.clubId !== event.club.id) {
-      throw new Error('Event details have changed.')
-    }
-    return result
-  }, [eventId, event.club.id])
-
-  const { data: details, loading, error, refresh } = useEventAdminResource(
-    JSON.stringify([eventId, event.club.id, event.startsAt]),
-    loadDetails,
-    { pollIntervalMs: 30_000 },
-  )
-
-  const past = studentEventPeriod(registration) === 'PAST'
-  const schedule = details ?? { startsAt: event.startsAt, startDate: null }
-  const image = details ? details.imageUrl : event.imageUrl
-  const online = (details ?? event).deliveryMode === 'ONLINE'
-  const facts = [
-    [CalendarDays, eventDateRange(details ?? activity.event), 'Date'],
-    [Clock, formatEventTime(schedule), 'Starts'],
-    [MapPin, details?.location || (online ? 'Online' : null), 'Where'],
-    [Users, details?.remainingSeats == null ? null : details.remainingSeats <= 0
-      ? 'Full' : `${details.remainingSeats} seats left`, `Capacity ${details?.capacity}`],
-  ] as const
-
   return (
-    <ActivityDialog label={details?.title ?? event.title} wide={!past} onClose={onClose}>
-      {image && <img src={image} alt="" className="-mx-4 -mt-4 mb-5 h-40 w-[calc(100%+2rem)] min-[380px]:-mx-6 min-[380px]:-mt-6 min-[380px]:w-[calc(100%+3rem)] sm:h-52 max-w-none rounded-t-3xl object-cover sm:-mx-8 sm:-mt-8 sm:w-[calc(100%+4rem)]" />}
-      <div className="flex flex-wrap gap-2 pr-11">
-        {past ? <Chip className="bg-lilac text-plum">Past</Chip> : (
-          <>
-            {details && <Chip className={eventCategoryTone(details.category)}>{eventCategoryLabel(details.category)}</Chip>}
-            <Chip className="max-w-full bg-paper-2">{details ? organiserNames(details) : event.club.name}</Chip>
-            <Chip className={registration.status === 'PENDING_PAYMENT' ? 'bg-butter' : 'bg-mint'}>
-              {registrationLabels[registration.status]}
-            </Chip>
-            {online && <Chip className="bg-lilac text-plum"><Video size={12} /> Online</Chip>}
-          </>
-        )}
-      </div>
-      <h2 className="mt-3 font-display text-3xl leading-tight sm:text-4xl">{details?.title ?? event.title}</h2>
-      {past && <p className="mt-2 text-ink-2">{details ? organiserNames(details) : event.club.name}</p>}
-      {details?.description && <p className="mt-3 whitespace-pre-line break-words text-ink-2">{details.description}</p>}
-      {loading && <p role="status" className="mt-3 text-sm text-ink-2">Loading event details…</p>}
-      {error && (
-        <p role="alert" className="mt-3 text-sm text-ink-2">
-          {error}{' '}
-          <button type="button" className="font-semibold underline" onClick={refresh}>Retry</button>
-        </p>
-      )}
-      <dl className={cx('mb-5 mt-5 grid grid-cols-2 text-sm', past ? 'gap-3' : 'gap-4 sm:grid-cols-4')}>
-        {facts.map(([Icon, value, label]) => value && (
-          <div key={label} className="min-w-0 rounded-2xl bg-paper p-3">
-            <Icon size={16} className="mb-2 text-rose" />
-            <dd className="break-words font-semibold leading-tight">{value}</dd>
-            <dt className="text-xs text-ink-2">{label}</dt>
-          </div>
-        ))}
-      </dl>
-      <StudentEventRegistrationDetails
-        accessToken={accessToken}
-        registrationId={registration.id}
-        onChanged={onChanged}
-      />
-
-      <div className="mt-6 border-t border-ink/10 pt-5">
-        <Eyebrow>Activity history</Eyebrow>
-        <StudentActivityAttendance item={activity} />
-        <StudentActivityCertificate accessToken={accessToken} item={activity} />
-        <StudentActivityRegistrationHistory item={activity} />
-        <StudentActivityWithdrawalHistory item={activity} />
-        <StudentActivityEventRevisions item={activity} />
-      </div>
-    </ActivityDialog>
+    <div
+      role="group"
+      aria-label="Show one kind of event"
+      className="no-scrollbar mb-[18px] flex flex-wrap gap-1.5 max-md:-mx-5 max-md:mb-3.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:px-5 max-md:pb-1.5 max-md:pt-0.5"
+    >
+      {(['', ...CATEGORIES] as const).map(category => {
+        const selected = value === category
+        return (
+          <button
+            key={category}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => onChange(category)}
+            className={cx(
+              'inline-flex min-h-11 shrink-0 items-center gap-[7px] rounded-full px-[11.5px] text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-plum',
+              selected ? 'bg-plum text-paper' : 'bg-card text-ink ring-1 ring-inset ring-ink/20 hover:bg-paper-2',
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cx('size-3 shrink-0 rounded', !category && 'bg-card ring-2 ring-inset ring-ink')}
+              style={category ? { background: categoryDots[category] } : undefined}
+            />
+            {category ? eventCategoryLabel(category) : 'All events'}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
-function HistoricalActivityPopup({
-  accessToken,
-  item,
-  onClose,
-}: {
-  accessToken: string
-  item: StudentEventActivityItem
-  onClose: () => void
-}) {
-  const { event, registration } = item
-const endReason = activityEndReasonLabel(
-  registration.endReason,
-)
-  const inactive =
-    event.status === 'CANCELLED' ||
-    registration.status === 'CANCELLED' ||
-    registration.status === 'EXPIRED'
-
-  const participationLabel =
-    registration.participationType === 'ORGANIZER'
-      ? 'Organizer'
-      : 'Attendee'
-
+function ColourGuide() {
+  const [open, setOpen] = useState(false)
   return (
-    <ActivityDialog label={event.title} onClose={onClose}>
-      <div className="flex flex-wrap gap-2 pr-11">
-        <Chip className={eventCategoryTone(event.category)}>
-          {eventCategoryLabel(event.category)}
-        </Chip>
-
-        <Chip className="bg-paper-2">
-          {participationLabel}
-        </Chip>
-
-        <Chip
-          className={
-            inactive
-              ? 'bg-paper-2 text-ink-2'
-              : 'bg-lilac text-plum'
-          }
-        >
-          {event.status === 'CANCELLED'
-            ? 'Event cancelled'
-            : registrationLabels[registration.status]}
-        </Chip>
-      </div>
-
-      <h2 className="mt-3 font-display text-3xl leading-tight sm:text-4xl">
-        {event.title}
-      </h2>
-
-      <p className="mt-2 text-ink-2">
-        {event.primaryClub.name}
-      </p>
-
-      <dl className="mb-5 mt-5 grid grid-cols-2 gap-3 text-sm">
-        <div className="min-w-0 rounded-2xl bg-paper p-3">
-          <CalendarDays
-            size={16}
-            className="mb-2 text-rose"
-          />
-
-          <dd className="break-words font-semibold">
-            {eventDateRange(event)}
-          </dd>
-
-          <dt className="text-xs text-ink-2">
-            Event date
-          </dt>
-        </div>
-
-        <div className="min-w-0 rounded-2xl bg-paper p-3">
-          <Clock
-            size={16}
-            className="mb-2 text-rose"
-          />
-
-          <dd className="break-words font-semibold">
-            {formatEventTime(event)}
-          </dd>
-
-          <dt className="text-xs text-ink-2">
-            Starts
-          </dt>
-        </div>
-
-        <div className="min-w-0 rounded-2xl bg-paper p-3">
-          <Users
-            size={16}
-            className="mb-2 text-rose"
-          />
-
-          <dd className="font-semibold">
-            {participationLabel}
-          </dd>
-
-          <dt className="text-xs text-ink-2">
-            Participation
-          </dt>
-        </div>
-
-        <div className="min-w-0 rounded-2xl bg-paper p-3">
-          <MapPin
-            size={16}
-            className="mb-2 text-rose"
-          />
-
-          <dd className="font-semibold">
-            {event.deliveryMode === 'ONLINE'
-              ? 'Online'
-              : event.deliveryMode === 'IN_PERSON'
-                ? 'In person'
-                : 'Not specified'}
-          </dd>
-
-          <dt className="text-xs text-ink-2">
-            Delivery mode
-          </dt>
-        </div>
-      </dl>
-
-      <div className="rounded-3xl border border-ink/10 bg-paper p-4 sm:p-5">
-        <Eyebrow>Registration record</Eyebrow>
-
-        <p className="mt-2 font-semibold">
-          {registrationLabels[registration.status]}
-        </p>
-
-        <p className="mt-1 text-sm text-ink-2">
-          Registered on{' '}
-          {formatEventDate({
-            startsAt: registration.registeredAt,
-            startDate: null,
+    <div className="border-t border-ink/10">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(current => !current)}
+        className="flex min-h-[52px] w-full items-center gap-2.5 px-[22px] text-left text-[14.5px] font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-plum"
+      >
+        <span aria-hidden="true" className="flex">
+          {['bg-rose', 'bg-butter -ml-1.5', 'bg-mint -ml-1.5'].map(tone => (
+            <span key={tone} className={cx('size-[18px] rounded-full border-2 border-card', tone)} />
+          ))}
+        </span>
+        What the colours mean
+        <ChevronDown size={17} aria-hidden="true" className={cx('transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <ul aria-label="What the marks mean" className="anim-rise flex flex-wrap gap-x-[22px] gap-y-2.5 px-[22px] pb-5 pt-1 text-[13.5px]">
+          {dayKindOrder.map(kind => {
+            const { Icon, event, label } = dayKinds[kind]
+            return (
+              <li key={kind} className="flex items-center gap-2">
+                <span className={cx('grid h-6 w-7 place-items-center rounded-[9px]', event)}><Icon size={14} aria-hidden="true" /></span>
+                {label}
+              </li>
+            )
           })}
-        </p>
+          <li className="flex items-center gap-2">
+            <span aria-hidden="true" className="grid size-6 place-items-center rounded-full bg-ink text-xs font-bold text-white">
+              {Number(eventLocalDate().slice(8))}
+            </span>
+            Today
+          </li>
+        </ul>
+      )}
+    </div>
+  )
+}
 
-        {endReason && (
-  <p className="mt-2 text-sm text-ink-2">
-    <span className="font-semibold text-ink">
-      Reason:
-    </span>{' '}
-    {endReason}
-  </p>
-)}
-      </div>
-<StudentActivityRegistrationHistory item={item} />
-<StudentActivityAttendance item={item} />
-<StudentActivityCertificate
-  accessToken={accessToken}
-  item={item}
-/>
-<StudentActivityWithdrawalHistory item={item} />
-<StudentActivityEventRevisions item={item} />
-      <div className="mt-5 flex justify-end">
-        <Btn type="button" onClick={onClose}>
-          Close
-        </Btn>
-      </div>
-    </ActivityDialog>
+/** One event on one day. Longer events run on through the days beside it. */
+function DayEvent({ entry, day, column, onOpen }: {
+  entry: ActivityCalendarEntry
+  day: string
+  column: number
+  onOpen: () => void
+}) {
+  const { Icon, event, label, struck } = dayKinds[entry.kind]
+  const fromLeft = day > entry.start && column > 0
+  const toRight = day < entry.end && column < 6
+  const name = `${entry.title}, ${label}`
+  return (
+    <button
+      type="button"
+      title={name}
+      aria-label={name}
+      onClick={onOpen}
+      className={cx(
+        'flex min-h-[30px] items-center gap-1.5 px-[9px] text-left text-[12.5px] font-semibold transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink',
+        event,
+        fromLeft ? '-ml-3 rounded-l-none' : 'rounded-l-xl',
+        toRight ? '-mr-3 rounded-r-none' : 'rounded-r-xl',
+      )}
+    >
+      <Icon size={14} aria-hidden="true" className="shrink-0" />
+      <span className={cx('min-w-0 truncate', struck && 'line-through')}>{entry.title}</span>
+    </button>
+  )
+}
+
+function CalendarDay({ day, column, list, today, open, tint, onOpen, onDay }: {
+  day: string
+  column: number
+  list: ActivityCalendarEntry[]
+  today: boolean
+  open: boolean
+  tint: string
+  onOpen: (entry: ActivityCalendarEntry) => void
+  onDay: () => void
+}) {
+  const kind = topKind(list)
+  const marks = dayKindOrder.filter(option => list.some(entry => entry.kind === option)).slice(0, 2)
+  const stamped = list.some(entry => entry.kind === 'earned' && entry.end === day)
+  const awaited = !list.some(entry => entry.kind === 'earned') && list.some(entry => entry.kind === 'expected')
+
+  return (
+    <div
+      className={cx(
+        'relative min-h-[58px] min-w-0 rounded-[14px] p-[3px] md:min-h-[138px] md:rounded-[20px] md:p-2',
+        kind && dayKinds[kind].day,
+        open && 'outline-3 outline-ink',
+      )}
+      style={kind ? undefined : { background: tint }}
+    >
+      {stamped && (
+        <div role="img" aria-label="Certificate earned" className="absolute -bottom-1.5 right-[5px] w-[84px] -rotate-14 opacity-90 max-md:inset-x-[3px] max-md:-bottom-[3px] max-md:mx-auto max-md:w-auto max-md:max-w-11 max-md:opacity-55">
+          <CertificateStamp className="block h-auto w-full" />
+        </div>
+      )}
+      {awaited && (
+        <span aria-hidden="true" className="absolute bottom-[5px] right-2 hidden size-12 -rotate-10 place-items-center rounded-full border-3 border-dashed border-[#2f7d5b80] text-[#2f7d5b99] md:grid">
+          <Award size={24} />
+        </span>
+      )}
+      <span
+        aria-current={today ? 'date' : undefined}
+        className={cx(
+          'relative inline-grid size-[22px] place-items-center rounded-full text-[12.5px] font-bold md:size-7 md:text-sm',
+          today && 'bg-ink text-white',
+        )}
+      >
+        {Number(day.slice(8))}
+      </span>
+      {list.length > 0 && (
+        <>
+          <div className="relative mt-[5px] hidden grid-cols-[minmax(0,1fr)] gap-1 md:grid">
+            {list.slice(0, 2).map(entry => (
+              <DayEvent key={entry.id} entry={entry} day={day} column={column} onOpen={() => onOpen(entry)} />
+            ))}
+            {list.length > 2 && (
+              <button type="button" aria-expanded={open} onClick={onDay} className="justify-self-start px-1.5 py-0.5 text-[12.5px] font-bold underline">
+                +{list.length - 2} more
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            aria-label={`${list.length} event${list.length > 1 ? 's' : ''} on ${dayTitle(day)}`}
+            onClick={() => list.length === 1 ? onOpen(list[0]) : onDay()}
+            className="absolute inset-0 rounded-[14px] focus-visible:outline-2 focus-visible:outline-ink md:hidden"
+          >
+            <span className="absolute inset-x-0 bottom-[5px] flex justify-center gap-0.5">
+              {marks.map(mark => {
+                const { Icon, event } = dayKinds[mark]
+                return <span key={mark} className={cx('grid size-[21px] place-items-center rounded-full', event)}><Icon size={12} aria-hidden="true" /></span>
+              })}
+            </span>
+          </button>
+        </>
+      )}
+    </div>
   )
 }
 
 export default function StudentEventCalendar({ accessToken }: { accessToken: string }) {
-const todayKey = eventLocalDate()
+  const [month, setMonth] = useState(() => eventLocalDate().slice(0, 7))
+  const [category, setCategory] = useState<CalendarCategory | ''>('')
+  const [day, setDay] = useState<string | null>(null)
+  const [opened, setOpened] = useState<StudentEventActivityItem | null>(null)
 
-const [month, setMonth] = useState(todayKey.slice(0, 7))
-const [day, setDay] = useState<string | null>(null)
-const [selectedId, setSelectedId] = useState<string | null>(null)
+  // Days turn from coming up to past while the page stays open.
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick(tick => tick + 1), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
-const [now, setNow] = useState(() => Date.now())
-const [category, setCategory] =
-  useState<CalendarCategory | ''>('')
-
-useEffect(() => {
-  const timer = window.setInterval(() => {
-    setNow(Date.now())
-  }, 30_000)
-
-  return () => {
-    window.clearInterval(timer)
-  }
-}, [])
-
-const monthStart = `${month}-01`
-
-const monthEnd = new Date(
-  Date.UTC(
-    Number(month.slice(0, 4)),
-    Number(month.slice(5, 7)),
-    0,
-  ),
-).toISOString().slice(0, 10)
-
-const { data, loading, error, refresh } =
-  useStudentCalendarActivity(accessToken, {
-    from: monthStart,
-    to: monthEnd,
-    category: category || undefined,
-  })
-
-const {
-  data: registrations,
-  refresh: refreshRegistrations,
-} = useStudentEventRegistrations(accessToken)
-
-const selectedActivity = data?.items.find(
-  item => item.event.id === selectedId,
-)
-
-const selected = registrations?.find(
-  registration =>
-    registration.id === selectedActivity?.registration.id &&
-    registration.generation === selectedActivity.registration.generation,
-)
-
-const showRegistrationPopup =
-  Boolean(selected) &&
-  Boolean(selectedActivity) &&
-  selectedActivity?.event.status === 'PUBLISHED' &&
-  (
-    selectedActivity.registration.status === 'CONFIRMED' ||
-    selectedActivity.registration.status === 'PENDING_PAYMENT'
-  ) &&
-  (
-    !selectedActivity.event.effectiveEndAt ||
-    new Date(
-      selectedActivity.event.effectiveEndAt,
-    ).getTime() > now
-  )
-
-const byDay = groupActivityEvents(
-  data?.items ?? [],
-  month,
-)
-
-function refreshCalendar() {
-  refresh()
-  refreshRegistrations()
-}
-
-  // Use UTC for arithmetic on calendar dates already converted to Hebron time.
+  // Calendar arithmetic runs in UTC, on days already set to the event time zone.
   const first = new Date(`${month}-01T00:00:00Z`)
   const year = first.getUTCFullYear()
   const monthIndex = first.getUTCMonth()
   const offset = (first.getUTCDay() + 6) % 7
-  const count = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
-  const cells = Array.from({ length: Math.ceil((offset + count) / 7) * 7 }, (_, i) => {
+  const days = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate()
+  const cells = Array.from({ length: Math.ceil((offset + days) / 7) * 7 }, (_, i) => {
     const n = i - offset + 1
-    return n < 1 || n > count ? null : n
+    return n < 1 || n > days ? null : `${month}-${String(n).padStart(2, '0')}`
   })
- const monthCount = new Set(
-  Array.from(byDay.values())
-    .flat()
-    .map(entry => entry.id),
-).size
-const move = (delta: number) => {
-  const next = new Date(
-    Date.UTC(year, monthIndex + delta, 1),
-  )
 
-  setMonth(
-    delta === 0
-      ? eventLocalDate().slice(0, 7)
-      : next.toISOString().slice(0, 7),
-  )
+  const { data, loading, error, refresh } = useStudentCalendarActivity(accessToken, {
+    from: `${month}-01`,
+    to: `${month}-${days}`,
+    category: category || undefined,
+  })
 
-  setDay(null)
-  setSelectedId(null)
-}
+  const byDay = groupActivityEvents((data?.items ?? []).filter(isActiveActivity), month)
+  const count = new Set([...byDay.values()].flat().map(entry => entry.id)).size
+  const dayList = (day && byDay.get(day)) || []
+  const today = eventLocalDate()
+  // The latest version of the open event, or the one that was opened.
+  const shown = opened && (data?.items.find(item => item.event.id === opened.event.id) ?? opened)
+
+  function showMonth(value: string) {
+    setMonth(value)
+    setDay(null)
+  }
+  const move = (delta: number) =>
+    showMonth(new Date(Date.UTC(year, monthIndex + delta, 1)).toISOString().slice(0, 7))
+  const open = ({ id }: ActivityCalendarEntry) =>
+    setOpened(data?.items.find(item => item.event.id === id) ?? null)
+
+  const summary = !data
+    ? null
+    : count === 0
+      ? category ? `No ${eventCategoryLabel(category).toLowerCase()} events` : 'Nothing planned'
+      : `${count} event${count > 1 ? 's' : ''}`
+
+  const arrow = 'grid size-11 shrink-0 place-items-center rounded-full bg-white/20 ring-[1.5px] ring-inset ring-current transition hover:bg-white/35 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current'
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-[2rem] border border-ink/10 bg-card shadow-[0_20px_50px_-30px_rgba(18,26,46,0.35)]">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-ink/10 p-4 sm:p-5">
-        <div aria-live="polite">
-          <h3 className="font-display text-4xl leading-none">
-            {first.toLocaleDateString('en-GB', { month: 'long', timeZone: 'UTC' })}{' '}
-            <span className="text-ink-2">{year}</span>
-          </h3>
-          <p className="mt-1 text-sm text-ink-2">
-            {loading ? 'Loading events…' : data && (monthCount === 0
-              ? 'No events this month'
-              : `${monthCount} event${monthCount > 1 ? 's' : ''} this month`)}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Btn type="button" size="sm" v="ghost" className="min-h-11 sm:min-h-9" onClick={() => move(0)}>Today</Btn>
-          <button type="button" onClick={() => move(-1)} aria-label="Previous month" className="grid size-11 place-items-center sm:size-9 rounded-full border border-ink/20 hover:bg-ink hover:text-paper">
-            <ChevronLeft size={18} />
-          </button>
-          <button type="button" onClick={() => move(1)} aria-label="Next month" className="grid size-11 place-items-center sm:size-9 rounded-full border border-ink/20 hover:bg-ink hover:text-paper">
-            <ChevronRight size={18} />
-          </button>
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 border-b border-ink/10 bg-paper/60 px-4 py-3 sm:gap-3 sm:px-5">
-        <label
-          htmlFor="student-calendar-category"
-          className="text-sm font-semibold text-ink-2"
-        >
-          Event category
-        </label>
+    <div className="min-w-0">
+      <CategoryFilter value={category} onChange={value => { setCategory(value); setDay(null) }} />
 
-        <select
-          id="student-calendar-category"
-          value={category}
-          onChange={event => {
-            const value = event.target.value
-
-            if (value === '') {
-              setCategory('')
-            } else {
-              const selected = CALENDAR_CATEGORIES.find(
-                option => option === value,
-              )
-
-              if (selected) {
-                setCategory(selected)
-              }
-            }
-
-            setSelectedId(null)
-          }}
-          className="min-h-11 w-full min-w-0 rounded-full border border-ink/20 bg-card px-4 py-2 text-sm font-semibold text-ink focus-visible:outline-2 focus-visible:outline-plum sm:w-auto"
-        >
-          <option value="">All categories</option>
-
-          {CALENDAR_CATEGORIES.map(option => (
-            <option key={option} value={option}>
-              {eventCategoryLabel(option)}
-            </option>
-          ))}
-        </select>
-
-        {category && (
-          <button
-            type="button"
-            onClick={() => {
-              setCategory('')
-              setSelectedId(null)
-            }}
-            className="text-sm font-semibold text-ink-2 underline underline-offset-4 hover:text-ink"
-          >
-            Clear filter
-          </button>
-        )}
-      </div>
-      {error && (
-        <p role="alert" className="bg-rose-soft p-4 text-sm">
-          {error} {data && 'Displayed information may be outdated.'}{' '}
-          <button type="button" onClick={refresh} className="font-semibold underline">Try again</button>
-        </p>
-      )}
-      <div className="grid grid-cols-7 gap-1 px-2 pt-3 min-[380px]:gap-1.5 min-[380px]:px-3 sm:gap-2 sm:px-4 sm:pt-4">
-        {WEEK.map(w => <p key={w} className="pb-1 text-center font-mono text-[10px] uppercase tracking-widest text-ink-2">{w}</p>)}
-      </div>
-      <div key={month} className="anim-pop grid grid-cols-7 gap-1 px-2 py-3 min-[380px]:gap-1.5 min-[380px]:px-3 sm:gap-2 sm:p-4">
-        {cells.map((n, i) => {
-          const key = n ? `${month}-${String(n).padStart(2, '0')}` : ''
-          const list = byDay.get(key) ?? []
-          const has = list.length > 0
-          // Show one dot per state, including eligibility even on crowded days.
-          const indicators = [...new Set(list.map(dot))]
-          return (
-            <div
-              key={i}
-              className={cx(
-                'relative min-h-16 min-w-0 rounded-2xl pt-1.5 text-center transition sm:text-left sm:min-h-28 sm:rounded-3xl sm:p-2',
-                !n && 'bg-transparent',
-                !!n && !has && 'bg-paper/60',
-has && (
-  list.every(e => e.inactive)
-    ? 'bg-paper-2'
-    : list.every(e => e.past)
-      ? 'bg-lilac/30'
-      : list.some(e => !e.pending && !e.inactive && !e.past)
-        ? 'bg-rose-soft/70'
-        : list.some(e => e.pending && !e.inactive && !e.past)
-          ? 'bg-butter/40'
-          : 'bg-paper/60'
-            ),
-             day === key && has && 'ring-2 ring-ink',
-              )}
+      <article className="overflow-hidden rounded-[32px] border border-ink/10 bg-card shadow-[0_20px_50px_-30px_rgba(18,26,46,.35)]">
+        <MonthHeader key={monthIndex} month={monthIndex}>
+          <div className="-mt-5 flex items-center justify-center gap-2.5 px-3 pb-[18px]">
+            <button type="button" aria-label="Previous month" className={arrow} onClick={() => move(-1)}>
+              <ChevronLeft size={19} aria-hidden="true" />
+            </button>
+            <p aria-live="polite" className="min-w-[150px] text-center font-semibold max-[400px]:min-w-[104px]">
+              <span className="sr-only">{monthThemes[monthIndex].name} </span>
+              <span className="font-display text-[23px] font-normal leading-none">{year}</span>
+              <span className="block min-h-[21px] text-sm font-medium">{summary}</span>
+            </p>
+            <button type="button" aria-label="Next month" className={arrow} onClick={() => move(1)}>
+              <ChevronRight size={19} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="ml-1.5 min-h-11 rounded-full border border-current px-5 text-sm font-semibold transition hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current max-[400px]:ml-0 max-[400px]:px-3.5"
+              onClick={() => showMonth(eventLocalDate().slice(0, 7))}
             >
-              {n && (
-                <span aria-current={key === todayKey ? 'date' : undefined} className={cx(
-                  'inline-grid size-6 place-items-center rounded-full text-sm min-[380px]:size-7 font-semibold',
-                  key === todayKey && 'bg-ink text-paper',
-                  has && key !== todayKey && 'font-bold',
-                )}>
-                  {n}
-                </span>
-              )}
-              {has && (
-                <>
-                  <div className="mt-1 hidden space-y-1 sm:block">
-                    {list.slice(0, 2).map(e => (
-                      <button key={e.id} type="button" title={e.title} onClick={() => setSelectedId(e.id)}
-                        className={cx(
-                          'flex w-full min-w-0 items-center gap-1 rounded-full px-1.5 py-1 text-left text-xs font-semibold transition hover:-translate-y-0.5 hover:shadow-md lg:gap-1.5 lg:px-2.5',
-                          tone(e),
-                        )}>
-                        {e.certificateEligible && (
-                          <Award size={14} className="shrink-0" aria-label="Eligible for certificate" />
-                        )}
-                        <span className="min-w-0 truncate">{e.title}</span>
-                      </button>
-                    ))}
-                    {list.length > 2 && (
-                      <button type="button" onClick={() => setDay(key)} className="px-1 text-xs font-semibold text-ink-2 underline">
-                        +{list.length - 2} more
-                      </button>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => list.length === 1 ? setSelectedId(list[0].id) : setDay(key)}
-                    aria-label={`${list.length} event${list.length > 1 ? 's' : ''} on ${fmtDate(key)}`}
-                    className="absolute inset-0 rounded-2xl focus-visible:outline-2 sm:hidden"
-                  >
-                    <span className="absolute inset-x-0 bottom-1.5 flex flex-wrap items-center justify-center gap-0.5">
-                      {indicators.map(color => <span key={color} className={cx('size-1.5 rounded-full', color)} />)}
-                      {list.length > indicators.length && <span aria-hidden="true" className="text-xs font-bold leading-none">+</span>}
-                    </span>
-                  </button>
-                </>
-              )}
-            </div>
-          )
-        })}
-      </div>
-      {day && byDay.has(day) && (
-        <div className="anim-rise mx-2 mb-3 rounded-3xl bg-paper/70 p-3 sm:mx-4 sm:mb-4 sm:p-5">
-          <Eyebrow>{fmtDate(day)}</Eyebrow>
-          <ul className="mt-3 space-y-2">
-            {byDay.get(day)?.map(e => (
-              <li key={e.id}>
-                <button type="button" onClick={() => setSelectedId(e.id)}
-                  className={cx('flex w-full items-center gap-3 rounded-3xl px-4 py-2.5 text-left hover:ring-2 hover:ring-rose', tone(e))}>
-                  {e.certificateEligible && <Award size={20} className="shrink-0" aria-label="Eligible for certificate" />}
-                  <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                    <span className="block font-semibold">{e.title}</span>
-                    <span className="text-sm">{e.club}{e.pending && ' · Payment pending'}</span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+              Today
+            </button>
+          </div>
+        </MonthHeader>
+
+        {error && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2.5 bg-rose-soft px-[22px] py-3 text-[#6e1630]">
+            <span>{data ? 'Your calendar did not refresh.' : 'Your calendar did not load.'} {error}</span>
+            <Btn className="min-h-11 bg-plum" onClick={refresh}>Try again</Btn>
+          </div>
+        )}
+        {loading && <p role="status" className="px-[22px] pt-3 font-semibold">Loading your events…</p>}
+
+        <div aria-hidden="true" className="grid grid-cols-7 gap-1 px-2 pb-1.5 pt-4 md:gap-2 md:px-[clamp(8px,1.4vw,18px)]">
+          {WEEK.map(name => (
+            <p key={name} className="text-center font-mono text-[10.5px] uppercase tracking-[.12em] text-ink-2">{name}</p>
+          ))}
         </div>
+        <div className="grid grid-cols-[repeat(7,minmax(0,1fr))] gap-1 px-2 pb-[18px] md:gap-2 md:px-[clamp(8px,1.4vw,18px)]">
+          {cells.map((key, i) => key ? (
+            <CalendarDay
+              key={key}
+              day={key}
+              column={i % 7}
+              list={byDay.get(key) ?? []}
+              today={key === today}
+              open={key === day && dayList.length > 0}
+              tint={monthThemes[monthIndex].day}
+              onOpen={open}
+              onDay={() => setDay(current => current === key ? null : key)}
+            />
+          ) : <div key={i} />)}
+        </div>
+
+        {day && dayList.length > 0 && (
+          <div className="anim-rise mx-2 mb-[18px] rounded-3xl bg-paper p-[18px] md:mx-[clamp(8px,1.4vw,18px)]">
+            <p className="font-display text-[26px] leading-none">{dayTitle(day)}</p>
+            <ul className="mt-3 grid gap-2">
+              {dayList.map(entry => {
+                const { Icon, event, label } = dayKinds[entry.kind]
+                return (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      onClick={() => open(entry)}
+                      className={cx('flex min-h-[60px] w-full items-center gap-3.5 rounded-[20px] px-[18px] py-2 text-left transition-transform hover:-translate-y-0.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ink', event)}
+                    >
+                      <Icon size={22} aria-hidden="true" className="shrink-0" />
+                      <span className="min-w-0 flex-1 font-semibold [overflow-wrap:anywhere]">
+                        {entry.title}
+                        <span className="block text-[13px] font-medium">{entry.club}. {label}</span>
+                      </span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
+
+        <ColourGuide />
+      </article>
+
+      {shown && (
+        <EventPopup
+          key={`${shown.event.id}:${shown.registration.generation}`}
+          accessToken={accessToken}
+          item={shown}
+          onClose={() => setOpened(null)}
+          onChanged={refresh}
+        />
       )}
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-ink/10 px-5 py-3 text-xs text-ink-2">
-        <span className="flex items-center gap-2"><span className="size-3 rounded-full bg-rose" /> Upcoming confirmed</span>
-        <span className="flex items-center gap-2"><span className="size-3 rounded-full bg-plum" /> Past</span>
-        <span className="flex items-center gap-2"><span className="size-3 rounded-full border border-dashed border-ink bg-butter" /> Payment pending</span>
-        <span className="flex items-center gap-2">
-          <span className="grid size-5 place-items-center rounded-full bg-green-200 text-green-900">
-            <Award size={13} aria-hidden="true" />
-          </span>
-          Certificate eligible
-        </span>
-        <span className="flex items-center gap-2">
-          <span className="size-3 rounded-full border border-ink/30 bg-paper-2" /> Cancelled or expired
-        </span>
-        <span className="flex items-center gap-2"><span className="size-3 rounded-full bg-ink" /> Today</span>
-      </div>
-  {selectedActivity && (
-  showRegistrationPopup && selected ? (
-    <CalendarEventPopup
-      key={`calendar:${selected.id}:${selected.generation}`}
-      registration={selected}
-      activity={selectedActivity}
-      accessToken={accessToken}
-      onClose={() => setSelectedId(null)}
-      onChanged={refreshCalendar}
-    />
-  ) : (
-    <HistoricalActivityPopup
-      key={`history:${selectedActivity.event.id}:${selectedActivity.registration.generation}`}
-       accessToken={accessToken}
-      item={selectedActivity}
-      onClose={() => setSelectedId(null)}
-    />
-  )
-)}
     </div>
   )
 }

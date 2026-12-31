@@ -216,14 +216,13 @@ const reload = useCallback(
   async function revoke(assignment: Assignment) {
    if (busy) return
 
-const confirmed = await confirmAction(
-  'Revoke this administrator’s access? Their student account and club history will remain intact.',
-  {
-    title: 'Revoke administrator access?',
-    confirmLabel: 'Revoke access',
-    destructive: true,
-  },
-)
+const confirmed = await confirmAction('They can no longer manage the club. Their student account stays.', {
+    kind: 'care',
+    character: 'lanyard',
+    title: 'Remove this administrator?',
+    cancelLabel: 'Keep access',
+    confirmLabel: 'Remove access',
+  })
 
 if (!confirmed) return
     setBusy(true)

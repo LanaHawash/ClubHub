@@ -1,7 +1,7 @@
 ﻿import { useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { X } from 'lucide-react'
 import { cx } from '../utils/uiStyles'
+import { WindowClose } from './WindowParts'
 
 export { Btn, Eyebrow } from './FigmaUI'
 
@@ -12,11 +12,22 @@ export function Modal({
   onClose,
   children,
   wide,
+  flush,
+  size,
+  labelledBy,
+  keepOpen,
 }: {
   open: boolean;
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  /** The content brings its own heading and spacing. */
+  flush?: boolean;
+  /** Room for a long form. */
+  size?: "xl";
+  labelledBy?: string;
+  /** A click beside the window does not close it, so answers are not lost. */
+  keepOpen?: boolean;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -39,25 +50,23 @@ export function Modal({
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-ink/60 p-0 backdrop-blur-sm sm:items-center sm:p-6"
-      onClick={onClose}
+      onClick={keepOpen ? undefined : onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
+        aria-labelledby={labelledBy}
         onClick={(e) => e.stopPropagation()}
         className={cx(
-          "anim-pop relative max-h-[92vh] w-full overflow-y-auto rounded-t-3xl bg-card p-6 shadow-2xl sm:rounded-3xl sm:p-8",
-          wide ? "max-w-2xl" : "max-w-md",
+          "window-in relative max-h-[92dvh] w-full overflow-y-auto rounded-t-[28px] bg-card shadow-2xl sm:rounded-[28px]",
+          !flush && "p-6 sm:p-8",
+          size === "xl" ? "max-w-[860px]" : wide ? "max-w-2xl" : flush ? "max-w-[480px]" : "max-w-md",
         )}
       >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="absolute right-4 top-4 grid size-9 place-items-center rounded-full bg-paper-2 hover:bg-ink hover:text-paper"
-        >
-          <X size={16} />
-        </button>
+        <WindowClose
+          onClose={onClose}
+          className={size === "xl" ? "!relative pr-4" : flush ? "pr-4" : "-mr-2 -mt-2 mb-2 sm:-mr-4 sm:-mt-4 sm:mb-4"}
+        />
         {children}
       </div>
     </div>,

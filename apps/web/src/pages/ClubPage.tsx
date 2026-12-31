@@ -1,3 +1,5 @@
+import { cx } from '../utils/uiStyles'
+import { LoadProblem, PageWaiting, WaitingRows } from '../components/PageLoading'
 import EmptyScene from '../components/EmptyScene'
 import {
   useEffect,
@@ -320,6 +322,7 @@ function ClubPageContent({
   const [leadership, setLeadership] = useState<Leadership | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [missing, setMissing] = useState(false)
   const [leadershipError, setLeadershipError] = useState(false)
 
 
@@ -481,16 +484,14 @@ async function handleCancelCashApplication() {
     return
   }
 
- const confirmed = await confirmAction(
-  'Cancel your membership application?\n\n' +
-  'Only cancel if you have not already handed over your cash payment.\n\n' +
-  'You can apply again if membership registration is still open.',
-  {
-    title: 'Cancel membership application?',
-    confirmLabel: 'Cancel application',
-    destructive: true,
-  },
-)
+ const confirmed = await confirmAction('You can apply again while registration is open.', {
+    kind: 'care',
+    character: 'lanyard',
+    title: 'Cancel your application?',
+    points: [['cash', 'Already paid in cash? Talk to the club first.']],
+    cancelLabel: 'Keep my application',
+    confirmLabel: 'Cancel it',
+  })
 
 if (!confirmed || cancellationRef.current) return
 
@@ -633,9 +634,7 @@ useEffect(() => {
   useEffect(() => {
     const controller = new AbortController()
     async function loadClub() {
-      setLoading(true)
       setError(null)
-      setLeadership(null)
       setLeadershipError(false)
       try {
 const [clubResponse, leadershipResponse] = await Promise.all([
@@ -649,13 +648,19 @@ const [clubResponse, leadershipResponse] = await Promise.all([
     cache: 'no-store',
   }),
 ])
-        if (!clubResponse.ok) throw new Error('Unable to load club')
+        if (!clubResponse.ok) {
+          if (!controller.signal.aborted) setMissing([400, 404].includes(clubResponse.status))
+          throw new Error('Unable to load club')
+        }
         const data: ApiClub = await clubResponse.json()
         if (!controller.signal.aborted) setClub(data)
         if (leadershipResponse.ok) {
           const info: Leadership = await leadershipResponse.json()
           if (!controller.signal.aborted) setLeadership(info)
-        } else if (!controller.signal.aborted) setLeadershipError(true)
+        } else if (!controller.signal.aborted) {
+          setLeadership(null)
+          setLeadershipError(true)
+        }
       } catch (err) {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Something went wrong')
       } finally {
@@ -995,7 +1000,19 @@ if (
     />
   )
 }
-  if (loading) return <div className="mx-auto max-w-7xl px-6 py-24">Loading club...</div>
+  if (loading) return <PageWaiting page="club" />
+  if (error && !missing) {
+    return (
+      <LoadProblem
+        what="this club"
+        className="py-20"
+        onRetry={() => {
+          setLoading(true)
+          setMembershipRefresh(value => value + 1)
+        }}
+      />
+    )
+  }
   if (error || !club) return (
     <div className="mx-auto max-w-7xl px-6 py-24">
       <h1 className="font-display text-5xl">Club not found.</h1>
@@ -1040,21 +1057,27 @@ if (
             <p className="font-mono text-xs uppercase tracking-[0.2em] text-rose">Leadership</p>
             <h2 className="mt-2 font-display text-5xl">The board</h2>
             {/* Same Figma card layout: 3 responsive columns, circular photo/initials, name, then role. */}
-            <div className="mt-8 grid gap-4 sm:grid-cols-3">
+            <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
               {leadership?.board.map(member => (
-                <div key={member.id} className="rounded-2xl border border-ink/10 bg-card p-5">
+                <div
+                  key={member.id}
+                  className={cx(
+                    'flex min-w-0 flex-col rounded-2xl border border-ink/10 bg-card p-4 max-sm:items-center max-sm:text-center sm:p-5',
+                    member.role.trim().toLowerCase() === 'president' && 'max-sm:-order-1 max-sm:col-span-2 max-sm:bg-lilac',
+                  )}
+                >
                   <BoardAvatar
                     name={member.name}
                     photo={member.photo}
                     backgroundColor={coverBg}
                     textColor={coverFg}
                   />
-                  <p className="font-semibold">{member.name}</p>
-                  <p className="text-sm text-ink-2">{member.role}</p>
+                  <p className="max-w-full break-words font-semibold">{member.name}</p>
+                  <p className="max-w-full break-words text-sm text-ink-2">{member.role}</p>
                 </div>
               ))}
-              {!leadershipError && leadership?.board.length === 0 && <p className="text-ink-2">No board recorded.</p>}
-              {leadershipError && <p role="status" className="text-ink-2">Board information could not be loaded.</p>}
+              {!leadershipError && leadership?.board.length === 0 && <p className="col-span-full text-ink-2">No board recorded.</p>}
+              {leadershipError && <p role="status" className="col-span-full text-ink-2">Board information could not be loaded.</p>}
             </div>
             {leadership?.supervisor && <p className="mt-4 flex items-center gap-2 text-sm text-ink-2"><ShieldCheck size={16} /> Supervised by {leadership.supervisor}</p>}
             {!leadership?.supervisor && !leadershipError && <p className="mt-4 flex items-center gap-2 text-sm text-ink-2"><ShieldCheck size={16} /> No supervisor assigned.</p>}
@@ -1082,12 +1105,7 @@ if (
 )}
 
       {eventsLoading ? (
-        <p
-          role="status"
-          className="text-ink-2"
-        >
-          Loading upcoming events...
-        </p>
+        <WaitingRows count={2} />
      ) : eventsError && eventResults === null ? (
         <div role="alert">
           <p className="text-sm text-rose">

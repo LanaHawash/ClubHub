@@ -1,3 +1,4 @@
+import { WaitingRows } from '../components/PageLoading'
 import EmptyScene from '../components/EmptyScene'
 import { useRef, useState } from 'react'
 
@@ -231,7 +232,7 @@ export default function StaffApprovals({
         ))}
       </div>
 
-      {loading && <p role="status" className="mt-5 text-ink-2">Loading approvals…</p>}
+      {loading && <WaitingRows className="mt-5" label="Loading approvals" />}
 
       {!loading && error && (tab === 'waiting' || approvals.error) && (
         <div role="alert" className="mt-5 rounded-[26px] border border-rose/30 bg-card p-6">

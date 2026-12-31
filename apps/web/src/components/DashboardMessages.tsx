@@ -13,6 +13,7 @@ export default function DashboardMessages({
 }: Props) {
   return (
     <ExpandedMessagingInbox
+      panel
       accessToken={accessToken}
       accountId={accountId}
       scope={{ context: 'STUDENT' }}

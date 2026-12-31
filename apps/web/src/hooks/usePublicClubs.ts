@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react'
+﻿import { useCallback, useEffect, useState } from 'react'
 import type { Club, PaginatedClubsResponse } from '../api/clubs.types'
 import { clubTone } from '../utils/clubPresentation'
 
@@ -7,11 +7,13 @@ export function useClubs() {
   const [clubs, setClubs] = useState<Club[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
       try {
         setLoading(true);
+        setError(null);
         const response = await fetch("/api/clubs?page=1&limit=100", {
           signal: controller.signal,
         });
@@ -114,6 +116,7 @@ export function useClubs() {
     }
     void load();
     return () => controller.abort();
-  }, []);
-  return { clubs, loading, error };
+  }, [attempt]);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { clubs, loading, error, retry };
 }

@@ -1,10 +1,13 @@
-import { AlertTriangle } from 'lucide-react'
-
+import { Modal } from '../components/PaymentUI'
 import {
-  Btn,
-  Eyebrow,
-  Modal,
-} from '../components/PaymentUI'
+  WindowBody,
+  WindowButton,
+  WindowChoices,
+  WindowError,
+  WindowHead,
+  WindowPoints,
+  type WindowPoint,
+} from '../components/WindowParts'
 
 import type {
   DeanshipBoardNomination,
@@ -37,106 +40,51 @@ export default function BoardNominationWithdrawalModal({
   return (
     <Modal
       open={true}
+      flush
       onClose={() => {
         if (!submitting) {
           onClose()
         }
       }}
     >
+      <WindowHead
+        kind="care"
+        character="nominee"
+        title="Withdraw this nomination?"
+        sub={
+          <p>
+            <strong><bdi>{nomination.student.fullName}</bdi></strong> ({nomination.student.universityId}){' '}
+            will not become {nomination.position}.
+          </p>
+        }
+      />
 
-      <span className="mb-4 grid size-12 place-items-center rounded-2xl bg-rose-soft">
-        <AlertTriangle size={24} />
-      </span>
+      <WindowBody>
+        <WindowPoints
+          points={[
+            ...(awaitingCash
+              ? [['cash', 'Only withdraw if no cash was received. If it was, sort out the payment first.'] as WindowPoint]
+              : []),
+            ...(processing
+              ? [['cash', 'Their online payment may still go through. If it does, it needs a refund.'] as WindowPoint]
+              : []),
+            ['lock', 'This cannot be undone. The nomination stays in the history.'],
+          ]}
+        />
 
-      <Eyebrow>
-        Board nomination
-      </Eyebrow>
+        {error && <WindowError>{error}</WindowError>}
 
-      <h2 className="mt-2 font-display text-3xl">
-        Withdraw nomination?
-      </h2>
-
-      <p className="mt-3 text-sm text-ink-2">
-        This will cancel the student's provisional
-        board nomination and prevent qualification
-        through this application.
-      </p>
-
-      <div className="mt-5 rounded-2xl bg-paper p-4">
-
-        <p className="font-semibold">
-          {nomination.student.fullName}
-        </p>
-
-        <p className="mt-1 text-sm text-ink-2">
-          {nomination.student.universityId}
-        </p>
-
-        <p className="mt-2 text-sm">
-          Position:{' '}
-          <strong>
-            {nomination.position}
-          </strong>
-        </p>
-
-      </div>
-
-      {awaitingCash && (
-        <p className="mt-4 rounded-xl bg-butter/40 p-3 text-sm">
-          This student selected in-person payment.
-          Only withdraw if no cash has been received.
-          If cash has already been received, resolve
-          the payment before proceeding.
-        </p>
-      )}
-
-      {processing && (
-        <p className="mt-4 rounded-xl bg-butter/40 p-3 text-sm">
-          An online payment may still be processing.
-          Any subsequent successful charge must be
-          handled through the existing payment
-          reconciliation and refund rules.
-        </p>
-      )}
-
-      <p className="mt-4 text-sm text-ink-2">
-        The nomination will remain in history.
-        This action cannot be undone.
-      </p>
-
-      {error && (
-        <p
-          role="alert"
-          className="mt-4 rounded-xl bg-rose-soft p-3 text-sm"
-        >
-          {error}
-        </p>
-      )}
-
-      <div className="mt-6 flex flex-wrap justify-end gap-3">
-
-        <Btn
-          type="button"
-          v="ghost"
-          disabled={submitting}
-          onClick={onClose}
-        >
-          Keep nomination
-        </Btn>
-
-        <Btn
-          type="button"
-          v="rose"
-          disabled={submitting}
-          onClick={onConfirm}
-        >
-          {submitting
-            ? 'Withdrawing...'
-            : 'Withdraw nomination'}
-        </Btn>
-
-      </div>
-
+        <WindowChoices>
+          <WindowButton tone="ghost" disabled={submitting} onClick={onClose}>
+            Keep nomination
+          </WindowButton>
+          <WindowButton tone="rose" disabled={submitting} onClick={onConfirm}>
+            {submitting
+              ? 'Withdrawing...'
+              : 'Withdraw'}
+          </WindowButton>
+        </WindowChoices>
+      </WindowBody>
     </Modal>
   )
 }

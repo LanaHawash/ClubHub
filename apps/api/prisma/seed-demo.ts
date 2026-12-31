@@ -24,17 +24,17 @@ type Tx = Prisma.TransactionClient
 
 const MARK = 'de500000'
 const EMAILS = '@example.test'
-const API = process.env.DEMO_API_URL ?? 'http://localhost:3000'
+export const API = process.env.DEMO_API_URL ?? 'http://localhost:3000'
 // The backups folder is ignored by git.
 const SIGN_INS = join(__dirname, '../../../backups/demo-accounts.txt')
-const DAY = 86_400_000
-const now = new Date()
+export const DAY = 86_400_000
+export const now = new Date()
 
 const uid = () => randomUUID().replace(/^.{8}/, MARK)
-const ago = (days: number) => new Date(now.getTime() - days * DAY)
+export const ago = (days: number) => new Date(now.getTime() - days * DAY)
 
 /** A clock time in Nablus, so many days from today. */
-function at(days: number, time: string) {
+export function at(days: number, time: string) {
   const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hebron' })
     .format(new Date(now.getTime() + days * DAY))
   const guess = new Date(`${day}T${time}:00Z`)
@@ -66,7 +66,7 @@ const MAJORS: [string, number][] = [
   ['Medical Laboratory Sciences', 6], ['Physics', 6], ['Accounting', 6], ['Doctor of Medicine', 8],
 ]
 
-const photo = (id: string) => `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&q=80&w=1200`
+export const photo = (id: string) => `https://images.unsplash.com/photo-${id}?auto=format&fit=crop&q=80&w=1200`
 
 type Plan = {
   key?: string
@@ -159,7 +159,7 @@ const NEWS: [string, string, 'ACADEMIC_CALENDAR' | 'REGISTRATION' | 'OPPORTUNITI
   ['Exhibition Hall bookings', 'The Exhibition Hall can be booked for January and February. Requests are answered within three working days.', 'GENERAL', false, 8],
 ]
 
-function assertLocal(connectionString: string | undefined): string {
+export function assertLocal(connectionString: string | undefined): string {
   if (process.env.NODE_ENV === 'production') throw new Error('Demo data never goes into production.')
   if (!connectionString) throw new Error('DATABASE_URL is missing')
   const url = new URL(connectionString)
@@ -170,7 +170,7 @@ function assertLocal(connectionString: string | undefined): string {
   return connectionString
 }
 
-function readPassword() {
+export function readPassword() {
   if (process.env.DEMO_PASSWORD) return process.env.DEMO_PASSWORD
   const saved = existsSync(SIGN_INS) && /^Password: (.+)$/m.exec(readFileSync(SIGN_INS, 'utf8'))?.[1]
   return saved || `Demo-${randomBytes(6).toString('base64url')}-1`
@@ -531,9 +531,9 @@ async function add(prisma: PrismaClient) {
   console.log(`Demo data added. Sign-ins are saved in ${SIGN_INS}`)
 }
 
-const day = (value: Date) => new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hebron' }).format(value)}T00:00:00Z`)
+export const day = (value: Date) => new Date(`${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Hebron' }).format(value)}T00:00:00Z`)
 
-function attempt(paymentId: string, paidAt: Date, refunded = false): Prisma.PaymentAttemptCreateManyInput {
+export function attempt(paymentId: string, paidAt: Date, refunded = false): Prisma.PaymentAttemptCreateManyInput {
   const id = uid(), started = new Date(paidAt.getTime() - 60_000)
   const deadline = new Date(paidAt.getTime() + DAY)
   return {
@@ -619,8 +619,35 @@ async function live(prisma: PrismaClient) {
   })
 }
 
+/** Takes away what seed-demo-student.ts added. Its rows start with de500001. */
+export async function removeStudentDemo(tx: Tx) {
+  const run = (sql: string) => tx.$executeRawUnsafe(sql)
+  const mine = (column: string) => `"${column}"::text LIKE 'de500001-%'`
+  const events = `(SELECT "id" FROM "Event" WHERE ${mine('id')})`
+  const regs = `(SELECT "id" FROM "EventRegistration" WHERE ${mine('id')} OR "eventId" IN ${events})`
+  const pays = `(SELECT "id" FROM "Payment" WHERE "eventRegistrationId" IN ${regs})`
+  for (const [table, where] of [
+    ['Certificate', `"registrationId" IN ${regs}`], ['Attendance', `"registrationId" IN ${regs}`], ['EventInvitation', `"registrationId" IN ${regs}`],
+    ['EventRefund', `"registrationId" IN ${regs}`], ['EventWithdrawalRequest', `"registrationId" IN ${regs}`],
+    ['PaymentProviderEvent', `"paymentAttemptId" IN (SELECT "id" FROM "PaymentAttempt" WHERE "paymentId" IN ${pays})`],
+    ['PaymentAttempt', `"paymentId" IN ${pays}`], ['Payment', `"id" IN ${pays}`], ['EventRegistrationHistory', `"registrationId" IN ${regs}`],
+    ['EventNotification', `${mine('id')} OR "eventId" IN ${events} OR split_part("targetReference", ':', 2) IN (SELECT "id"::text FROM "EventRegistration" WHERE ${mine('id')})`],
+    ['EventRegistration', `"id" IN ${regs}`], ['EventExpense', `"eventId" IN ${events}`], ['EventCancellationRequest', `"eventId" IN ${events}`],
+    ['EventApproval', `"eventId" IN ${events}`], ['EventClub', `"eventId" IN ${events}`], ['Event', mine('id')],
+    ['ClubGroupMessage', mine('id')], ['StaffMessage', `"conversationId" IN (SELECT "id" FROM "StaffConversation" WHERE ${mine('id')})`],
+    ['StaffConversationParticipant', `"conversationId" IN (SELECT "id" FROM "StaffConversation" WHERE ${mine('id')})`], ['StaffConversation', mine('id')],
+    ['ClubConversationReadState', `"conversationId" IN (SELECT "id" FROM "ClubConversation" WHERE ${mine('id')})`],
+    ['ClubMessage', `"conversationId" IN (SELECT "id" FROM "ClubConversation" WHERE ${mine('id')})`], ['ClubConversation', mine('id')],
+  ]) {
+    await run(`DELETE FROM "${table}" WHERE ${where}`)
+  }
+  await run('UPDATE "ClubGroupConversation" g SET "lastSequence" = COALESCE((SELECT max(m."sequence") FROM "ClubGroupMessage" m WHERE m."conversationId" = g."id"), 0)')
+  await run('UPDATE "ClubGroupReadState" r SET "lastReadSequence" = LEAST(r."lastReadSequence", g."lastSequence") FROM "ClubGroupConversation" g WHERE g."id" = r."conversationId"')
+}
+
 async function remove(prisma: PrismaClient) {
   await prisma.$transaction(async tx => {
+    await removeStudentDemo(tx)
     const run = (sql: string) => tx.$executeRawUnsafe(sql)
     await run(`CREATE TEMP TABLE demo_accounts ON COMMIT DROP AS SELECT "id", "universityStudentId" AS student FROM "Account" WHERE "email" LIKE 'demo.%${EMAILS}'`)
     await run(`CREATE TEMP TABLE demo_events ON COMMIT DROP AS SELECT "id" FROM "Event" WHERE "id"::text LIKE '${MARK}-%' OR "createdByAccountId" IN (SELECT "id" FROM demo_accounts)`)
@@ -658,7 +685,7 @@ async function main() {
   }
 }
 
-main().catch(error => {
+if (require.main === module) main().catch(error => {
   console.error('Demo data failed:', error instanceof Error ? error.message : error)
   process.exitCode = 1
 })

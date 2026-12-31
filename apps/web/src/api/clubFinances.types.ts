@@ -1,6 +1,6 @@
 import type {
   EventFinancialTotals,
-} from './eventFinances.types'
+} from './eventFinances.types.ts'
 
 export type ClubEventFinancialItem =
   EventFinancialTotals & {
@@ -71,6 +71,14 @@ export type ConfirmedMembershipPayment = {
   } | null
 }
 
+/** What a club holds from all years, whichever year the report is about. */
+export type ClubTreasury = {
+  amount: string
+  earlierYears: string
+  currentYear: string
+  currency: string
+}
+
 export type ClubFinancesResponse = {
   clubId: string
   checkedAt: string
@@ -137,6 +145,8 @@ balance: {
 
   currency: string
 }
+
+treasury: ClubTreasury
 
 reportingYear: number
 

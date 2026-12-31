@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { cx } from './figmaUIUtils'
+import Mini from './Mini'
+import type { MiniName } from './Mini'
+
 type Stat = {
   k: string
   v: number | string
   bg: string
+  mini: MiniName
 }
 
 type PinnedStatsProps = {
@@ -92,8 +96,11 @@ export default function PinnedStats({ stats }: PinnedStatsProps) {
     return (
       <div className="mt-10 grid grid-cols-2 gap-3 lg:grid-cols-4">
         {stats.map((t) => (
-          <div key={t.k} className={cx("rounded-3xl p-5", t.bg)}>
-            <p className="font-display text-6xl leading-none">{t.v}</p>
+          <div key={t.k} className={cx("flex min-w-0 flex-col rounded-3xl p-4", t.bg)}>
+            <div className="flex items-end justify-between gap-1">
+              <p className="font-display text-6xl leading-none">{t.v}</p>
+              <Mini name={t.mini} className="w-[82px] !shrink" />
+            </div>
             <p className="mt-2 text-sm font-semibold">{t.k}</p>
           </div>
         ))}
@@ -107,9 +114,10 @@ export default function PinnedStats({ stats }: PinnedStatsProps) {
         <div className="grid grid-cols-4 gap-4">
           {stats.map((t, i) => (
             <div key={t.k} className="anim-rise" style={{ animationDelay: `${i * 90}ms`, ["--i" as string]: i }}>
-              <div className={cx("pin-tile flex min-h-[19rem] flex-col justify-between rounded-3xl p-7 shadow-[0_18px_40px_-24px_rgba(18,26,46,0.45)]", t.bg)} style={{ ["--i" as string]: i }}>
+              <div className={cx("pin-tile relative flex min-h-[19rem] flex-col justify-between rounded-3xl p-7 shadow-[0_18px_40px_-24px_rgba(18,26,46,0.45)]", t.bg)} style={{ ["--i" as string]: i }}>
                 <p className="font-display text-9xl leading-none">{t.v}</p>
-                <p className="text-lg font-semibold">{t.k}</p>
+                <p className="max-w-[108px] text-base font-semibold leading-tight xl:text-lg xl:leading-tight">{t.k}</p>
+                <Mini name={t.mini} className="absolute bottom-3 right-0.5 w-[58%] max-w-44" />
               </div>
             </div>
           ))}

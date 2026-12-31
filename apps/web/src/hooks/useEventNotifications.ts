@@ -26,6 +26,7 @@ const PAGE_SIZE = 10
 export function useEventNotifications(
   accessToken: string,
   scope: NotificationScope = {},
+  enabled = true,
 ) {
   const { context, contextClubId } = scope
 
@@ -68,6 +69,7 @@ export function useEventNotifications(
   load,
   {
     silentRefresh: true,
+    enabled,
   },
 )
 

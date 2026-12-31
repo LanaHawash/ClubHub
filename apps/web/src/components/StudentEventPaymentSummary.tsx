@@ -3,20 +3,14 @@ import type { EventRegistration } from '../api/eventRegistrations.types'
 import type { EventPaymentHistory } from '../api/eventPayments.types'
 import { getEventPaymentHistory } from '../api/events'
 import { useRequestState } from '../hooks/useRequestState'
-import { eventPaymentStatusLabel, eventRefundStatusLabel } from '../utils/eventPaymentPresentation'
-import {
-  hasPendingEventObligation,
-  isVisibleEventPayment,
-  hasOutstandingEventPayment,
-} from '../utils/eventStudentPaymentVisibility'
-
+import { isVisibleEventPayment } from '../utils/eventStudentPaymentVisibility'
+import { eventPaymentCards } from '../utils/eventPaymentCards'
 import {
   getEventPaymentDates,
-  matchesPaymentMonth,
   formatMonth,
   getPaymentMonth,
 } from '../utils/studentPaymentMonths'
-import { formatStudentEventDate } from '../utils/studentEventPresentation'
+import PaymentCards from './PaymentCards'
 
 type Props = {
   accessToken: string
@@ -26,6 +20,7 @@ type Props = {
   onEarliestMonthChange?: (
   month: number | null,
 ) => void
+  onOpenCountChange?: (count: number) => void
 }
 
 export default function StudentEventPaymentSummary({
@@ -34,6 +29,7 @@ export default function StudentEventPaymentSummary({
   onOpen,
   selectedMonth,
   onEarliestMonthChange,
+  onOpenCountChange,
 }: Props) {
   const key = JSON.stringify([accessToken, registrations.map(r => [r.id, r.generation, r.status, r.paymentStatus])])
   const { data, loading, succeed } = useRequestState<{
@@ -102,60 +98,41 @@ useEffect(() => {
   earliestEventMonth,
   onEarliestMonthChange,
 ])
-  const rows = registrations.flatMap(registration => {
-    const history = data?.histories.find(item => item.registrationId === registration.id)
-   const payments = history?.payments
-  .filter(isVisibleEventPayment)
-  .filter(payment =>
-    selectedMonth === undefined ||
-    hasOutstandingEventPayment(payment) ||
-    matchesPaymentMonth(
-      selectedMonth,
-      ...getEventPaymentDates(payment),
-    ),
-  ) ?? []
-    const pending = hasPendingEventObligation(registration)
-    const processing = pending ? payments.find(payment =>
-      payment.generation === registration.generation &&
-      payment.status === 'PROCESSING' && !payment.refund && !payment.confirmedAt &&
-      !payment.attempts.some(attempt => ['SUCCEEDED', 'LATE_SUCCESS_REFUND_REQUIRED', 'REFUNDED'].includes(attempt.status))
-    ) : undefined
-    return pending || payments.length ? [{ registration, payments: payments.filter(payment => payment !== processing), pending, processing }] : []
-  })
-  const errors = data?.errors ?? []
-  return (
-    <div className="mt-5 rounded-3xl border border-ink/10 bg-card p-5">
-      <h3 className="font-display text-2xl">Event payments</h3>
-      <p className="text-xs text-ink-2">
-  {selectedMonth === undefined
-    ? 'All dates'
-    : formatMonth(selectedMonth)}
-  {' · Select an event to view its registration and payment details.'}
-</p>
+  const { bills, receipts } = eventPaymentCards(
+    registrations,
+    data?.histories ?? [],
+    selectedMonth,
+    onOpen,
+  )
+  const openCount = bills.length
 
-{selectedMonth !== undefined && (
-  <p className="mt-1 text-xs text-ink-2">
-    Outstanding payments and unresolved refunds remain visible across months.
-  </p>
-)}
-      {loading && <p role="status" className="mt-2 text-sm">Loading event payments…</p>}
-      {errors.map(error => <p key={error.id} role="alert" className="mt-2 text-sm">{registrations.find(registration => registration.id === error.id)?.event.title}: <span>{error.message}</span></p>)}
-      {!loading && !errors.length && !rows.length && (
-  <p className="mt-3 text-sm text-ink-2">
-    {selectedMonth === undefined
-      ? 'No event payments.'
-      : `No event payments in ${formatMonth(selectedMonth)}.`}
-  </p>
-)}
-      <ul id="event-payments" className="mt-3 divide-y divide-ink/10">
-        {rows.map(({ registration, payments, pending, processing }) => (
-          <li key={registration.id} className="py-3">
-            <a href="#student-event-registrations" className="font-semibold hover:underline" onClick={event => { event.preventDefault(); onOpen(registration.id) }}>{registration.event.title}</a>
-            {pending && <p className="text-sm">{registration.amountDue} {registration.currency} · {processing ? eventPaymentStatusLabel(processing.status) : 'Payment pending'}{registration.paymentDeadlineAt && ` · Due ${formatStudentEventDate(registration.paymentDeadlineAt)}`}</p>}
-            {payments.map(payment => <p key={payment.id} className="text-sm text-ink-2">{payment.amount} {payment.currency} · {payment.refund ? eventRefundStatusLabel(payment.refund.status) : eventPaymentStatusLabel(payment.status)}{payment.generation !== registration.generation ? ' · Previous registration' : ''}</p>)}
-          </li>
-        ))}
-      </ul>
+  useEffect(() => {
+    onOpenCountChange?.(openCount)
+  }, [openCount, onOpenCountChange])
+
+  const errors = data?.errors ?? []
+
+  return (
+    <div>
+      {loading && (
+        <p role="status" className="mb-4 text-sm text-ink-2">Loading event payments…</p>
+      )}
+      {errors.map(error => (
+        <p key={error.id} role="alert" className="mb-4 rounded-2xl bg-rose-soft px-4 py-3 text-sm text-[#6e1630]">
+          {registrations.find(registration => registration.id === error.id)?.event.title}: <span>{error.message}</span>
+        </p>
+      ))}
+      <div id="event-payments">
+        <PaymentCards
+          key={selectedMonth}
+          bills={bills}
+          receipts={receipts}
+          ready={!loading && !errors.length}
+          emptyTitle={selectedMonth === undefined
+            ? 'No receipts yet'
+            : `No receipts in ${formatMonth(selectedMonth)}`}
+        />
+      </div>
     </div>
   )
 }

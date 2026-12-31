@@ -1,3 +1,4 @@
+import { stackLabels } from '../utils/stackLabels'
 import { useId, type ReactNode } from 'react'
 
 import type { ManagementEvent } from '../api/events.types'
@@ -88,9 +89,12 @@ export function ScrollTable({ label, columns, minWidth, empty, className, childr
         role="region"
         aria-label={label}
         tabIndex={0}
-        className={cx('gold-scroll mt-3.5 max-h-[455px] overflow-auto pr-2', className)}
+        className={cx('gold-scroll mt-3.5 max-h-[455px] overflow-auto pr-2 max-sm:max-h-[560px]', className)}
       >
-        <table className="w-full text-left text-[15px]" style={{ minWidth }}>
+        <table
+          className="stack-rows w-full text-left text-[15px]"
+          style={{ minWidth, ...stackLabels(columns.map(column => column.label)) }}
+        >
           <thead className="text-[13px] text-ink-2">
             <tr>
               {columns.map(column => (

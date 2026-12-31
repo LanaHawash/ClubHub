@@ -166,7 +166,7 @@ for (const action of ['Withdraw', 'Delete draft'])
     await f.btn(action).click()
     await f.p
       .getByRole('dialog')
-      .getByRole('button', { name: action, exact: true })
+      .getByRole('button', { name: action === 'Withdraw' ? 'Take it down' : action, exact: true })
       .click()
     await f.text('Notice 0')
     assert.equal(await f.btn('Next').count(), 0)

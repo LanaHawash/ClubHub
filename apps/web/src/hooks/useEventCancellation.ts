@@ -246,11 +246,21 @@ const confirmAction = useConfirmation()
       return
     }
 
-    const confirmed = alreadyAsked || await confirmAction(
-      primary
-        ? 'Submit a formal cancellation request to Deanship? The event will remain published until Deanship approves cancellation.'
-        : 'Submit a recommendation to cancel this event?',
-    )
+    const confirmed = alreadyAsked || (primary
+    ? await confirmAction('The Deanship decides. The event stays open until then.', {
+    kind: 'ask',
+    character: 'post',
+    title: 'Send this request?',
+    cancelLabel: 'Go back',
+    confirmLabel: 'Send request',
+  })
+    : await confirmAction('The organizing club reads it first and decides whether to pass it on.', {
+    kind: 'ask',
+    character: 'post',
+    title: 'Send your suggestion?',
+    cancelLabel: 'Go back',
+    confirmLabel: 'Send suggestion',
+  }))
 
    if (!confirmed || actionLock.current) return
 
@@ -354,11 +364,21 @@ actionLock.current = true
       return
     }
 
-    const confirmed = alreadyAsked || await confirmAction(
-      decision === 'FORWARD'
-        ? 'Forward this cancellation recommendation to Deanship?'
-        : 'Decline this recommendation? Deanship retains its independent cancellation authority.',
-    )
+    const confirmed = alreadyAsked || (decision === 'FORWARD'
+    ? await confirmAction('They make the final decision about this event.', {
+    kind: 'ask',
+    character: 'post',
+    title: 'Send to the Deanship?',
+    cancelLabel: 'Go back',
+    confirmLabel: 'Send to the Deanship',
+  })
+    : await confirmAction('The event goes ahead unless the Deanship cancels it.', {
+    kind: 'care',
+    character: 'stroll',
+    title: 'Decline this suggestion?',
+    cancelLabel: 'Go back',
+    confirmLabel: 'Decline',
+  }))
 
    if (!confirmed || actionLock.current) return
 
@@ -458,15 +478,23 @@ actionLock.current = true
       return
     }
 
-    const confirmed = await confirmAction(
-      decision === 'APPROVE'
-        ? `Officially cancel "${data.event.title}"?\n\n` +
-          'Active participation will be cancelled, ' +
-          'invitations revoked, and applicable refunds ' +
-          'will enter the settlement workflow.\n\n' +
-          'This action cannot be undone.'
-        : 'Decline this cancellation request? The event will remain published.',
-    )
+    const confirmed = (decision === 'APPROVE'
+    ? await confirmAction(`${data.event.title} will not take place.`, {
+    kind: 'care',
+    character: 'bell',
+    title: 'Cancel this event?',
+    points: [['users', 'Everyone registered loses their place.'], ['cash', 'Students who paid get their money back.'], ['lock', 'This cannot be undone.']],
+    cancelLabel: 'Keep the event',
+    confirmLabel: 'Cancel the event',
+    name: data.event.title,
+  })
+    : await confirmAction('The club\'s request is declined and the event goes ahead.', {
+    kind: 'good',
+    character: 'calendar',
+    title: 'Keep this event?',
+    cancelLabel: 'Go back',
+    confirmLabel: 'Keep the event',
+  }))
 
    if (!confirmed || actionLock.current) return
 
@@ -551,14 +579,15 @@ actionLock.current = true
       return
     }
 
-    const confirmed = alreadyAsked || await confirmAction(
-      `Directly cancel "${data.event.title}"?\n\n` +
-      'This does not require an organizer request. ' +
-      'Active participation will be cancelled, ' +
-      'invitations revoked, and applicable refunds ' +
-      'will require settlement.\n\n' +
-      'This action cannot be undone.',
-    )
+    const confirmed = alreadyAsked || await confirmAction(`The club did not ask for this. ${data.event.title} will not take place.`, {
+    kind: 'care',
+    character: 'bell',
+    title: 'Cancel this event?',
+    points: [['users', 'Everyone registered loses their place.'], ['cash', 'Students who paid get their money back.'], ['lock', 'This cannot be undone.']],
+    cancelLabel: 'Keep the event',
+    confirmLabel: 'Cancel the event',
+    name: data.event.title,
+  })
 
    if (!confirmed || actionLock.current) return
 

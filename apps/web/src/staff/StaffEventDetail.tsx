@@ -1,3 +1,4 @@
+import { PageWaiting } from '../components/PageLoading'
 import { useCallback, useState } from 'react'
 import { ArrowLeft, Check } from 'lucide-react'
 
@@ -206,7 +207,7 @@ export default function StaffEventDetail({ accessToken, eventId, backLabel = 'Al
           <ArrowLeft size={16} aria-hidden="true" /> {backLabel}
         </Pill>
       )}
-      {loading && !event && <p role="status" className="text-ink-2">Loading event…</p>}
+      {loading && !event && <PageWaiting page="staff" />}
       {error && <LoadFailed message={error} onRetry={refresh} />}
       {event && !error && (
         <EventPage

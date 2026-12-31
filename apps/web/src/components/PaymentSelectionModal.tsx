@@ -5,11 +5,15 @@ import {
   CreditCard,
 } from 'lucide-react'
 
+import { cx } from '../utils/uiStyles'
+import { Modal } from './PaymentUI'
 import {
-  Modal,
-  Btn,
-  Eyebrow,
-} from './PaymentUI'
+  WindowBody,
+  WindowButton,
+  WindowError,
+  WindowFoot,
+  WindowHead,
+} from './WindowParts'
 
 import type {
   MembershipFeeType,
@@ -72,114 +76,104 @@ export default function PaymentSelectionModal({
     [
       'ONLINE',
       CreditCard,
-      'Pay online now',
-      'Secure card checkout. Membership activates after payment confirmation.',
+      'Pay online',
+      'Your membership starts right away.',
     ],
 
     [
       'IN_PERSON',
       Banknote,
-      'Pay in person',
+      'Pay in cash',
       nomination
         ? 'Pay at the Deanship before your nomination deadline.'
-        : 'A club admin confirms your payment before the application deadline.',
+        : 'A club admin confirms it before your deadline.',
     ],
   ] as const
 
   return (
     <Modal
       open={open}
+      flush
       onClose={() => {
         if (!submitting) {
           onClose()
         }
       }}
     >
-      <Eyebrow className="text-rose opacity-100">
-        {renewal ? 'Renewal' : 'Application'}
-      </Eyebrow>
-
-      <h2
+      <WindowHead
         id="membership-payment-title"
-        className="mt-1 font-display text-4xl leading-tight"
-      >
-        {clubName}
-      </h2>
+        band="bg-butter"
+        title={renewal ? 'Renew your membership' : 'Join the club'}
+        sub={`${clubName}, ${renewal ? 'renewal' : 'first-time'} fee`}
+      />
 
-      <div className="mt-5 flex items-center justify-between rounded-2xl bg-paper p-4">
-        <span className="text-sm text-ink-2">
-          {renewal ? 'Renewal' : 'First-time'} fee
-        </span>
-
-        <span className="font-display text-3xl">
-          {price}
-        </span>
-      </div>
-
-      <div className="mt-4 space-y-3">
-        {paymentOptions.map(
-          ([key, Icon, title, description]) => (
-            <button
-              key={key}
-              type="button"
-              disabled={submitting}
-              onClick={() => setMethod(key)}
-              aria-pressed={method === key}
-              className={`flex w-full items-center gap-4 rounded-2xl border-2 p-4 text-left transition ${
-                method === key
-                  ? 'border-ink bg-paper'
-                  : 'border-ink/15 hover:border-ink/40'
-              }`}
-            >
-              <span className="grid size-11 place-items-center rounded-full bg-rose-soft">
-                <Icon size={20} />
-              </span>
-
-              <span>
-                <span className="block font-semibold">
-                  {title}
+      <WindowBody className="pt-5">
+        <div className="space-y-3">
+          {paymentOptions.map(
+            ([key, Icon, title, description]) => (
+              <button
+                key={key}
+                type="button"
+                disabled={submitting}
+                onClick={() => setMethod(key)}
+                aria-pressed={method === key}
+                className={cx(
+                  'flex w-full items-center gap-4 rounded-[20px] border-2 p-4 text-left transition focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-rose',
+                  method === key
+                    ? 'border-plum bg-[#e4ebf7]'
+                    : 'border-ink/15 hover:border-ink/40',
+                )}
+              >
+                <span className={cx(
+                  'grid size-11 shrink-0 place-items-center rounded-full',
+                  method === key ? 'bg-plum text-butter' : 'bg-paper-2',
+                )}>
+                  <Icon size={20} aria-hidden="true" />
                 </span>
 
-                <span className="text-sm text-ink-2">
-                  {description}
+                <span className="min-w-0 flex-1">
+                  <span className="block font-semibold">
+                    {title}
+                  </span>
+
+                  <span className="text-[15px] text-ink-2">
+                    {description}
+                  </span>
                 </span>
-              </span>
-            </button>
-          ),
+
+                <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-full border-2 border-ink/50">
+                  {method === key && <span className="size-2.5 rounded-full bg-plum" />}
+                </span>
+              </button>
+            ),
+          )}
+        </div>
+
+        {error && <WindowError>{error}</WindowError>}
+
+        {method === 'ONLINE' && !onlineAvailable && (
+          <p className="mt-4 text-[15px] text-ink-2">
+            Online checkout is not available yet.
+          </p>
         )}
-      </div>
 
-      {error && (
-        <p
-          role="alert"
-          className="mt-4 rounded-xl bg-rose-soft p-3 text-sm text-ink"
-        >
-          {error}
-        </p>
-      )}
-
-      {method === 'ONLINE' && !onlineAvailable && (
-        <p className="mt-4 text-sm text-ink-2">
-          Online checkout is not available yet.
-        </p>
-      )}
-
-      <Btn
-        type="button"
-        size="lg"
-        className="mt-6 w-full"
-        disabled={
-          submitting ||
-          (method === 'ONLINE' && !onlineAvailable)
-        }
-        onClick={() => onSubmit(method)}
-      >
-        {submitting
-          ? 'Please wait...'
-          : method === 'ONLINE'
-            ? `Continue to payment · ${price}`
-            : 'Submit application'}
-      </Btn>
+        <WindowFoot>
+          <span className="mr-auto font-display text-[32px] leading-none max-sm:!flex-none">{price}</span>
+          <WindowButton
+            disabled={
+              submitting ||
+              (method === 'ONLINE' && !onlineAvailable)
+            }
+            onClick={() => onSubmit(method)}
+          >
+            {submitting
+              ? 'Please wait...'
+              : method === 'ONLINE'
+                ? 'Continue to payment'
+                : 'Submit application'}
+          </WindowButton>
+        </WindowFoot>
+      </WindowBody>
     </Modal>
   )
 }

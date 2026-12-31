@@ -1,3 +1,4 @@
+import { LoadProblem, WaitingClubs } from '../components/PageLoading'
 import EmptyScene from '../components/EmptyScene'
 import { useState } from 'react'
 import { Search } from 'lucide-react'
@@ -20,7 +21,7 @@ export default function Clubs({ onClubClick, accessToken = null }: ClubsProps) {
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState<'all' | ClubScope>('all')
   const [page, setPage] = useState(1)
-  const { clubs, loading, error } = useClubs()
+  const { clubs, loading, error, retry } = useClubs()
   const badges = useClubEligibility(clubs, accessToken)
   const query = search.trim().toLowerCase()
   const filteredClubs = clubs.filter(club => {
@@ -52,8 +53,8 @@ export default function Clubs({ onClubClick, accessToken = null }: ClubsProps) {
           className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold capitalize transition ${category === item.id ? 'border-ink bg-ink text-paper' : 'border-ink/20 hover:border-ink'}`}>{item.label}</button>)}
       </div>
     </div>
-    {loading && <p className="mt-10 text-ink-2">Loading clubs...</p>}
-    {error && <p role="alert" className="mt-10 text-rose">{error}</p>}
+    {loading && <WaitingClubs className="mt-10" />}
+    {!loading && error && <LoadProblem what="the clubs" onRetry={retry} className="mt-10" />}
     {!loading && !error && (filteredClubs.length ? <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
       {visibleClubs.map((club, i) => <ClubCard key={club.id} i={i} club={{ ...club, scope: scopeLabel(club.scope) }}
         badgeStatus={accessToken ? badges[club.id] : null} onClick={() => onClubClick(club.id)} />)}

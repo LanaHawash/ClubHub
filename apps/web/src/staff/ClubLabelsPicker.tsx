@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Plus, X } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { useRequestState } from '../hooks/useRequestState'
 
 type Label = { id: string; name: string }
@@ -15,11 +15,13 @@ type Props = {
   /** Increment to re-fetch the catalog after another club is saved. */
   refreshKey?: number
   disabled?: boolean
+  /** Off when the page already shows a Labels heading. */
+  titled?: boolean
 }
 
 // Exact pill, +, input and button classes come from Figma Make src/staff/Clubs.tsx.
 // Only state and data-loading behavior have been adapted for the real API.
-export default function ClubLabelsPicker({ value, onChange, refreshKey, disabled = false }: Props) {
+export default function ClubLabelsPicker({ value, onChange, refreshKey, disabled = false, titled = true }: Props) {
  const {
   data,
   loading,
@@ -98,12 +100,12 @@ const catalog = data ?? []
 
   const close = () => { setOpen(false); setText(''); setError(null) }
   const pill = (active: boolean) =>
-    'rounded-full border px-3 py-1.5 text-sm font-semibold ' +
-    (active ? 'border-ink bg-ink text-paper' : 'border-ink/20 hover:border-ink')
+    'min-h-11 rounded-full border px-4 text-[15px] font-semibold ' +
+    (active ? 'border-plum bg-plum text-paper' : 'border-ink/20 hover:border-ink')
 
   return (
     <div>
-      <p className="mb-2 mt-6 text-sm font-semibold">Labels</p>
+      {titled && <p className="mb-2 mt-6 text-sm font-semibold">Labels</p>}
       {loading && <p className="text-sm text-ink-2">Loading labels…</p>}
       {loadError && <p role="alert" className="text-sm text-[#6e1630]">{loadError}</p>}
       <div className="flex flex-wrap items-center gap-2">
@@ -123,7 +125,7 @@ const catalog = data ?? []
         {!open ? (
           <button type="button" disabled={disabled} onClick={() => setOpen(true)}
             aria-label="Add a custom label" title="Add a custom label"
-            className="grid size-9 place-items-center rounded-full border border-dashed border-ink/40 text-ink-2 transition hover:border-ink hover:bg-ink hover:text-paper">
+            className="grid size-11 place-items-center rounded-full border border-dashed border-ink/40 text-ink-2 transition hover:border-ink hover:bg-ink hover:text-paper">
             <Plus size={16} />
           </button>
         ) : (
@@ -132,12 +134,12 @@ const catalog = data ?? []
               <input autoFocus className="w-full rounded-xl border border-ink/20 bg-white px-4 py-3 text-[15px] outline-none transition placeholder:text-ink/40 focus:border-ink focus:ring-4 focus:ring-rose/25"
                 placeholder="New label, e.g. Gaming" value={text} disabled={disabled}
                 onChange={(event) => { setText(event.target.value); setError(null) }}
-                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() }; if (event.key === 'Escape') close() }}
+                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() }; if (event.key === 'Escape') { event.stopPropagation(); close() } }}
                 aria-label="New label" />
               <button type="button" disabled={disabled} onClick={add}
-                className="inline-flex items-center justify-center gap-2 rounded-full border border-ink/25 text-ink hover:bg-ink hover:text-paper px-3.5 py-1.5 text-sm font-semibold transition-colors duration-200">Add</button>
-              <button type="button" disabled={disabled} aria-label="Cancel" onClick={close}
-                className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-ink/10"><X size={16} /></button>
+                className="inline-flex items-center justify-center gap-2 rounded-full border border-ink/25 text-ink hover:bg-ink hover:text-paper min-h-11 px-4 text-[15px] font-semibold transition-colors duration-200">Add</button>
+              <button type="button" disabled={disabled} onClick={close}
+                className="min-h-11 shrink-0 rounded-full px-3 text-[15px] font-semibold hover:bg-ink/10">Cancel</button>
             </div>
             {error && <p role="alert" className="mt-1 text-sm font-medium text-[#6e1630]">{error}</p>}
           </div>

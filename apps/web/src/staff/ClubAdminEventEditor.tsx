@@ -482,13 +482,13 @@ current = current
                     disabled={busy}
                    onClick={async () => {
   if (
-    await confirmAction(
-      'Reset the certificate to the standard design?',
-      {
-        title: 'Reset certificate design?',
-        confirmLabel: 'Reset',
-      },
-    )
+    await confirmAction('Your words, colours and style for this certificate are removed.', {
+    kind: 'care',
+    character: 'writer',
+    title: 'Back to the standard design?',
+    cancelLabel: 'Keep my design',
+    confirmLabel: 'Start again',
+  })
   ) {
     setCertificateConfiguration(
       createDefaultCertificateConfiguration(),

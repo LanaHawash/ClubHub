@@ -131,32 +131,27 @@ function MessagingDialog({
           onClose()
         }
       }}
-      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none place-items-center overflow-hidden bg-transparent p-3 text-ink open:grid backdrop:bg-[#26231f]/45 backdrop:backdrop-blur-sm"
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none items-end justify-items-center overflow-hidden bg-transparent text-ink open:grid sm:items-center sm:p-6 backdrop:bg-[#26231f]/45 backdrop:backdrop-blur-sm"
     >
-      <div className="max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl overflow-y-auto rounded-[1.75rem] border border-[#cec4b4] bg-card shadow-2xl">
-        <header className="flex items-center justify-between gap-3 border-b border-ink/10 px-5 py-4">
-          <div className="min-w-0">
-            <p className="text-sm font-semibold text-ink-2">
-              Club messages
-            </p>
-
-            <h2
-              id={title}
-              dir="auto"
-              className="font-display text-3xl [overflow-wrap:anywhere]"
-            >
-              {clubName}
-            </h2>
-          </div>
+      <div className="window-in max-h-[92dvh] w-full max-w-2xl overflow-y-auto rounded-t-[28px] sm:rounded-[28px] bg-card shadow-2xl">
+        <header className="relative bg-lilac py-6 pl-6 pr-[76px] sm:pl-8">
+          <h2
+            id={title}
+            dir="auto"
+            className="font-display text-[32px] leading-[1.04] [overflow-wrap:anywhere] sm:text-4xl"
+          >
+            {clubName}
+          </h2>
+          <p className="mt-1.5 text-[15px] text-[#353e57]">Messages</p>
 
           <button
             ref={closeButton}
             type="button"
             aria-label="Close conversation"
             onClick={onClose}
-            className="grid size-11 shrink-0 place-items-center rounded-full border border-ink/20 hover:bg-paper-2"
+            className="absolute right-4 top-4 grid size-11 place-items-center rounded-full border border-ink/15 bg-card transition hover:bg-ink hover:text-paper focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-rose"
           >
-            <X size={18} aria-hidden="true" />
+            <X size={17} aria-hidden="true" />
           </button>
         </header>
 

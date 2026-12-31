@@ -268,15 +268,15 @@ useEffect(() => {
 async function confirmRemoval(
   collaboration: EventCollaboration,
 ) {
-  const confirmed = await confirmAction(
-    `Remove ${collaboration.club.name} from this event? ` +
-    'This changes the proposal and may require renewed consent and approvals.',
-    {
-      title: 'Remove collaborating club?',
-      confirmLabel: 'Remove',
-      destructive: true,
-    },
-  )
+  const confirmed = await confirmAction(`${collaboration.club.name} will no longer host this event with you.`, {
+    kind: 'care',
+    character: 'stroll',
+    title: 'Remove this co-host?',
+    points: [['approval', 'The event may need approval again.']],
+    cancelLabel: 'Keep them',
+    confirmLabel: 'Remove',
+    name: collaboration.club.name,
+  })
 
   if (confirmed && !lock.current) {
     void changeCollaboration(

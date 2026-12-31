@@ -9,12 +9,28 @@ import {
   type ReactNode,
 } from 'react'
 
+import type { MiniName } from './Mini'
 import { Modal } from './PaymentUI'
+import {
+  Named,
+  WindowBody,
+  WindowButton,
+  WindowChoices,
+  WindowHead,
+  WindowPoints,
+  type WindowKind,
+  type WindowPoint,
+} from './WindowParts'
 
 type ConfirmationOptions = {
-  title?: string
-  confirmLabel?: string
-  destructive?: boolean
+  title: string
+  confirmLabel: string
+  cancelLabel: string
+  kind: WindowKind
+  character: MiniName
+  points?: WindowPoint[]
+  /** A name inside the message or points to show in bold. */
+  name?: string
 }
 
 type ConfirmationRequest = {
@@ -25,7 +41,7 @@ type ConfirmationRequest = {
 
 type ConfirmAction = (
   message: string,
-  options?: ConfirmationOptions,
+  options: ConfirmationOptions,
 ) => Promise<boolean>
 
 const ConfirmationContext =
@@ -55,7 +71,7 @@ export function ConfirmationProvider({
   const descriptionId = useId()
 
   const confirm = useCallback<ConfirmAction>(
-    (message, options = {}) => {
+    (message, options) => {
       if (pending.current) {
         return Promise.resolve(false)
       }
@@ -203,49 +219,33 @@ export function ConfirmationProvider({
       {children}
 
       {request && (
-        <Modal open onClose={cancel}>
-          <div
-            ref={contentRef}
-            className="space-y-4"
-          >
-            <h2
+        <Modal open flush onClose={cancel}>
+          <div ref={contentRef}>
+            <WindowHead
               id={headingId}
-              className="pr-10 font-display text-3xl leading-tight"
-            >
-              {request.options.title ??
-                'Confirm action'}
-            </h2>
-
-            <p
-              id={descriptionId}
-              className="whitespace-pre-line break-words text-sm leading-relaxed text-ink-2"
-            >
-              {request.message}
-            </p>
-
-            <div className="flex flex-wrap justify-end gap-3">
-              <button
-                ref={cancelRef}
-                type="button"
-                onClick={cancel}
-                className="rounded-full border border-ink/15 px-4 py-2.5 text-sm font-semibold"
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                onClick={() => finish(true)}
-                className={`rounded-full px-5 py-2.5 text-sm font-semibold text-white ${
-                  request.options.destructive
-                    ? 'bg-rose'
-                    : 'bg-ink hover:bg-plum'
-                }`}
-              >
-                {request.options.confirmLabel ??
-                  'Confirm'}
-              </button>
-            </div>
+              title={request.options.title}
+              kind={request.options.kind}
+              character={request.options.character}
+              sub={
+                <p id={descriptionId}>
+                  <Named text={request.message} name={request.options.name} />
+                </p>
+              }
+            />
+            <WindowBody>
+              <WindowPoints points={request.options.points} />
+              <WindowChoices>
+                <WindowButton ref={cancelRef} tone="ghost" onClick={cancel}>
+                  {request.options.cancelLabel}
+                </WindowButton>
+                <WindowButton
+                  tone={request.options.kind === 'care' ? 'rose' : 'navy'}
+                  onClick={() => finish(true)}
+                >
+                  {request.options.confirmLabel}
+                </WindowButton>
+              </WindowChoices>
+            </WindowBody>
           </div>
         </Modal>
       )}

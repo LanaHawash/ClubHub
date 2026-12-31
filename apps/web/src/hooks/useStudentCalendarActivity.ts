@@ -72,6 +72,7 @@ export function useStudentCalendarActivity(
     {
       enabled: Boolean(accessToken),
       pollIntervalMs: false,
+      silentRefresh: true,
     },
   )
 }

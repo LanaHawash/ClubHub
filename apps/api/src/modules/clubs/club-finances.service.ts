@@ -31,6 +31,10 @@ import {
   aggregateClubEventFinances,
 } from '../../shared/events/club-event-financial-aggregation';
 
+import type {
+  EventFinancialPeriod,
+} from '../../shared/events/event-financial-aggregation';
+
 import {
   serializeEventFinancialTotals,
 } from '../../shared/events/event-financial-totals';
@@ -131,6 +135,65 @@ export class ClubFinancesService {
     }
 
     return true;
+  }
+
+  /**
+   * What a club kept in a period: membership and
+   * event income minus completed refunds and expenses.
+   *
+   * Uses the same rules as the yearly report below.
+   */
+  private async getBalanceOfPeriod(
+    tx: Prisma.TransactionClient,
+
+    clubId: string,
+
+    now: Date,
+
+    period: EventFinancialPeriod,
+  ) {
+    const membership =
+      await tx.payment.aggregate({
+        where: {
+          status: 'CONFIRMED',
+
+          currency: 'ILS',
+
+          confirmedAt: {
+            gte: period.startsAt,
+
+            lt: period.endsAt,
+          },
+
+          membershipApplication: {
+            is: {
+              clubId,
+
+              status: 'PAID',
+            },
+          },
+        },
+
+        _sum: {
+          amount: true,
+        },
+      });
+
+    const { totals } =
+      await aggregateClubEventFinances(
+        tx,
+
+        clubId,
+
+        now,
+
+        period,
+      );
+
+    return (membership._sum.amount ?? zero())
+      .plus(totals.grossRevenue)
+      .minus(totals.completedRefunds)
+      .minus(totals.expenses);
   }
 
   /**
@@ -260,6 +323,10 @@ export class ClubFinancesService {
 
               yearEnd: Date;
 
+              currentYearStart: Date;
+
+              currentYearEnd: Date;
+
               todayStart: Date;
 
               tomorrowStart: Date;
@@ -277,6 +344,16 @@ export class ClubFinancesService {
                 make_date(${year + 1}::int, 1, 1)::timestamp
                 AT TIME ZONE ${MEMBERSHIP_TIME_ZONE}
               ) AS "yearEnd",
+
+              (
+                make_date(${currentYear}::int, 1, 1)::timestamp
+                AT TIME ZONE ${MEMBERSHIP_TIME_ZONE}
+              ) AS "currentYearStart",
+
+              (
+                make_date(${currentYear + 1}::int, 1, 1)::timestamp
+                AT TIME ZONE ${MEMBERSHIP_TIME_ZONE}
+              ) AS "currentYearEnd",
 
               (
                 date_trunc(
@@ -303,6 +380,8 @@ export class ClubFinancesService {
           now,
           yearStart,
           yearEnd,
+          currentYearStart,
+          currentYearEnd,
           todayStart,
           tomorrowStart,
         } = boundaries[0];
@@ -768,6 +847,43 @@ export class ClubFinancesService {
         eventTotals.refundDue,
       );
 
+    /*
+     * The treasury is everything the club still
+     * holds from all years, whichever year the
+     * report is about.
+     */
+    const earlierYearsBalance =
+      await this.getBalanceOfPeriod(
+        tx,
+
+        clubId,
+
+        now,
+
+        {
+          startsAt: new Date(0),
+
+          endsAt: currentYearStart,
+        },
+      );
+
+    const currentYearBalance =
+      year === currentYear
+        ? balance
+        : await this.getBalanceOfPeriod(
+            tx,
+
+            clubId,
+
+            now,
+
+            {
+              startsAt: currentYearStart,
+
+              endsAt: currentYearEnd,
+            },
+          );
+
         await this.assertCanViewFinances(
           clubId,
 
@@ -942,6 +1058,22 @@ export class ClubFinancesService {
 
           amountAfterEventLiabilitiesBasis:
             'REPORTING_YEAR_BALANCE_MINUS_CURRENT_EVENT_LIABILITIES' as const,
+
+        currency:
+          'ILS',
+      },
+
+      treasury: {
+        amount:
+          earlierYearsBalance
+            .plus(currentYearBalance)
+            .toFixed(2),
+
+        earlierYears:
+          earlierYearsBalance.toFixed(2),
+
+        currentYear:
+          currentYearBalance.toFixed(2),
 
         currency:
           'ILS',

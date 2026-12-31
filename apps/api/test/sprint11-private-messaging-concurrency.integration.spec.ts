@@ -5,7 +5,9 @@ import { messagingSuite } from './helpers/messaging';
 import {
   StaffMessagingService,
 } from '../src/modules/messages/staff-messaging.service';
-
+import {
+  StaffMessagingAuthorizationService,
+} from '../src/modules/messages/staff-messaging-authorization.service';
 const setup = messagingSuite();
 
 type F = Awaited<ReturnType<typeof setup>>;
@@ -71,6 +73,18 @@ async function send(
     clientMessageId,
     body,
   );
+}
+function deferred() {
+  let resolve!: () => void;
+
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+
+  return {
+    promise,
+    resolve,
+  };
 }
 
 describe('Private messaging concurrency integration', () => {
@@ -655,5 +669,299 @@ describe('Private messaging lifecycle integration', () => {
         },
       }),
     ).toBe(1);
+  });
+});
+describe('Private messaging in-flight lifecycle protection', () => {
+  it('rejects conversation creation when administrative access is revoked after initial authorization', async () => {
+    const f = await prepare();
+
+    const authorization = f.app.get(
+      StaffMessagingAuthorizationService,
+    );
+
+    const original =
+      authorization.assertStaffRecipientAccess
+        .bind(authorization);
+
+    const ready = deferred();
+    const resume = deferred();
+
+    jest.spyOn(
+      authorization,
+      'assertStaffRecipientAccess',
+    ).mockImplementationOnce(
+      async (...args) => {
+        await original(...args);
+
+        ready.resolve();
+
+        await resume.promise;
+      },
+    );
+
+    const operation = createConversation(f);
+
+    const assertion = expect(operation)
+      .rejects.toMatchObject({
+        status: 403,
+      });
+
+    try {
+      await Promise.race([
+        ready.promise,
+        operation.then(() => {
+          throw new Error(
+            'Operation completed before synchronization.',
+          );
+        }),
+      ]);
+
+      await f.assignment.revoke();
+    } finally {
+      resume.resolve();
+    }
+
+    await assertion;
+
+    expect(
+      await f.db.staffConversation.count({
+        where: {
+          participants: {
+            some: {
+              accountId: f.admin.id,
+              clubId: f.club.id,
+            },
+          },
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('rejects conversation creation when the recipient is disabled after initial authorization', async () => {
+    const f = await prepare();
+
+    const authorization = f.app.get(
+      StaffMessagingAuthorizationService,
+    );
+
+    const original =
+      authorization.assertStaffRecipientAccess
+        .bind(authorization);
+
+    const ready = deferred();
+    const resume = deferred();
+
+    jest.spyOn(
+      authorization,
+      'assertStaffRecipientAccess',
+    ).mockImplementationOnce(
+      async (...args) => {
+        await original(...args);
+
+        ready.resolve();
+
+        await resume.promise;
+      },
+    );
+
+    const operation = createConversation(f);
+
+    const assertion = expect(operation)
+      .rejects.toMatchObject({
+        status: 403,
+      });
+
+    try {
+      await Promise.race([
+        ready.promise,
+        operation.then(() => {
+          throw new Error(
+            'Operation completed before synchronization.',
+          );
+        }),
+      ]);
+
+      await f.db.account.update({
+        where: {
+          id: f.owner.id,
+        },
+        data: {
+          status: 'DISABLED',
+        },
+      });
+    } finally {
+      resume.resolve();
+    }
+
+    await assertion;
+
+    expect(
+      await f.db.staffConversation.count({
+        where: {
+          participants: {
+            some: {
+              accountId: f.owner.id,
+            },
+          },
+        },
+      }),
+    ).toBe(0);
+  });
+
+  it('rejects an in-flight message when administrative access is revoked', async () => {
+    const f = await prepare();
+
+    const conversation =
+      await createConversation(f);
+
+    const authorization = f.app.get(
+      StaffMessagingAuthorizationService,
+    );
+
+    const original =
+      authorization.assertContextAccess
+        .bind(authorization);
+
+    const ready = deferred();
+    const resume = deferred();
+
+    jest.spyOn(
+      authorization,
+      'assertContextAccess',
+    ).mockImplementationOnce(
+      async (...args) => {
+        await original(...args);
+
+        ready.resolve();
+
+        await resume.promise;
+      },
+    );
+
+    const operation = send(
+      f,
+      conversation.id,
+      'Message during revocation',
+    );
+
+    const assertion = expect(operation)
+      .rejects.toMatchObject({
+        status: 403,
+      });
+
+    try {
+      await Promise.race([
+        ready.promise,
+        operation.then(() => {
+          throw new Error(
+            'Operation completed before synchronization.',
+          );
+        }),
+      ]);
+
+      await f.assignment.revoke();
+    } finally {
+      resume.resolve();
+    }
+
+    await assertion;
+
+    expect(
+      await f.db.staffMessage.count({
+        where: {
+          conversationId: conversation.id,
+        },
+      }),
+    ).toBe(0);
+
+    const stored =
+      await f.db.staffConversation.findUniqueOrThrow({
+        where: {
+          id: conversation.id,
+        },
+      });
+
+    expect(stored.lastSequence).toBe(0n);
+  });
+
+  it('rejects an in-flight read update when the account is disabled', async () => {
+    const f = await prepare();
+
+    const conversation =
+      await createConversation(f);
+
+    await send(f, conversation.id);
+
+    const authorization = f.app.get(
+      StaffMessagingAuthorizationService,
+    );
+
+    const original =
+      authorization.assertContextAccess
+        .bind(authorization);
+
+    const ready = deferred();
+    const resume = deferred();
+
+    jest.spyOn(
+      authorization,
+      'assertContextAccess',
+    ).mockImplementationOnce(
+      async (...args) => {
+        await original(...args);
+
+        ready.resolve();
+
+        await resume.promise;
+      },
+    );
+
+    const operation = staff(f).markRead(
+      f.owner.id,
+      conversation.id,
+      studentScope,
+      '1',
+    );
+
+    const assertion = expect(operation)
+      .rejects.toMatchObject({
+        status: 403,
+      });
+
+    try {
+      await Promise.race([
+        ready.promise,
+        operation.then(() => {
+          throw new Error(
+            'Operation completed before synchronization.',
+          );
+        }),
+      ]);
+
+      await f.db.account.update({
+        where: {
+          id: f.owner.id,
+        },
+        data: {
+          status: 'DISABLED',
+        },
+      });
+    } finally {
+      resume.resolve();
+    }
+
+    await assertion;
+
+    const participant =
+      await f.db.staffConversationParticipant.findFirstOrThrow({
+        where: {
+          conversationId: conversation.id,
+          accountId: f.owner.id,
+          context: 'STUDENT',
+        },
+      });
+
+    expect(participant.lastReadSequence)
+      .toBe(0n);
   });
 });

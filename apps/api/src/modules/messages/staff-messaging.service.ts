@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -8,7 +9,9 @@ import {
 import { Prisma } from '../../generated/prisma/client';
 
 import { PrismaService } from '../../shared/prisma/prisma.service';
-
+import {
+  lockMembershipClub,
+} from '../../shared/membership/membership-lock';
 import {
   StaffMessagingAuthorizationService,
   StaffMessagingScope,
@@ -21,7 +24,88 @@ export class StaffMessagingService {
     private readonly authorization:
       StaffMessagingAuthorizationService,
   ) {}
+private async lockMessagingContexts(
+  tx: Prisma.TransactionClient,
+  participants: {
+    accountId: string;
+    scope: StaffMessagingScope;
+  }[],
+): Promise<void> {
+  const clubIds = [
+    ...new Set(
+      participants
+        .filter(
+          ({ scope }) =>
+            scope.context === 'CLUB_ADMIN' &&
+            scope.clubId,
+        )
+        .map(
+          ({ scope }) =>
+            scope.clubId!.toLowerCase(),
+        ),
+    ),
+  ].sort();
 
+  // Lock clubs before accounts and assignments.
+  for (const clubId of clubIds) {
+    await lockMembershipClub(tx, clubId);
+  }
+
+  const accountIds = [
+    ...new Set(
+      participants.map(
+        ({ accountId }) =>
+          accountId.toLowerCase(),
+      ),
+    ),
+  ].sort();
+
+  for (const accountId of accountIds) {
+    const rows = await tx.$queryRaw<
+      { id: string }[]
+    >`
+      SELECT "id"
+      FROM "Account"
+      WHERE "id" = ${accountId}::uuid
+      FOR UPDATE
+    `;
+
+    if (rows.length === 0) {
+      throw new ForbiddenException(
+        'Messaging access denied.',
+      );
+    }
+  }
+
+  const administrativeContexts =
+    participants
+      .filter(
+        ({ scope }) =>
+          scope.context === 'CLUB_ADMIN' &&
+          scope.clubId,
+      )
+      .sort((a, b) =>
+        `${a.scope.clubId}:${a.accountId}`
+          .localeCompare(
+            `${b.scope.clubId}:${b.accountId}`,
+          ),
+      );
+
+  for (const {
+    accountId,
+    scope,
+  } of administrativeContexts) {
+    await tx.$queryRaw`
+      SELECT "id"
+      FROM "ClubAdminAssignment"
+      WHERE "clubId" = ${scope.clubId!}::uuid
+        AND "accountId" = ${accountId}::uuid
+        AND "revokedAt" IS NULL
+      ORDER BY "id"
+      FOR UPDATE
+    `;
+  }
+}
   private buildParticipantKey(
     accountId: string,
     scope: StaffMessagingScope,
@@ -67,7 +151,16 @@ export class StaffMessagingService {
         recipientAccountId,
         recipientScope,
       );
-
+await this.lockMessagingContexts(tx, [
+  {
+    accountId: senderAccountId,
+    scope: senderScope,
+  },
+  {
+    accountId: recipientAccountId,
+    scope: recipientScope,
+  },
+]);
       const conversationKey =
         this.buildConversationKey(
           senderAccountId,
@@ -76,14 +169,23 @@ export class StaffMessagingService {
           recipientScope,
         );
 
-      // Serialize concurrent creation of the same conversation.
-      await tx.$queryRaw`
-        SELECT pg_advisory_xact_lock(
-          hashtextextended(${conversationKey}, 0)
-        )::text
-      `;
+     // Serialize concurrent creation of the same conversation.
+await tx.$queryRaw`
+  SELECT pg_advisory_xact_lock(
+    hashtextextended(${conversationKey}, 0)
+  )::text
+`;
 
-      const existing =
+// Authorization may have changed while waiting for the lock.
+await this.authorization.assertStaffRecipientAccess(
+  tx,
+  senderAccountId,
+  senderScope,
+  recipientAccountId,
+  recipientScope,
+);
+
+const existing =
         await tx.staffConversation.findUnique({
           where: {
             conversationKey,
@@ -136,7 +238,10 @@ export class StaffMessagingService {
         lastSequence:
           conversation.lastSequence.toString(),
       };
-    });
+   }, {
+  isolationLevel:
+    Prisma.TransactionIsolationLevel.ReadCommitted,
+});
   }
 private async authorizedParticipant(
   tx: Prisma.TransactionClient,
@@ -214,7 +319,12 @@ async sendMessage(
       conversationId,
       scope,
     );
-
+await this.lockMessagingContexts(tx, [
+  {
+    accountId,
+    scope,
+  },
+]);
     // Serialize writes within this conversation.
     await tx.$queryRaw`
       SELECT "id"
@@ -277,7 +387,11 @@ async sendMessage(
     });
 
     return this.serializeMessage(message);
-  });
+  }, {
+  isolationLevel:
+    Prisma.TransactionIsolationLevel.ReadCommitted,
+});
+
 }
 async listConversations(
   accountId: string,
@@ -571,14 +685,21 @@ async markRead(
     this.parseSequence(throughSequence, true);
 
   return this.prisma.$transaction(async (tx) => {
-    await this.authorizedParticipant(
-      tx,
-      accountId,
-      conversationId,
-      scope,
-    );
+   await this.authorizedParticipant(
+  tx,
+  accountId,
+  conversationId,
+  scope,
+);
 
-    await tx.$queryRaw`
+await this.lockMessagingContexts(tx, [
+  {
+    accountId,
+    scope,
+  },
+]);
+
+await tx.$queryRaw`
       SELECT "id"
       FROM "StaffConversation"
       WHERE "id" = ${conversationId}::uuid
@@ -643,7 +764,10 @@ async markRead(
       lastReadSequence:
         nextSequence.toString(),
     };
-  });
+ }, {
+  isolationLevel:
+    Prisma.TransactionIsolationLevel.ReadCommitted,
+});
 }
 async unreadCount(
   accountId: string,

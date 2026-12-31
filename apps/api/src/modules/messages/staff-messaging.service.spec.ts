@@ -126,7 +126,11 @@ describe('StaffMessagingService', () => {
       undefined,
     );
 
-    tx.$queryRaw.mockResolvedValue([]);
+   tx.$queryRaw.mockResolvedValue([
+  {
+    id: studentId,
+  },
+]);
 
     tx.staffConversation.findUnique
       .mockResolvedValue(conversation);
@@ -566,4 +570,149 @@ describe('StaffMessagingService', () => {
       });
     });
   });
+  describe('transaction lifecycle protection', () => {
+  it('rechecks recipient authorization after acquiring creation locks', async () => {
+    assertStaffRecipientAccess
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(
+        new ForbiddenException(),
+      );
+
+    await expect(
+      service.createConversation(
+        adminId,
+        adminScope,
+        studentId,
+        studentScope,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    expect(assertStaffRecipientAccess)
+      .toHaveBeenCalledTimes(2);
+
+    expect(tx.staffConversation.findUnique)
+      .not.toHaveBeenCalled();
+
+    expect(tx.staffConversation.create)
+      .not.toHaveBeenCalled();
+  });
+
+  it('rejects conversation creation when an account disappears during locking', async () => {
+    tx.$queryRaw
+      .mockResolvedValueOnce([
+        { id: clubId },
+      ])
+      .mockResolvedValueOnce([]);
+
+    await expect(
+      service.createConversation(
+        adminId,
+        adminScope,
+        studentId,
+        studentScope,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    expect(tx.staffConversation.create)
+      .not.toHaveBeenCalled();
+  });
+
+  it('rejects sending when authorization changes after locking', async () => {
+    assertContextAccess
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(
+        new ForbiddenException(),
+      );
+
+    await expect(
+      service.sendMessage(
+        adminId,
+        conversationId,
+        adminScope,
+        clientMessageId,
+        'Unauthorized message',
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    expect(assertContextAccess)
+      .toHaveBeenCalledTimes(2);
+
+    expect(tx.staffConversation.update)
+      .not.toHaveBeenCalled();
+
+    expect(tx.staffMessage.create)
+      .not.toHaveBeenCalled();
+  });
+
+  it('rejects sending when the account no longer exists', async () => {
+    tx.$queryRaw.mockResolvedValueOnce([]);
+
+    await expect(
+      service.sendMessage(
+        studentId,
+        conversationId,
+        studentScope,
+        clientMessageId,
+        'Unauthorized message',
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    expect(tx.staffConversation.update)
+      .not.toHaveBeenCalled();
+
+    expect(tx.staffMessage.create)
+      .not.toHaveBeenCalled();
+  });
+
+  it('rejects read updates when authorization changes after locking', async () => {
+    assertContextAccess
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(
+        new ForbiddenException(),
+      );
+
+    await expect(
+      service.markRead(
+        adminId,
+        conversationId,
+        adminScope,
+        '3',
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    expect(assertContextAccess)
+      .toHaveBeenCalledTimes(2);
+
+    expect(tx.staffConversationParticipant.update)
+      .not.toHaveBeenCalled();
+  });
+
+  it('rejects read updates when the account no longer exists', async () => {
+    tx.$queryRaw.mockResolvedValueOnce([]);
+
+    await expect(
+      service.markRead(
+        studentId,
+        conversationId,
+        studentScope,
+        '3',
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    expect(tx.staffConversationParticipant.update)
+      .not.toHaveBeenCalled();
+  });
+});
 });

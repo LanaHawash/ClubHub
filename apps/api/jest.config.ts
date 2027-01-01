@@ -52,6 +52,9 @@ const config: Config = {
   testEnvironment: '<rootDir>/test/helpers/test-database-environment.ts',
 
   maxWorkers: 1,
+
+  // Database and certificate tests run whole workflows, which can pass the default 5 seconds.
+  testTimeout: 30_000,
 };
 
 export default config;
